@@ -3,11 +3,11 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
   - package-ecosystem: nuget
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     # The Avalonia packages build only when they share one version, so they are grouped into one pull request
     # instead of one per project, which could not pass on its own.
     groups:
@@ -18,4 +18,4 @@ updates:
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
