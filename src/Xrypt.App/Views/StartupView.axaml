@@ -1,0 +1,126 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:v="clr-namespace:Xrypt.App.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="620"
+             x:Class="Xrypt.App.Views.StartupView"
+             x:DataType="vm:StartupViewModel">
+
+    <!-- The glow behind the mark pulses (a looping style animation that commits nothing when stopped) only under
+         Window.motion, and stays still when motion is reduced. The mark and text fade in one after another through
+         app:Entrance (Motion.cs explains why styles are not used). -->
+    <UserControl.Styles>
+        <Style Selector="Window.motion Ellipse.glowPulse">
+            <Style.Animations>
+                <Animation Duration="0:0:3.2" IterationCount="INFINITE" Easing="SineEaseInOut">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.9"/></KeyFrame>
+                    <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.45"/></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.9"/></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+
+        <!-- The mark and its glow, smaller during monero-wallet-rpc setup so the card and its Download &amp; install
+             button fit the first view. -->
+        <Style Selector="Grid.hero">
+            <Setter Property="Width" Value="200"/>
+            <Setter Property="Height" Value="170"/>
+        </Style>
+        <Style Selector="Grid.hero Ellipse">
+            <Setter Property="Width" Value="190"/>
+            <Setter Property="Height" Value="160"/>
+        </Style>
+        <Style Selector="Grid.hero c|BrandMark">
+            <Setter Property="Width" Value="112"/>
+            <Setter Property="Height" Value="112"/>
+        </Style>
+        <Style Selector="Grid.hero.compact">
+            <Setter Property="Height" Value="88"/>
+        </Style>
+        <Style Selector="Grid.hero.compact Ellipse">
+            <Setter Property="Width" Value="109"/>
+            <Setter Property="Height" Value="91"/>
+        </Style>
+        <Style Selector="Grid.hero.compact c|BrandMark">
+            <Setter Property="Width" Value="64"/>
+            <Setter Property="Height" Value="64"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="*,Auto">
+        <!-- Dot clouds drifting around the mark, denser near the pointer -->
+        <c:DotCloud Grid.RowSpan="2" ClearCenter="True" Strength="0.9"/>
+        <ScrollViewer Grid.Row="0">
+            <StackPanel Spacing="0" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,24">
+
+                <!-- The mark, lit from behind -->
+                <Grid x:Name="Hero" Classes="hero" Classes.compact="{Binding NeedsBackend}" HorizontalAlignment="Center">
+                    <Ellipse Classes="glowPulse" Opacity="0.9" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Fill="{DynamicResource MarkGlow}"/>
+                    <c:BrandMark app:Entrance.Fade="0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+
+                <TextBlock app:Entrance.Fade="300" HorizontalAlignment="Center" Margin="17,18,0,0" AutomationProperties.Name="Xrypt"
+                           Text="XRYPT" FontSize="32" FontWeight="ExtraLight" LetterSpacing="17"/>
+
+                <StackPanel app:Entrance.Fade="500" Spacing="14" Margin="0,34,0,0" Width="300" HorizontalAlignment="Center">
+                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding Checking}" Height="2" MinHeight="2" Width="260"
+                                 HorizontalAlignment="Center"/>
+                    <TextBlock AutomationProperties.AutomationId="Startup.Status" AutomationProperties.LiveSetting="Polite" Text="{Binding Status}" Classes="mono" FontSize="12.5"
+                               Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                    <TextBlock AutomationProperties.AutomationId="Startup.Detail" Text="{Binding Detail}" Classes="caption" HorizontalAlignment="Center"
+                               TextWrapping="Wrap" TextAlignment="Center" MaxWidth="320"/>
+                    <Button Classes="accent" AutomationProperties.AutomationId="Startup.Continue" Command="{Binding ContinueCommand}"
+                            IsVisible="{Binding ShowContinue}" HorizontalAlignment="Center">
+                        <TextBlock Text="Continue anyway"/>
+                    </Button>
+                </StackPanel>
+
+                <!-- monero-wallet-rpc missing: offer setup here rather than failing later. -->
+                <Border Classes="card solid" IsVisible="{Binding NeedsBackend}" Width="540" Padding="28,24" Margin="0,30,0,0" HorizontalAlignment="Center"
+                        AutomationProperties.AutomationId="Startup.BackendSetup" app:Entrance.Rise="0">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="monero-wallet-rpc is missing" Classes="h2" FontSize="17" TextWrapping="Wrap"/>
+                            <c:HelpNote InfoId="Startup.BackendSetup.Info" Title="monero-wallet-rpc" Summary="Install it, or pick a verified copy."
+                                        Detail="Xrypt runs monero-wallet-rpc, the wallet program of the Monero project, and implements none of its cryptography. It is not beside the app, on PATH or set in Settings. Install it, or pick a verified copy."/>
+                        </StackPanel>
+                        <!-- First run: the route is chosen first because the download below uses it -->
+                        <Border IsVisible="{Binding Route.Offered}">
+                            <v:RouteChoicePanel DataContext="{Binding Route}" AutomationProperties.AutomationId="Startup.Route"/>
+                        </Border>
+                        <Button HorizontalAlignment="Left" Command="{Binding ChooseOwnCopyCommand}"
+                                AutomationProperties.AutomationId="Startup.ChooseOwn" AutomationProperties.Name="Browse for my copy of monero-wallet-rpc">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:Icon Data="{StaticResource IconFolder}" Width="15" Height="15"/>
+                                <TextBlock Text="Browse for my copy…" IsVisible="{Binding !VaultExists}"/>
+                                <TextBlock Text="Browse for my copy in Settings…" IsVisible="{Binding VaultExists}"/>
+                            </StackPanel>
+                        </Button>
+                        <c:HelpNote IsVisible="{Binding VaultExists}" AutomationProperties.AutomationId="Startup.ChooseInSettings" Title="picking a copy in Settings"
+                                    Summary="Settings ask for your password first."
+                                    Detail="When this computer holds a vault, Settings first ask for your password, because the program you pick receives your seed."/>
+                        <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Startup.ChooseResultCallout"
+                                IsVisible="{Binding ChooseResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
+                                       Text="{Binding ChooseResult}" AutomationProperties.AutomationId="Startup.ChooseResult" AutomationProperties.LiveSetting="Polite"/>
+                        </Border>
+                        <Separator/>
+                        <v:WalletRpcSetupPanel DataContext="{Binding Setup}"/>
+                        <Button Classes="link" HorizontalAlignment="Left" Command="{Binding ContinueCommand}"
+                                AutomationProperties.AutomationId="Startup.SkipBackend" AutomationProperties.Name="Continue without it">
+                            <TextBlock Text="Continue without it (pick it later in Settings)"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <TextBlock Grid.Row="1" Classes="mono" FontSize="11" Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center"
+                   Margin="0,0,0,18" Text="{x:Static vm:StartupViewModel.VersionNote}"/>
+    </Grid>
+</UserControl>

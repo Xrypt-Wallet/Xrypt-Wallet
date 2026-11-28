@@ -1,0 +1,183 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+        xmlns:c="clr-namespace:Xrypt.App.Controls"
+        xmlns:app="clr-namespace:Xrypt.App"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="920" d:DesignHeight="660"
+        x:Class="Xrypt.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="Xrypt" Width="1080" Height="760"
+        MinWidth="900" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Icon="/Assets/app.ico"
+        Background="{DynamicResource AppBg}"
+        ExtendClientAreaToDecorationsHint="True"
+        WindowDecorations="BorderOnly">
+
+    <Window.Styles>
+        <!-- The shell notice is announced when it changes: at once for a warning, politely otherwise -->
+        <Style Selector="TextBlock.noticeLive">
+            <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+        </Style>
+        <Style Selector="TextBlock.noticeLive.assertive">
+            <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,*">
+        <!-- The backdrop behind every screen: a dark ground with a blue bloom, a faint flare and warm counter light,
+             the pixel field (twinkling at the edges, lit around the pointer), the drifting wisps and a vignette that
+             keeps the center clear. One control draws all of it (Controls/ReactiveFields.cs explains why), calmer on
+             the startup and unlock screens. Never hit-tested. -->
+        <c:HudBackdrop x:Name="Backdrop" Grid.RowSpan="3"/>
+
+        <!-- Custom title bar: the app chrome extends to the top edge. The TitleBar role gives it system dragging,
+             double-click to maximize and snapping. Every button on it carries the User role, without which the system
+             would treat a click on the button as a click on the bar. -->
+        <Border Grid.Row="0" Background="{DynamicResource TitleBarBg}" BorderBrush="{DynamicResource BorderSubtle}"
+                BorderThickness="0,0,0,1" WindowDecorationProperties.ElementRole="TitleBar">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Height="46">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10"
+                            VerticalAlignment="Center" Margin="16,0,0,0">
+                    <c:BrandMark Width="26" Height="26" VerticalAlignment="Center"/>
+                    <TextBlock Text="XRYPT" FontSize="13" FontWeight="Light" LetterSpacing="4.5" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <Button Grid.Column="1" Classes="ghost" AutomationProperties.AutomationId="Shell.Settings" AutomationProperties.Name="Settings" Command="{Binding OpenSettingsCommand}"
+                        WindowDecorationProperties.ElementRole="User"
+                        IsVisible="{Binding ShowsSettingsButton}" VerticalAlignment="Center"
+                        HorizontalAlignment="Right" Margin="0,0,10,0" Padding="12,7">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:Icon Data="{StaticResource IconSettings}" Width="16" Height="16"/>
+                        <TextBlock Text="Settings" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Button>
+
+                <!-- Window controls -->
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Stretch">
+                    <Button Classes="chrome" AutomationProperties.AutomationId="Shell.Minimize" AutomationProperties.Name="Minimize" Click="Minimize_Click" ToolTip.Tip="Minimize"
+                            WindowDecorationProperties.ElementRole="User">
+                        <Rectangle Width="11" Height="1.5" Fill="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                    </Button>
+                    <Button Classes="chrome" AutomationProperties.AutomationId="Shell.Maximize" AutomationProperties.Name="Maximize" Click="MaxRestore_Click" ToolTip.Tip="Maximize"
+                            WindowDecorationProperties.ElementRole="User">
+                        <Border Width="10" Height="10" BorderBrush="{DynamicResource TextSecondary}" BorderThickness="1.5" CornerRadius="2"/>
+                    </Button>
+                    <Button Classes="chrome chromeClose" AutomationProperties.AutomationId="Shell.Close" AutomationProperties.Name="Close" Click="Close_Click" ToolTip.Tip="Close"
+                            WindowDecorationProperties.ElementRole="User">
+                        <Canvas Width="12" Height="12">
+                            <Line StartPoint="1,1" EndPoint="11,11" StrokeThickness="1.5"/>
+                            <Line StartPoint="11,1" EndPoint="1,11" StrokeThickness="1.5"/>
+                        </Canvas>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Across every screen: Enhanced Security asking to stay on, and what the app noticed about its own setup (a
+             browser connection changed behind its back, for example). -->
+        <StackPanel Grid.Row="1">
+            <Border Classes="callout" Margin="18,10,18,0" Padding="14,10" IsVisible="{Binding ConfirmingEnhancedSecurity}"
+                    AutomationProperties.AutomationId="Shell.EnhancedConfirm">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconShield}" Width="16" Height="16" Margin="0,0,10,0"
+                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding EnhancedSecurityCountdown}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12.5"/>
+                    <Button Grid.Column="2" Classes="accent" Margin="12,0,0,0" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.KeepEnhanced" AutomationProperties.Name="Leave it on (Enhanced Security)"
+                            Command="{Binding KeepEnhancedSecurityCommand}">
+                        <TextBlock Text="Leave it on"/>
+                    </Button>
+                </Grid>
+            </Border>
+            <Border Classes="callout" Margin="18,10,18,0" Padding="14,10" IsVisible="{Binding HasPairAsk}"
+                    AutomationProperties.AutomationId="Shell.PairAsk">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="16" Height="16" Margin="0,0,10,0"
+                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Shell.PairAskText" AutomationProperties.LiveSetting="Assertive" Text="{Binding PairAskNote}" TextWrapping="Wrap"
+                               VerticalAlignment="Center" FontSize="12.5"/>
+                    <Button Grid.Column="2" Content="Allow" Margin="12,0,0,0" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.AllowExtension" AutomationProperties.Name="Allow the browser extension to connect" Command="{Binding AllowExtensionCommand}"
+                            IsEnabled="{Binding !PairAskHeld}" Focusable="False" IsTabStop="False"
+                            AutomationProperties.HelpText="Needs a click. No key press can allow this, on purpose."/>
+                    <Button Grid.Column="3" Content="Deny" Margin="6,0,0,0" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.DenyExtension" AutomationProperties.Name="Deny the browser extension" Command="{Binding DenyExtensionCommand}"/>
+                </Grid>
+            </Border>
+            <Border Classes="callout" Margin="18,10,18,0" Padding="14,10" IsVisible="{Binding HasReceiveAsk}"
+                    AutomationProperties.AutomationId="Shell.ReceiveAsk">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="16" Height="16" Margin="0,0,10,0"
+                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Shell.ReceiveAskText" AutomationProperties.LiveSetting="Assertive" Text="{Binding ReceiveAskNote}" TextWrapping="Wrap"
+                               VerticalAlignment="Center" FontSize="12.5"/>
+                    <Button Grid.Column="2" Content="Share address" Margin="12,0,0,0" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.AllowReceive" AutomationProperties.Name="Share address with the browser" Command="{Binding AllowReceiveRequestCommand}"
+                            IsEnabled="{Binding !ReceiveAskHeld}" Focusable="False" IsTabStop="False"
+                            AutomationProperties.HelpText="Needs a click. No key press can share an address, on purpose."/>
+                    <Button Grid.Column="3" Classes="ghost icon" Margin="6,0,-4,0" Padding="6" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.DismissReceive" AutomationProperties.Name="Turn down the request of the browser for an address" ToolTip.Tip="Turn down the request of the browser for an address"
+                            Command="{Binding DismissReceiveRequestCommand}">
+                        <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
+                    </Button>
+                </Grid>
+            </Border>
+            <Border Classes="callout" Margin="18,10,18,0" Padding="14,10" IsVisible="{Binding HasHeldRequest}"
+                    AutomationProperties.AutomationId="Shell.HeldRequest">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="16" Height="16" Margin="0,0,10,0"
+                            Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Shell.HeldRequestText" AutomationProperties.LiveSetting="Assertive" Text="{Binding HeldRequestNote}" TextWrapping="Wrap"
+                               VerticalAlignment="Center" FontSize="12.5"/>
+                    <Button Grid.Column="2" Content="Open it" Margin="12,0,0,0" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.OpenHeldRequest" AutomationProperties.Name="Open it (the payment request)" Command="{Binding OpenHeldRequestCommand}"
+                            IsEnabled="{Binding !HeldOpenHeld}" Focusable="False" IsTabStop="False"
+                            AutomationProperties.HelpText="Needs a click. No key press can open a payment request, on purpose."/>
+                    <Button Grid.Column="3" Classes="ghost icon" Margin="6,0,-4,0" Padding="6" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.DismissHeldRequest" AutomationProperties.Name="Drop the payment request" ToolTip.Tip="Drop the payment request"
+                            Command="{Binding DismissHeldRequestCommand}">
+                        <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
+                    </Button>
+                </Grid>
+            </Border>
+            <Border Classes="callout" Classes.warning="{Binding NoticeIsWarning}" Margin="18,10,18,0" Padding="14,10"
+                    IsVisible="{Binding HasNotice}" AutomationProperties.AutomationId="Shell.Notice">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="16" Height="16" Margin="0,0,10,0"
+                            Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center" IsVisible="{Binding NoticeIsWarning}"/>
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconShield}" Width="16" Height="16" Margin="0,0,10,0"
+                            Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center" IsVisible="{Binding !NoticeIsWarning}"/>
+                    <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Shell.NoticeText" Classes="noticeLive" Classes.assertive="{Binding NoticeIsWarning}" Text="{Binding Notice}" TextWrapping="Wrap"
+                               VerticalAlignment="Center" FontSize="12.5"/>
+                    <TextBlock Grid.Column="2" Classes="caption" Margin="12,0,0,0" VerticalAlignment="Center"
+                               AutomationProperties.AutomationId="Shell.NoticesWaiting" Text="{Binding NoticesWaitingText}"
+                               IsVisible="{Binding NoticesWaitingText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    <Button Grid.Column="3" Content="Review" Margin="12,0,0,0" VerticalAlignment="Center" IsVisible="{Binding NoticeOffersSettings}"
+                            AutomationProperties.AutomationId="Shell.ReviewNotice" AutomationProperties.Name="Review it in Settings" Command="{Binding ReviewNoticeCommand}"/>
+                    <Button Grid.Column="4" Classes="ghost icon" Margin="6,0,-4,0" Padding="6" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="Shell.DismissNotice" AutomationProperties.Name="Close the notice" ToolTip.Tip="Close"
+                            Command="{Binding DismissNoticeCommand}">
+                        <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
+                    </Button>
+                </Grid>
+            </Border>
+        </StackPanel>
+
+        <!-- Screen changes: the old screen fades out and the new one rises into place (instant with reduced motion; see
+             Motion). -->
+        <TransitioningContentControl Grid.Row="2" Content="{Binding Current}" Margin="0">
+            <TransitioningContentControl.PageTransition>
+                <app:FadeLiftTransition/>
+            </TransitioningContentControl.PageTransition>
+        </TransitioningContentControl>
+
+        <!-- Enhanced Security is on: a green edge around the whole window, over every screen. Never hit-tested, so it
+             cannot take a click from the title bar or a button. -->
+        <Border x:Name="EnhancedBorder" Grid.RowSpan="3" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="2"
+                IsHitTestVisible="False" IsVisible="{Binding EnhancedSecurityActive}"
+                AutomationProperties.AutomationId="Shell.EnhancedBorder"/>
+    </Grid>
+</Window>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Xrypt</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <!-- The app mark from Controls/BrandMark.cs: a cursive stroke in the accent blue fading to cyan, crossed by a blade. -->
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+        <defs>
+          <linearGradient id="mark-ink" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#3DA9FF"/>
+            <stop offset="0.55" stop-color="#6EF3FF"/>
+            <stop offset="1" stop-color="#6EF3FF" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <path d="M22 26 C 13 22, 12 10, 22 9 C 31 8, 35 19, 39 29 C 46 46, 55 62, 66 74 C 75 84, 86 90, 96 82" fill="none" stroke="url(#mark-ink)" stroke-width="4.2" stroke-linecap="round"/>
+        <path d="M41 33 C 49 50, 59 66, 71 77 C 79 84, 88 87, 97 79" fill="none" stroke="url(#mark-ink)" stroke-width="1.2" stroke-linecap="round" opacity="0.55"/>
+        <path d="M60 66 C 68 76, 78 84, 92 88" fill="none" stroke="url(#mark-ink)" stroke-width="0.7" stroke-linecap="round" opacity="0.4"/>
+        <path class="blade" d="M89 5 L53.2 52.4 L11 95 L46.8 47.6 Z"/>
+      </svg>
+      <span class="wordmark" aria-hidden="true">XRYPT</span>
+      <span class="sr">Xrypt</span>
+    </div>
+    <span id="status" class="pill" role="status">Checking…</span>
+  </header>
+
+  <p id="status-detail" class="detail" hidden></p>
+
+  <section id="on-page" hidden>
+    <h2>On this page</h2>
+    <p id="page-insecure" class="warning" hidden>This page is not encrypted (http), so anyone on the network could have changed these addresses.</p>
+    <ul id="found" class="found"></ul>
+    <p id="page-source" class="hint"></p>
+  </section>
+
+  <section id="pay">
+    <h2>Pay</h2>
+    <label for="pay-input" class="sr">Address or monero: link</label>
+    <textarea id="pay-input" rows="2" spellcheck="false" autocomplete="off"
+              placeholder="Paste an address or a monero: link"></textarea>
+    <button id="pay-button" class="accent" type="button">Open in Xrypt</button>
+    <p class="hint">The payment opens in Xrypt's Send tab, and nothing is sent until you confirm it there.</p>
+  </section>
+
+  <section id="receive">
+    <h2>Receive</h2>
+    <label for="label-input" class="field">Label for the new address</label>
+    <div class="row">
+      <input id="label-input" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="Label (optional)"
+             aria-describedby="label-hint">
+      <button id="receive-button" type="button">New address</button>
+    </div>
+    <p id="label-hint" class="hint">Saved only when the Xrypt setting "Name browser addresses after the site" is on. Otherwise the address is labeled just "Browser".</p>
+    <div id="address-box" hidden>
+      <code id="address" class="address"></code>
+      <div class="row end">
+        <span class="hint">Xrypt shows the same first and last characters in a notice.</span>
+        <button id="copy-button" type="button">Copy</button>
+      </div>
+    </div>
+  </section>
+
+  <p id="message" class="message" role="alert" hidden></p>
+
+  <footer>
+    <button id="show-button" class="link" type="button">Open Xrypt</button>
+  </footer>
+
+  <script src="shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

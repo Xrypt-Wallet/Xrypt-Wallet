@@ -1,0 +1,505 @@
+/* Styles for the Xrypt Browser link popup, using the app's dark theme (App.axaml) or its light theme when the browser is light. */
+:root {
+  color-scheme: dark;
+  --ui: "Sora", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  --bg: #03070f;
+  --glow-1: rgba(61, 169, 255, 0.12);
+  --glow-2: rgba(110, 243, 255, 0.05);
+  --surface: rgba(10, 23, 48, 0.78);
+  --surface-alt: rgba(143, 211, 255, 0.1);
+  --surface-hover: rgba(61, 169, 255, 0.16);
+  --pressed: rgba(61, 169, 255, 0.2);
+  --inset: rgba(3, 7, 15, 0.72);
+  --border: rgba(143, 211, 255, 0.14);
+  --border-glow: rgba(110, 243, 255, 0.6);
+  --field-border: rgba(143, 211, 255, 0.25);
+  --text: #eaf4ff;
+  --text-2: #a3b6cf;
+  --text-3: #7d94b3;
+  --accent: #3da9ff;
+  --accent-hover: #6ef3ff;
+  --accent-pressed: #2a8fe6;
+  --accent-text: #03070f;
+  --accent-edge: rgba(143, 211, 255, 0.5);
+  --accent-hover-edge: rgba(110, 243, 255, 0.8);
+  --highlight: #6ef3ff;
+  --ok: #4be3b0;
+  --ok-soft: rgba(75, 227, 176, 0.12);
+  --ok-edge: rgba(75, 227, 176, 0.28);
+  --warn: #ffc861;
+  --warn-soft: rgba(255, 200, 97, 0.12);
+  --warn-edge: rgba(255, 200, 97, 0.28);
+  --on-warn: #ffe6b8;
+  --danger: #ff7a8a;
+  --danger-soft: rgba(255, 122, 138, 0.12);
+  --danger-edge: rgba(255, 122, 138, 0.35);
+  --on-danger: #ffc9d0;
+  --blade: #eaf4ff;
+  --selection: rgba(61, 169, 255, 0.35);
+  --shadow-card: inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 22px 40px -26px rgba(0, 0, 0, 0.9);
+  --shadow-hover: 0 0 30px -10px rgba(110, 243, 255, 0.53);
+  --shadow-accent: 0 10px 30px -10px rgba(61, 169, 255, 0.7);
+  --shadow-accent-hover: 0 14px 40px -8px rgba(110, 243, 255, 0.75);
+  --shadow-field: 0 0 28px -10px rgba(110, 243, 255, 0.65);
+  --focus-ring: 0 0 0 2px rgba(110, 243, 255, 0.4);
+}
+
+/* The app's light theme. */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f5f8fc;
+    --glow-1: rgba(61, 169, 255, 0.1);
+    --glow-2: rgba(26, 111, 201, 0.04);
+    --surface: rgba(255, 255, 255, 0.85);
+    --surface-alt: rgba(10, 26, 51, 0.05);
+    --surface-hover: rgba(61, 169, 255, 0.1);
+    --pressed: rgba(61, 169, 255, 0.16);
+    --inset: #f0f4f9;
+    --border: rgba(10, 26, 51, 0.1);
+    --border-glow: rgba(61, 169, 255, 0.6);
+    --field-border: rgba(10, 26, 51, 0.18);
+    --text: #0a1a33;
+    --text-2: #4a5d78;
+    --text-3: #5c6f8c;
+    --accent: #1a6fc9;
+    --accent-hover: #1564b8;
+    --accent-pressed: #11508f;
+    --accent-text: #ffffff;
+    --accent-edge: rgba(21, 100, 184, 0.4);
+    --accent-hover-edge: rgba(17, 80, 143, 0.8);
+    --highlight: #1767c2;
+    --ok: #0b7853;
+    --ok-soft: rgba(11, 120, 83, 0.12);
+    --ok-edge: rgba(11, 120, 83, 0.3);
+    --warn: #9a6200;
+    --warn-soft: rgba(240, 160, 32, 0.14);
+    --warn-edge: rgba(154, 98, 0, 0.35);
+    --on-warn: #6b4300;
+    --danger: #c2334d;
+    --danger-soft: rgba(194, 51, 77, 0.12);
+    --danger-edge: rgba(194, 51, 77, 0.35);
+    --on-danger: #8e1f33;
+    --blade: #0a1a33;
+    --selection: rgba(61, 169, 255, 0.3);
+    --shadow-card: inset 0 1px 0 0 rgba(255, 255, 255, 0.9), 0 18px 36px -24px rgba(10, 26, 51, 0.25);
+    --shadow-hover: 0 0 24px -10px rgba(61, 169, 255, 0.4);
+    --shadow-accent: 0 10px 26px -12px rgba(26, 111, 201, 0.55);
+    --shadow-accent-hover: 0 12px 32px -10px rgba(26, 111, 201, 0.6);
+    --shadow-field: 0 0 0 3px rgba(61, 169, 255, 0.2);
+    --focus-ring: 0 0 0 2px rgba(61, 169, 255, 0.5);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+}
+
+/* Scrollbars use the theme colors, for a long link in the pay box or a popup taller than the browser allows. */
+html,
+textarea {
+  scrollbar-color: var(--field-border) transparent;
+}
+
+body {
+  margin: 0;
+  width: 360px;
+  padding: 16px 16px 14px;
+  background:
+    radial-gradient(130% 60% at 0% 0%, var(--glow-1), transparent 60%),
+    radial-gradient(110% 50% at 100% 100%, var(--glow-2), transparent 65%),
+    var(--bg);
+  color: var(--text);
+  font: 13px/1.5 var(--ui);
+}
+
+::selection {
+  background: var(--selection);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.blade {
+  fill: var(--blade);
+}
+
+.wordmark {
+  font-size: 13px;
+  font-weight: 300;
+  letter-spacing: 4.5px;
+}
+
+.pill {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--text-2);
+  font: 10.5px/1.6 var(--mono);
+  white-space: nowrap;
+}
+
+.pill.ok {
+  border-color: var(--ok-edge);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.pill.warn {
+  border-color: var(--warn-edge);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.pill.off {
+  border-color: var(--danger-edge);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.detail {
+  margin: 10px 2px 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+section {
+  margin-top: 12px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+h2 {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+textarea,
+input {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 14px;
+  background: var(--inset);
+  color: var(--text);
+  font: 12px/1.45 var(--mono);
+  resize: none;
+  scrollbar-width: thin;
+  transition: border-color 0.2s ease-out, box-shadow 0.2s ease-out;
+}
+
+input {
+  font: 12.5px/1.4 var(--ui);
+}
+
+textarea::placeholder,
+input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+textarea:focus,
+input:focus {
+  outline: none;
+  border-color: var(--highlight);
+  box-shadow: var(--shadow-field);
+}
+
+button {
+  min-height: 34px;
+  padding: 7px 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font: 600 12.5px/1.2 var(--ui);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease-out, border-color 0.2s ease-out, box-shadow 0.2s ease-out, color 0.2s ease-out;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--border-glow);
+  background: var(--surface-hover);
+  color: var(--highlight);
+  box-shadow: var(--shadow-hover);
+}
+
+button:active:not(:disabled) {
+  background: var(--pressed);
+}
+
+button:focus-visible {
+  outline: none;
+  border-color: var(--highlight);
+  box-shadow: var(--focus-ring);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.accent {
+  width: 100%;
+  min-height: 38px;
+  margin-top: 10px;
+  border-color: var(--accent-edge);
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-accent);
+}
+
+button.accent:hover:not(:disabled) {
+  border-color: var(--accent-hover-edge);
+  background: var(--accent-hover);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-accent-hover);
+}
+
+button.accent:active:not(:disabled) {
+  background: var(--accent-pressed);
+}
+
+button.accent:focus-visible {
+  border-color: var(--highlight);
+  box-shadow: var(--focus-ring), var(--shadow-accent);
+}
+
+button.link {
+  min-height: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  box-shadow: none;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+  color: var(--highlight);
+  box-shadow: none;
+  text-decoration: underline;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.row.end {
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+/* The caption stays visible once the input holds text and its placeholder is hidden. */
+label.field {
+  display: block;
+  margin: 0 2px 6px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.hint {
+  margin: 8px 2px 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.row .hint {
+  margin: 0;
+}
+
+.address {
+  display: block;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--inset);
+  color: var(--text);
+  font: 11.5px/1.55 var(--mono);
+  word-break: break-all;
+  user-select: all;
+}
+
+.found {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.found li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+
+.found li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.found .what {
+  min-width: 0;
+}
+
+.found .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.found .who {
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.found .head .pill {
+  flex: none;
+  padding: 0 8px;
+  font-size: 10px;
+}
+
+.found .says {
+  color: var(--text-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The address is a button that expands to the full, wrapped address when pressed, and the rest of the row makes room. */
+.found button.addr {
+  display: block;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-3);
+  font: 400 11px/1.5 var(--mono);
+  text-align: left;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.found button.addr:hover:not(:disabled) {
+  background: none;
+  color: var(--text-2);
+  box-shadow: none;
+  text-decoration: underline;
+}
+
+.found button.addr:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.found button.addr[aria-expanded="true"] {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--text);
+}
+
+.found button.addr[aria-expanded="true"]:hover:not(:disabled) {
+  background: var(--inset);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.message {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-edge);
+  border-radius: 16px;
+  background: var(--warn-soft);
+  color: var(--on-warn);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.message.ok {
+  border-color: var(--ok-edge);
+  background: var(--ok-soft);
+  color: var(--text);
+}
+
+.warning {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--danger-edge);
+  border-radius: 14px;
+  background: var(--danger-soft);
+  color: var(--on-danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding: 0 2px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

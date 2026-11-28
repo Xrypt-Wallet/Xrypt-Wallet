@@ -1,0 +1,341 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Avalonia;
+using Xrypt.Engine.Browser;
+using Xrypt.Engine.Files;
+using Xrypt.Engine.Logging;
+using Xrypt.Engine.Memory;
+using Xrypt.Engine.Money;
+using Xrypt.Engine.Vault;
+
+namespace Xrypt.App;
+
+internal static class Program
+{
+    // Held for the lifetime of the process and released by the OS on exit.
+    private static Mutex? _singleInstanceMutex;
+
+    private const string SingleInstanceName = @"Local\Xrypt.Instance";
+
+    /// <summary>Signaled by a second launch so the running instance brings its window forward
+    /// (Windows only, because .NET does not support named events on other platforms).</summary>
+    internal const string ActivateEventName = @"Local\Xrypt.Wake";
+
+    /// <summary>Gets the monero: link this launch was started with (the system opening a link in
+    /// Xrypt), which the app places in the Send tab once a wallet is open.</summary>
+    internal static string? LaunchLink { get; private set; }
+
+    /// <summary>Gets whether Enhanced Security protects this run (it was on and confirmed at
+    /// start).</summary>
+    internal static bool EnhancedAtStart { get; private set; }
+
+    /// <summary>Gets whether Enhanced Security was on but never confirmed, so this run started without
+    /// it.</summary>
+    internal static bool EnhancedNotConfirmed { get; private set; }
+
+    /// <summary>Gets whether this run was started with --no-enhanced-security, which switched Enhanced Security
+    /// off.</summary>
+    internal static bool EnhancedOffFromCommandLine { get; private set; }
+
+    /// <summary>Gets whether the settings file was unreadable, so this run started with the
+    /// defaults.</summary>
+    internal static bool SettingsWereDamaged { get; private set; }
+
+    /// <summary>Gets the options the Avalonia Windows backend was started with; Enhanced Security
+    /// switched on later sets <see cref="Win32PlatformOptions.OverlayPopups"/> on this same
+    /// instance.</summary>
+    internal static Win32PlatformOptions PlatformOptions { get; } = new();
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        // A browser starting Xrypt as the native messaging host of the Browser link extension: no window
+        // and no vault, only messages passed to the running app (see NativeHost). Started this way by
+        // anything other than the Browser link extension, it stops here.
+        CompanionCaller? caller = NativeHost.TryIdentifyCaller(args, out bool hostLaunch);
+        if (hostLaunch)
+        {
+            return caller is { } browser ? RunNativeHost(browser) : 3;
+        }
+
+        // With --remove-registrations, the program removes the browser connections and the monero: link handler
+        // that point to it (and only those), so nothing is left pointing to a deleted file.
+        if (args is ["--remove-registrations"])
+        {
+            return RemoveRegistrations();
+        }
+
+        // Loading the settings reports whether the file was damaged (the next save clears that
+        // state).
+        AppSettings settings = AppServices.Instance.Settings;
+        SettingsWereDamaged = AppSettings.RecoveredFromCorruptFile;
+
+        // The way back when Enhanced Security does not recognize the keyboard or mouse of this computer
+        // as devices: "Xrypt.exe --no-enhanced-security" switches it off and then starts normally. Not
+        // while a copy is running, because that copy would write its own setting back when it closes.
+        if (args is ["--no-enhanced-security"])
+        {
+            if (IsAppRunning())
+            {
+                Tell("Xrypt is still running. Close it first (from the taskbar, or in Task Manager if it does not respond), then start it again with --no-enhanced-security.");
+                return 2;
+            }
+
+            DisableEnhancedSecurity();
+            EnhancedOffFromCommandLine = true; // shown on screen, so it is never off without anyone knowing
+            args = [];
+        }
+
+        string? launchLink = args.Length == 1 && MoneroUri.IsUri(args[0]) ? CompanionProtocol.CleanPaymentUri(args[0]) : null;
+        bool unconfirmed = settings.EnhancedSecurity && !settings.EnhancedSecurityConfirmed;
+        bool enhanced = settings.EnhancedSecurity && settings.EnhancedSecurityConfirmed && EnhancedSecurity.IsSupported;
+        if (enhanced)
+        {
+            // Hidden VNC malware starts apps on a desktop of its own, out of the user's sight.
+            if (!EnhancedSecurity.OnInteractiveDesktop(out string where))
+            {
+                Log.Initialize(AppServices.Instance.LogsDirectory);
+                Log.Warn($"Enhanced Security: refused to start on the desktop \"{where}\", which is not the visible one.");
+                return 4;
+            }
+
+            Log.Initialize(AppServices.Instance.LogsDirectory); // so a failing protection is recorded
+            EnhancedSecurity.HardenProcess(); // before anything secret is in memory
+        }
+
+        // Two instances would race on wallets.dat and settings.json, start two wallet-rpc children and
+        // defeat the sweep of orphaned temporary folders, so the first instance wins.
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceName, out bool createdNew);
+        if (!createdNew)
+        {
+            Log.Initialize(AppServices.Instance.LogsDirectory);
+            Log.Warn("Another Xrypt instance is running; asking it to come to the front.");
+            if (!HandToRunningInstance(launchLink)
+                && OperatingSystem.IsWindows() && EventWaitHandle.TryOpenExisting(ActivateEventName, out EventWaitHandle? activate))
+            {
+                using (activate)
+                {
+                    activate.Set();
+                }
+            }
+
+            return 2;
+        }
+
+        if (unconfirmed)
+        {
+            // Switched on last time but never confirmed: the app was closed during the countdown,
+            // possibly because nothing could be clicked. This run starts without it and says so.
+            settings.EnhancedSecurity = false;
+            TrySaveSettings();
+            EnhancedNotConfirmed = true;
+        }
+
+        LaunchLink = launchLink;
+        EnhancedAtStart = enhanced;
+        try
+        {
+            BuildAvaloniaApp(overlayPopups: enhanced).StartWithClassicDesktopLifetime(args);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            // Last-resort handler, because without it an exception on the UI thread ends the
+            // process with nothing in the log. It never rethrows secrets; Log writes only the type
+            // and the message.
+            Log.Initialize(AppServices.Instance.LogsDirectory);
+            Log.Error("Fatal: the application crashed", ex);
+            Console.Error.WriteLine($"Xrypt stopped with an error: {ex.GetType().Name}: {ex.Message}");
+            Console.Error.WriteLine("The details are in the log folder: " + AppServices.Instance.LogsDirectory);
+            return 1;
+        }
+        finally
+        {
+            GC.KeepAlive(_singleInstanceMutex);
+        }
+    }
+
+    public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(overlayPopups: false);
+
+    /// <param name="overlayPopups">Whether menus, lists and tooltips are drawn inside the main window
+    /// rather than in windows of their own (with Enhanced Security they then share its protection from
+    /// screen capture and from input that did not come from a device).</param>
+    private static AppBuilder BuildAvaloniaApp(bool overlayPopups)
+    {
+        PlatformOptions.OverlayPopups = overlayPopups;
+        return AppBuilder.Configure<WalletApp>()
+            .UsePlatformDetect()
+            .With(PlatformOptions)
+            .WithInterFont()
+            .LogToTrace();
+    }
+
+    /// <summary>Runs the native messaging host: messages from the browser arrive on standard input and replies go to
+    /// standard output, each passed through the Browser link endpoint of the running app. It never shows a crash
+    /// dialog in front of the browser; any failure ends the host, and the extension reports that it could not
+    /// connect.</summary>
+    private static int RunNativeHost(CompanionCaller caller)
+    {
+        try
+        {
+            var endpoint = CompanionEndpoint.ForDataDirectory(AppServices.DefaultDataDirectory());
+            var host = new NativeHost(caller,
+                (line, ct) => CompanionClient.SendAsync(endpoint, line, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(60), ct),
+                () => AppServices.ExecutablePath is { } exe && BackgroundStarter.Launch(exe),
+                appRunning: IsAppRunning);
+            using Stream input = Console.OpenStandardInput();
+            using Stream output = Console.OpenStandardOutput();
+            return host.RunAsync(input, output).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("The Xrypt browser host stopped: " + ex.GetType().Name);
+            return 1;
+        }
+    }
+
+    /// <summary>Returns whether a copy of the app holds the single-instance lock (it may still be starting or be
+    /// busy).</summary>
+    private static bool IsAppRunning()
+    {
+        try
+        {
+            if (Mutex.TryOpenExisting(SingleInstanceName, out Mutex? running))
+            {
+                running.Dispose();
+                return true;
+            }
+
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true; // it exists, but this process may not be allowed to open it
+        }
+        catch (Exception ex) when (ex is IOException or WaitHandleCannotBeOpenedException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Removes each registration that points to this program separately, so one that cannot
+    /// be read or removed does not block the others and an uninstall never fails on this.</summary>
+    private static int RemoveRegistrations()
+    {
+        if (AppServices.ExecutablePath is not { } exe)
+        {
+            return 0;
+        }
+
+        string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Xrypt");
+        BrowserPaths paths = BrowserPaths.ForCurrentUser(local);
+        IUserRegistry? registry = OperatingSystem.IsWindows() ? new WindowsUserRegistry() : null;
+        foreach (CompanionBrowser browser in Enum.GetValues<CompanionBrowser>())
+        {
+            Step("the " + browser + " connection", () =>
+            {
+                if (BrowserRegistration.Status(browser, exe, paths, registry) == RegistrationState.Registered)
+                {
+                    BrowserRegistration.Unregister(browser, paths, registry);
+                }
+            });
+        }
+
+        Step("the monero: link handler", () => MoneroLinkRegistration.Unregister(exe, paths, registry)); // only when it belongs to this program
+        return 0;
+
+        static void Step(string what, Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception ex)
+            {
+                Log.Initialize(Path.Combine(AppServices.DefaultDataDirectory(), "logs")); // only when there is something to report
+                Log.Warn($"Uninstall: could not remove {what}: {ex.GetType().Name}");
+            }
+        }
+    }
+
+    /// <summary>Switches Enhanced Security off in the settings for a start that could not otherwise be
+    /// operated (only when no copy is running).</summary>
+    private static void DisableEnhancedSecurity()
+    {
+        AppSettings settings = AppServices.Instance.Settings;
+        settings.EnhancedSecurity = false;
+        settings.EnhancedSecurityConfirmed = false;
+        TrySaveSettings();
+        Log.Initialize(AppServices.Instance.LogsDirectory);
+        Log.Info("Enhanced Security switched off from the command line.");
+    }
+
+    private static void TrySaveSettings()
+    {
+        try
+        {
+            AppServices.Instance.SaveSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Initialize(AppServices.Instance.LogsDirectory);
+            Log.Error("Saving settings failed", ex);
+        }
+    }
+
+    /// <summary>Hands a second launch to the copy already running: the link it was started with, or only a
+    /// request to come forward. That copy may still be starting and gets a few seconds to listen. Returns
+    /// false when the copy did not accept it; its window is then brought forward instead and explains
+    /// why.</summary>
+    private static bool HandToRunningInstance(string? link)
+    {
+        try
+        {
+            var request = new CompanionRequest(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)),
+                link is null ? CompanionRequestType.Show : CompanionRequestType.Pay, CompanionCaller.Link, link ?? string.Empty);
+            byte[]? reply = CompanionClient.SendAsync(AppServices.Instance.CompanionEndpoint, CompanionProtocol.Serialize(request),
+                TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            return reply is not null && Took(reply);
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns whether the running copy answered ok (a refusal counts as not
+    /// accepted).</summary>
+    private static bool Took(byte[] reply)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(reply);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Shows a message to someone who started Xrypt from a shortcut or a command line: a
+    /// dialog on Windows, where an app has no console, and standard error elsewhere.</summary>
+    private static void Tell(string message)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            MessageBoxW(IntPtr.Zero, message, "Xrypt", MB_ICONWARNING);
+        }
+        else
+        {
+            Console.Error.WriteLine(message);
+        }
+    }
+
+    private const uint MB_ICONWARNING = 0x30;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
+}

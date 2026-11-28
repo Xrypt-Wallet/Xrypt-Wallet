@@ -1,0 +1,371 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
+             x:Class="Xrypt.App.Views.Wallet.HistoryTab"
+             x:DataType="vm:WalletViewModel">
+    <UserControl.Styles>
+        <!-- The ledger (Settings, Appearance, Detailed history): one compact line per transaction (columns
+             22,10,124,14,*,14,136,14,136,14,136,6,32 in both heads and rows), with fixed-width digits aligned right so
+             they line up in each column. At the narrowest window (900 px) the labels cell keeps about 150 px, and what
+             does not fit next to the title moves to a second line whole. -->
+        <Style Selector="TextBlock.figure">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style Selector="TextBlock.columnHead">
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="LetterSpacing" Value="1.2"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Border.ledgerRow">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="c:Spotlight.IsEnabled" Value="True"/>
+        </Style>
+        <Style Selector="Border.ledgerRow.concise">
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="Padding" Value="10,8"/>
+        </Style>
+        <Style Selector="Border.ledgerRow:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}"/>
+        </Style>
+        <Style Selector="Border.ledgerRow.open">
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}"/>
+        </Style>
+        <!-- The chevron at the end of a row points up while its details are open (it turns in 160 ms when motion is on) -->
+        <Style Selector="c|Icon.chevron.open">
+            <Setter Property="RenderTransform" Value="rotate(180deg)"/>
+        </Style>
+        <Style Selector="Window.motion c|Icon.chevron">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut"/>
+                </Transitions>
+            </Setter>
+        </Style>
+        <!-- A label: who was paid, or which address received -->
+        <Style Selector="Border.labelChip">
+            <Setter Property="Background" Value="{DynamicResource InfoSoft}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabelChipEdge}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="7,1"/>
+        </Style>
+        <Style Selector="Border.labelChip TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{DynamicResource InfoBrush}"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="MaxWidth" Value="160"/>
+        </Style>
+
+        <!-- The direction mark of the two-line rows: a ring, green with an arrow down and left for money in, blue with
+             an arrow up and right for money out, and red with a cross for a failed send -->
+        <Style Selector="Border.direction">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="CornerRadius" Value="18"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Border.direction c|Icon">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="StrokeThickness" Value="2.2"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource ArcBrightBrush}"/>
+        </Style>
+        <Style Selector="Border.direction.incoming">
+            <Setter Property="Background" Value="{DynamicResource SuccessSoft}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}"/>
+        </Style>
+        <Style Selector="Border.direction.incoming c|Icon">
+            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+        </Style>
+        <Style Selector="Border.direction.failed">
+            <Setter Property="Background" Value="{DynamicResource DangerSoft}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
+        </Style>
+        <Style Selector="Border.direction.failed c|Icon">
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+        </Style>
+        <!-- The amount: a plus sign and green for money in, a minus sign in the text color for money out, muted for a failed send -->
+        <Style Selector="TextBlock.rowAmount">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.rowAmount.incoming">
+            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.rowAmount.failed">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <UserControl.Resources>
+        <!-- The details of a row (in either layout): ID, status, amount, destination, fee, note and proof -->
+        <DataTemplate x:Key="RowDetails" x:DataType="vm:HistoryRow">
+            <Border Classes="inset" Margin="48,2,12,12" Padding="16,14">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="110,*,Auto">
+                        <TextBlock Grid.Column="0" Text="Transaction ID" Classes="caption" VerticalAlignment="Center"/>
+                        <SelectableTextBlock Grid.Column="1" Classes="mono" FontSize="11.5" Text="{Binding TxId}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" Classes="ghost icon" VerticalAlignment="Center" Margin="8,0,0,0"
+                                AutomationProperties.AutomationId="History.CopyTxId" AutomationProperties.Name="Copy transaction ID" ToolTip.Tip="Copy transaction ID"
+                                Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.CopyRowTxIdCommand}" CommandParameter="{Binding}">
+                            <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                        </Button>
+                    </Grid>
+                    <Grid ColumnDefinitions="110,*">
+                        <TextBlock Grid.Column="0" Text="Status" Classes="caption"/>
+                        <TextBlock Grid.Column="1" FontSize="12.5" Text="{Binding ConfirmationsText}" TextWrapping="Wrap"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="110,*">
+                        <TextBlock Grid.Column="0" Text="Amount" Classes="caption"/>
+                        <TextBlock Grid.Column="1" Classes="mono" FontSize="12.5" AutomationProperties.AutomationId="History.Amount"
+                                   Text="{Binding AmountText}" TextWrapping="Wrap"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="110,*" IsVisible="{Binding HasReceivedAt}">
+                        <TextBlock Grid.Column="0" Text="To" Classes="caption"/>
+                        <TextBlock Grid.Column="1" FontSize="12.5" Text="{Binding ReceivedAt}" TextWrapping="Wrap"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="110,*" IsVisible="{Binding HasDestinations}">
+                        <TextBlock Grid.Column="0" Text="Sent to" Classes="caption"/>
+                        <ItemsControl Grid.Column="1" ItemsSource="{Binding Destinations}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock FontSize="12.5" Text="{Binding}" TextWrapping="Wrap" Margin="0,0,0,2"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                    <Grid ColumnDefinitions="110,*" IsVisible="{Binding HasFeeLine}">
+                        <TextBlock Grid.Column="0" Text="Network fee" Classes="caption"/>
+                        <TextBlock Grid.Column="1" Classes="mono" FontSize="12.5" Text="{Binding FeeLine}"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="110,*,8,Auto">
+                        <TextBlock Grid.Column="0" Text="Note" Classes="caption" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" MaxLength="500" PlaceholderText="Visible only to you (stored in your vault)"
+                                 AutomationProperties.AutomationId="History.Note" AutomationProperties.Name="Note" Text="{Binding NoteDraft}"/>
+                        <Button Grid.Column="3" AutomationProperties.AutomationId="History.SaveNote" Content="Save note"
+                                Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.SaveNoteCommand}" CommandParameter="{Binding}"/>
+                    </Grid>
+                    <Button HorizontalAlignment="Left" IsVisible="{Binding IsOutgoing}" AutomationProperties.AutomationId="History.Prove" AutomationProperties.Name="Prove this payment"
+                            ToolTip.Tip="Show the transaction key of this payment, to prove it to the recipient"
+                            Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.ProveRowCommand}" CommandParameter="{Binding}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:Icon Data="{StaticResource IconShield}" Width="15" Height="15"/>
+                            <TextBlock Text="Prove this payment"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- The default: two lines per transaction. What happened and with whom, then the date, the note and, while
+             still short of them, the confirmations; the amount on the right; a click (or the chevron) shows the
+             details. -->
+        <DataTemplate x:Key="ConciseRow" x:DataType="vm:HistoryRow">
+            <StackPanel>
+                <Border Classes="ledgerRow concise" Classes.open="{Binding IsExpanded}" Cursor="Hand" Tapped="Row_Tapped">
+                    <Grid ColumnDefinitions="Auto,12,*,16,Auto,6,32">
+                        <Border Grid.Column="0" Classes="direction" Classes.incoming="{Binding IsIncoming}" Classes.failed="{Binding IsFailed}"
+                                AutomationProperties.AutomationId="History.Direction" ToolTip.Tip="{Binding StatusTip}">
+                            <Panel>
+                                <c:Icon Data="{StaticResource IconArrowDownLeft}" IsVisible="{Binding IsIncoming}"/>
+                                <c:Icon Data="{StaticResource IconArrowUpRight}" IsVisible="{Binding IsOutgoing}"/>
+                                <c:Icon Data="{StaticResource IconClose}" IsVisible="{Binding IsFailed}"/>
+                            </Panel>
+                        </Border>
+
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                            <Grid ColumnDefinitions="Auto,Auto,*">
+                                <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
+                                <Border Grid.Column="1" Classes="pill warning" IsVisible="{Binding IsPending}" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="pending" FontSize="10.5" FontWeight="SemiBold"/>
+                                </Border>
+                                <TextBlock Grid.Column="2" Text="{Binding Who}" FontSize="13" Foreground="{DynamicResource TextSecondary}" Margin="8,0,0,0"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasWho}"
+                                           AutomationProperties.AutomationId="History.Who"/>
+                            </Grid>
+                            <TextBlock Text="{Binding Detail}" Classes="caption" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="History.Detail"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="4" Classes="rowAmount" Classes.incoming="{Binding IsIncoming}" Classes.failed="{Binding IsFailed}"
+                                   AutomationProperties.AutomationId="History.RowAmount" Text="{Binding AmountText}"/>
+
+                        <Button Grid.Column="6" Classes="ghost icon" VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="History.Details" AutomationProperties.Name="Details" ToolTip.Tip="Details and the note"
+                                Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.ToggleRowCommand}" CommandParameter="{Binding}">
+                            <c:Icon Classes="chevron" Classes.open="{Binding IsExpanded}" Data="{StaticResource IconChevronDown}" Width="15" Height="15"/>
+                        </Button>
+                    </Grid>
+                </Border>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource RowDetails}" IsVisible="{Binding IsExpanded}"/>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Detailed history: the ledger layout -->
+        <DataTemplate x:Key="LedgerRow" x:DataType="vm:HistoryRow">
+            <StackPanel>
+                <Border Classes="ledgerRow" Classes.open="{Binding IsExpanded}" Cursor="Hand" Tapped="Row_Tapped">
+                    <Grid ColumnDefinitions="22,10,124,14,*,14,136,14,136,14,136,6,32">
+                        <!-- status: confirmed, confirming or failed -->
+                        <Panel Grid.Column="0" VerticalAlignment="Center" Background="Transparent" ToolTip.Tip="{Binding StatusTip}">
+                            <c:Icon Data="{StaticResource IconCheck}" Width="15" Height="15" StrokeThickness="2.2"
+                                    Foreground="{DynamicResource SuccessBrush}" IsVisible="{Binding IsUnlocked}"/>
+                            <c:Icon Data="{StaticResource IconClock}" Width="15" Height="15" StrokeThickness="2"
+                                    Foreground="{DynamicResource WarningBrush}" IsVisible="{Binding IsConfirming}"/>
+                            <c:Icon Data="{StaticResource IconWarning}" Width="15" Height="15" StrokeThickness="2"
+                                    Foreground="{DynamicResource DangerBrush}" IsVisible="{Binding IsFailed}"/>
+                        </Panel>
+
+                        <TextBlock Grid.Column="2" Text="{Binding DateText}" Classes="mono" FontSize="12.5" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+
+                        <!-- what happened, the labels, then your note, on one line while they fit and on a second line,
+                             whole, when the window is narrow, so nothing is cut. Only a note longer than 220 px ends in
+                             an ellipsis. -->
+                        <WrapPanel Grid.Column="4" Orientation="Horizontal" ItemSpacing="6" LineSpacing="3" VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="History.LabelsCell">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                            <Border Classes="pill warning" IsVisible="{Binding IsPending}" Padding="7,1" VerticalAlignment="Center">
+                                <TextBlock Text="pending" FontSize="10.5" FontWeight="SemiBold"/>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding Labels}" VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="3"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Border Classes="labelChip">
+                                            <TextBlock Text="{Binding}"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding Note}" Classes="caption" FontStyle="Italic" Foreground="{DynamicResource TextSecondary}"
+                                       VerticalAlignment="Center" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" MaxWidth="220"
+                                       IsVisible="{Binding HasNote}"/>
+                        </WrapPanel>
+
+                        <TextBlock Grid.Column="6" Classes="figure" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"
+                                   AutomationProperties.AutomationId="History.Incoming" Text="{Binding LedgerIncomingText}"/>
+                        <StackPanel Grid.Column="8" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="1">
+                            <TextBlock Classes="figure" FontWeight="SemiBold" AutomationProperties.AutomationId="History.Outgoing" Text="{Binding LedgerOutgoingText}"/>
+                            <TextBlock Classes="figure" FontSize="10.5" Foreground="{DynamicResource TextTertiary}" Text="{Binding FeeText}"
+                                       IsVisible="{Binding HasFee}"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="10" Classes="figure" Foreground="{DynamicResource TextSecondary}" Text="{Binding BalanceText}"/>
+
+                        <Button Grid.Column="12" Classes="ghost icon" VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="History.Details" AutomationProperties.Name="Details" ToolTip.Tip="Details and the note"
+                                Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.ToggleRowCommand}" CommandParameter="{Binding}">
+                            <c:Icon Classes="chevron" Classes.open="{Binding IsExpanded}" Data="{StaticResource IconChevronDown}" Width="15" Height="15"/>
+                        </Button>
+                    </Grid>
+                </Border>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource RowDetails}" IsVisible="{Binding IsExpanded}"/>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Border Classes="card" Margin="0,14,0,0" Padding="12,10,12,12">
+        <Grid RowDefinitions="Auto,Auto,Auto,*">
+            <!-- Title, filter, search and export -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,16,Auto,*,Auto,8,Auto" Margin="12,6,4,8">
+                <TextBlock Grid.Column="0" Text="TRANSACTIONS" Classes="eyebrow" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <RadioButton Classes="chip" GroupName="HistoryFilter" Content="All" AutomationProperties.AutomationId="History.FilterAll"
+                                 IsChecked="{Binding HistoryFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}"/>
+                    <RadioButton Classes="chip" GroupName="HistoryFilter" Content="Received" AutomationProperties.AutomationId="History.FilterIn"
+                                 IsChecked="{Binding HistoryFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}"/>
+                    <RadioButton Classes="chip" GroupName="HistoryFilter" Content="Sent" AutomationProperties.AutomationId="History.FilterOut"
+                                 IsChecked="{Binding HistoryFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}"/>
+                    <RadioButton Classes="chip" GroupName="HistoryFilter" Content="Pending" AutomationProperties.AutomationId="History.FilterPending"
+                                 IsChecked="{Binding HistoryFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}"/>
+                </StackPanel>
+                <TextBox Grid.Column="4" Width="250" PlaceholderText="Search labels, notes, IDs" VerticalAlignment="Center"
+                         AutomationProperties.AutomationId="History.Search" AutomationProperties.Name="Search transactions" Text="{Binding HistorySearch}">
+                    <TextBox.InnerLeftContent>
+                        <c:Icon Data="{StaticResource IconSearch}" Width="15" Height="15" Margin="10,0,0,0" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                    </TextBox.InnerLeftContent>
+                </TextBox>
+                <Button Grid.Column="6" Classes="ghost" VerticalAlignment="Center" AutomationProperties.AutomationId="History.Export" AutomationProperties.Name="Export CSV"
+                        Command="{Binding ExportHistoryCommand}" ToolTip.Tip="Save the transactions of this account (with your notes) as a CSV file">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:Icon Data="{StaticResource IconDownload}" Width="16" Height="16"/>
+                        <TextBlock Text="Export CSV"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+            <Border Grid.Row="1" conv:CloseButtons.Enabled="True" Margin="12,0,12,6" AutomationProperties.AutomationId="History.NoticeCallout"
+                    IsVisible="{Binding HistoryNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="History.Notice" AutomationProperties.LiveSetting="Assertive" Text="{Binding HistoryNotice}"/>
+            </Border>
+
+            <!-- Column heads of the detailed ledger above the list (they stay in place while it scrolls) -->
+            <Border Grid.Row="2" Padding="10,6" Margin="0,0,0,2" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1"
+                    AutomationProperties.AutomationId="History.Columns">
+                <Border.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="HasHistory"/>
+                        <Binding Path="HistoryDetailed"/>
+                    </MultiBinding>
+                </Border.IsVisible>
+                <Grid ColumnDefinitions="22,10,124,14,*,14,136,14,136,14,136,6,32">
+                    <TextBlock Grid.Column="2" Classes="columnHead" Text="DATE"/>
+                    <TextBlock Grid.Column="4" Classes="columnHead" Text="LABELS"/>
+                    <TextBlock Grid.Column="6" Classes="columnHead" Text="IN" HorizontalAlignment="Right"/>
+                    <TextBlock Grid.Column="8" Classes="columnHead" Text="OUT" HorizontalAlignment="Right"
+                               ToolTip.Tip="The amount sent; the network fee is shown below it"/>
+                    <TextBlock Grid.Column="10" Classes="columnHead" Text="BALANCE" HorizontalAlignment="Right"
+                               ToolTip.Tip="The balance of this account after this transaction, fees included"/>
+                </Grid>
+            </Border>
+
+            <!-- The rows, two lines each or as the ledger (Settings, Appearance, Detailed history); the code-behind
+                 sets the template, so only the layout in use is built -->
+            <ItemsControl x:Name="HistoryList" Grid.Row="3" Classes="scrolling" c:LongList.Threshold="150" IsVisible="{Binding HasHistory}"
+                          AutomationProperties.AutomationId="History.List" AutomationProperties.Name="Transactions" ItemsSource="{Binding History}"
+                          ItemTemplate="{StaticResource ConciseRow}"/>
+
+            <!-- Nothing matches the filter or search -->
+            <StackPanel Grid.Row="3" AutomationProperties.AutomationId="History.NoMatches" IsVisible="{Binding NoHistoryMatches}" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Spacing="8" Margin="0,30">
+                <c:Icon Data="{StaticResource IconSearch}" Width="22" Height="22" Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center"/>
+                <TextBlock Text="No transaction matches" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Classes="muted" HorizontalAlignment="Center" Text="Pick a different filter, or clear the search."/>
+            </StackPanel>
+
+            <!-- Nothing to show -->
+            <StackPanel Grid.Row="3" AutomationProperties.AutomationId="History.Empty" IsVisible="{Binding !HasHistory}" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Spacing="10" Margin="0,30">
+                <Border Width="52" Height="52" CornerRadius="16" Background="{DynamicResource SurfaceAlt}" HorizontalAlignment="Center">
+                    <c:Icon Data="{StaticResource IconHistory}" Width="22" Height="22" Foreground="{DynamicResource TextTertiary}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="No transactions yet" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Classes="muted" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="360" TextWrapping="Wrap"
+                           Text="Incoming and outgoing payments show up here once the wallet has scanned their blocks."/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

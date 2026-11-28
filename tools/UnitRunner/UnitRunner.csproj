@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Console runner for the unit tests, based on reflection. Some environments block
+    the VSTest host, and "dotnet test" then finds zero tests. The test sources are
+    compiled into this executable, which runs every [Fact] and [Theory] itself.
+    Run it with "dotnet run -c Release" on this project.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Test sources live outside the project dir; default globbing must not double-include. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <!-- Recursive so tests in subfolders are picked up too; obj/bin hold generated files. -->
+    <Compile Include="..\..\tests\Xrypt.Engine.Tests\**\*.cs"
+             Exclude="..\..\tests\Xrypt.Engine.Tests\obj\**;..\..\tests\Xrypt.Engine.Tests\bin\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.assert" Version="2.9.3" />
+    <PackageReference Include="xunit.core" Version="2.9.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Xrypt.Engine\Xrypt.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

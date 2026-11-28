@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    # The Avalonia packages build only when they share one version, so they are grouped into one pull request
+    # instead of one per project, which could not pass on its own.
+    groups:
+      avalonia:
+        patterns:
+          - "Avalonia*"
+  # global.json names the exact SDK the release is built with (and so the runtime packs it brings).
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule:
+      interval: weekly

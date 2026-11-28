@@ -1,0 +1,291 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Xrypt.Engine.Logging;
+
+namespace Xrypt.Engine.Memory;
+
+/// <summary>
+/// Applies the memory protection of Enhanced Security on Windows. Other programs running as the same user can no
+/// longer open Xrypt or its monero-wallet-rpc to read or write their memory, create threads in them, or undo
+/// the restriction; they can still see the processes and terminate them. Injection that needs no process handle
+/// (window hooks, or thread handles, which keep their default access) is not covered, and a handle opened before
+/// this runs keeps its access.
+/// <para>
+/// The process access list is replaced by one that grants the user's programs only query, wait and terminate,
+/// and an OWNER RIGHTS entry removes the owner's implicit right to rewrite it. Administrators and holders of the
+/// debug privilege are not affected, since nothing at user level can restrict them. The approach is comparable
+/// to the memory protection in VeraCrypt.
+/// </para>
+/// </summary>
+public static class ProcessHardening
+{
+    private const uint DACL_SECURITY_INFORMATION = 0x00000004;
+
+    private static readonly object Sync = new();
+    private static readonly List<Process> TrackedChildren = new();
+
+    public static bool IsSupported => OperatingSystem.IsWindows();
+
+    /// <summary>Gets whether <see cref="Enable"/> has been called; it stays true for the rest of the run.</summary>
+    public static bool Enabled { get; private set; }
+
+    /// <summary>Gets whether the access list of this process was replaced (false when Windows refused).</summary>
+    public static bool SelfProtected { get; private set; }
+
+    /// <summary>Protects this process and every child it has started or will start.</summary>
+    public static void Enable()
+    {
+        if (!IsSupported)
+        {
+            return;
+        }
+
+        lock (Sync)
+        {
+            bool isSelfDone = Protect(GetCurrentProcess());
+            int error = Marshal.GetLastWin32Error();
+            SelfProtected |= isSelfDone;
+            Enabled = true;
+            if (!isSelfDone)
+            {
+                Log.WarnOnce("hardening-self", $"Enhanced Security could not protect the memory of this process (Windows error {error}).");
+            }
+
+            TrackedChildren.RemoveAll(HasExited);
+            foreach (Process child in TrackedChildren)
+            {
+                ProtectChild(child);
+            }
+        }
+    }
+
+    /// <summary>Registers a child that holds wallet secrets (monero-wallet-rpc). It is protected at once when
+    /// Enhanced Security is on, otherwise as soon as it is turned on.</summary>
+    public static void Track(Process child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        if (!IsSupported)
+        {
+            return;
+        }
+
+        lock (Sync)
+        {
+            TrackedChildren.RemoveAll(HasExited);
+            TrackedChildren.Add(child);
+            if (Enabled)
+            {
+                ProtectChild(child);
+            }
+        }
+    }
+
+    /// <summary>Sets the restricted access list on a process for which the app holds a full handle.</summary>
+    internal static bool Protect(IntPtr process)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        string? user = identity.User?.Value;
+        if (user is null)
+        {
+            return false;
+        }
+
+        // P marks the list protected (nothing inherited). SYSTEM keeps full access for the OS and security
+        // software. The user's programs get 0x101001, which is SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION |
+        // PROCESS_TERMINATE. OW (OWNER RIGHTS) gets READ_CONTROL alone, which takes away the owner's implicit
+        // permission to rewrite the list.
+        string sddl = "D:P(A;;0x1fffff;;;SY)(A;;0x101001;;;" + user + ")(A;;RC;;;OW)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out IntPtr descriptor, IntPtr.Zero))
+        {
+            return false;
+        }
+
+        try
+        {
+            return SetKernelObjectSecurity(process, DACL_SECURITY_INFORMATION, descriptor);
+        }
+        finally
+        {
+            LocalFree(descriptor);
+        }
+    }
+
+    private static void ProtectChild(Process child)
+    {
+        try
+        {
+            if (!child.HasExited && !Protect(child.Handle))
+            {
+                Log.WarnOnce("hardening-child", $"Enhanced Security could not protect the memory of the wallet backend (Windows error {Marshal.GetLastWin32Error()}).");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // The child exited in the meantime.
+        }
+    }
+
+    private static bool HasExited(Process p)
+    {
+        try
+        {
+            return p.HasExited;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return true;
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string stringSecurityDescriptor, uint stringSdRevision, out IntPtr securityDescriptor, IntPtr securityDescriptorSize);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetKernelObjectSecurity(IntPtr handle, uint securityInformation, IntPtr securityDescriptor);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+}
+
+/// <summary>
+/// Decides, for Enhanced Security on Windows, which keyboard, mouse, touch and pen messages may operate the
+/// window. Only input that the system attributes to a device, to itself, or to an accessibility program it trusts
+/// with UIAccess (such as the on-screen keyboard) is accepted. Input injected with SendInput, or posted or sent
+/// as a synthetic window message (the way hidden-VNC malware drives a window), is dropped. Messages that deliver
+/// text directly (WM_CHAR, WM_UNICHAR, WM_PASTE) are checked as well through <see cref="TextCredit"/>, so another
+/// program cannot type into a focused field either.
+/// </summary>
+public static class InputTrust
+{
+    public const int OriginUnavailable = 0;
+    public const int OriginHardware = 1;
+    public const int OriginInjected = 2;
+    public const int OriginSystem = 4;
+
+    // Messages that cause an action: key presses, button presses and releases, wheels and pointer contact.
+    private static readonly HashSet<uint> ActionMessages =
+    [
+        0x0100, 0x0101, 0x0104, 0x0105, // WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP
+        0x0201, 0x0202, 0x0203,         // WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK
+        0x0204, 0x0205, 0x0206,         // WM_RBUTTON*
+        0x0207, 0x0208, 0x0209,         // WM_MBUTTON*
+        0x020A, 0x020E,                 // WM_MOUSEWHEEL, WM_MOUSEHWHEEL
+        0x020B, 0x020C, 0x020D,         // WM_XBUTTON*
+        0x0240,                         // WM_TOUCH
+        0x0246, 0x0247, 0x024E, 0x024F, // WM_POINTERDOWN, WM_POINTERUP, WM_POINTERWHEEL, WM_POINTERHWHEEL
+        0x00A4, 0x00A5, 0x00A6,         // WM_NCRBUTTON* (the window converts non-client presses to clicks)
+        0x00A7, 0x00A8, 0x00A9,         // WM_NCMBUTTON*
+        0x00AB, 0x00AC, 0x00AD,         // WM_NCXBUTTON*
+
+        // Deliberately excluded: WM_NCLBUTTON*, because dragging by the title bar can arrive as a message the
+        // window sends to itself, and the pointer update and non-client pointer messages, until testing on real
+        // touch and pen hardware confirms they keep working.
+    ];
+
+    // WM_CHAR, WM_UNICHAR, WM_PASTE: text placed in the focused field without its own key press.
+    private static readonly HashSet<uint> TextMessages = [0x0102, 0x0109, 0x0302];
+
+    /// <summary>Returns whether <paramref name="message"/> is subject to this rule; every other message passes.</summary>
+    public static bool IsAction(uint message) => ActionMessages.Contains(message);
+
+    /// <summary>Returns whether the current message came from a device or the system, meaning it was not sent
+    /// from another thread and its source is known to be hardware or the system. It applies to any input
+    /// message, since a mouse move only shows the user is present when it is real.</summary>
+    public static bool IsFromDevice(bool sentByAnotherThread, int? origin) =>
+        !sentByAnotherThread && origin is OriginHardware or OriginSystem;
+
+    /// <summary>
+    /// Returns whether an action message may reach the window. <paramref name="sentByAnotherThread"/> is true for a
+    /// message delivered by SendMessage from another thread (InSendMessageEx), and <paramref name="origin"/> is the
+    /// origin from GetCurrentInputMessageSource, or null when that call failed. An unclear case is refused.
+    /// </summary>
+    public static bool IsTrusted(uint message, bool sentByAnotherThread, int? origin)
+    {
+        if (!IsAction(message))
+        {
+            return true;
+        }
+
+        return IsFromDevice(sentByAnotherThread, origin);
+    }
+
+    /// <summary>Returns whether <paramref name="message"/> carries text, which <see cref="TextCredit"/> decides on.</summary>
+    public static bool IsText(uint message) => TextMessages.Contains(message);
+}
+
+/// <summary>
+/// Decides, per window, whether a text message (WM_CHAR, WM_UNICHAR, WM_PASTE) is accepted under Enhanced
+/// Security. A message sent from another thread (as WM_PASTE and a forged WM_CHAR arrive) or injected with
+/// SendInput is refused, and one from a device or the system is accepted. A message whose source the system
+/// cannot name (a character translated from the window's own key press, or one posted by another program) is
+/// accepted only against a credit. Each device key press grants <see cref="PerKeyPress"/> credits (one character
+/// or both halves of a surrogate pair, and also on the Alt release that ends an Alt+number code), each such
+/// character uses one, and unused credits expire after <see cref="Lifetime"/>. An injected key press clears them.
+/// A program that posts characters therefore gets no more through than the user's own key presses would have
+/// produced, only directly after them, and nothing by itself.
+/// </summary>
+public sealed class TextCredit
+{
+    public const int PerKeyPress = 2;
+    private const int MaxCredits = 2 * PerKeyPress;
+    private const uint WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
+    private const nuint VK_MENU = 0x12;
+
+    /// <summary>The time a credit stays valid. Characters produced by a key press follow it immediately.</summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(2);
+
+    private int _credits;
+    private long _grantedAt;
+
+    /// <summary>Records a key message from a device (<paramref name="now"/> is monotonic milliseconds).</summary>
+    public void KeyFromDevice(uint message, nuint virtualKey, long now)
+    {
+        if (message is WM_KEYDOWN or WM_SYSKEYDOWN || (message is WM_KEYUP or WM_SYSKEYUP && virtualKey == VK_MENU))
+        {
+            _credits = Math.Min(MaxCredits, (HasLapsed(now) ? 0 : _credits) + PerKeyPress);
+            _grantedAt = now;
+        }
+    }
+
+    /// <summary>Records that a key message from another program was dropped, so its translated characters get no credit.</summary>
+    public void KeyInjected() => _credits = 0;
+
+    /// <summary>Clears all credit, for when Enhanced Security is turned on again.</summary>
+    public void Reset() => _credits = 0;
+
+    /// <summary>Returns whether a text message may reach the window; a message without a known source uses a credit.</summary>
+    public bool Allow(bool sentByAnotherThread, int? origin, long now)
+    {
+        if (sentByAnotherThread || origin is InputTrust.OriginInjected)
+        {
+            return false;
+        }
+
+        if (origin is InputTrust.OriginHardware or InputTrust.OriginSystem)
+        {
+            return true;
+        }
+
+        if (_credits <= 0 || HasLapsed(now))
+        {
+            _credits = 0;
+            return false;
+        }
+
+        _credits--;
+        return true;
+    }
+
+    private bool HasLapsed(long now) => now - _grantedAt < 0 || now - _grantedAt > (long)Lifetime.TotalMilliseconds;
+}

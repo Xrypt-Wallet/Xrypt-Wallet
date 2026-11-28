@@ -1,0 +1,126 @@
+# Building a release
+
+A release of Xrypt is a single self-contained executable per platform. It bundles the .NET runtime and every
+library, so it runs on a computer with no .NET installed. Building one requires the .NET 10 SDK.
+
+## Windows
+
+The SDK is already present if Visual Studio builds the project. `dotnet --version` should print `10.x`.
+
+From the repository root (the folder that holds `Xrypt.sln`), in PowerShell:
+
+```powershell
+./publish-windows.ps1
+```
+
+The script runs the equivalent of:
+
+```powershell
+dotnet publish src/Xrypt.App/Xrypt.App.csproj `
+    -c Release -r win-x64 -p:PublishSingleFile=true -p:SelfContained=true `
+    -o release/win-x64
+```
+
+The result is `release/win-x64/Xrypt.exe`, one file of roughly 70 to 90 MB, since it contains the whole runtime. It
+carries the program icon, can be copied anywhere, and needs nothing else installed. The first start can take a
+moment, because a single-file program unpacks its native libraries to a temporary folder once.
+
+## Windows installers
+
+Both installers are in the repository: `installer/Xrypt.iss` (Inno Setup 6, the setup program) and
+`installer/Xrypt.wxs` (WiX Toolset 3, the `.msi`). Each takes the published exe and the docs from `out/`. Publish
+`win-x64` there, copy `README.md`, `SECURITY.md`, `CHANGELOG.md`, `LICENSE` and `THIRD-PARTY-NOTICES.md` next to the
+exe, then run the commands in the header of the installer file. The release workflow builds and test-installs both.
+A silent per-user install must put the exact published exe in place, and uninstalling must remove it again.
+
+## Linux and macOS
+
+On Linux:
+
+```bash
+./publish-linux.sh          # writes release/linux-x64/Xrypt
+```
+
+On macOS, publish with `-r osx-x64` (Intel) or `-r osx-arm64` (Apple Silicon). A macOS program from an unidentified
+developer needs a right-click and Open the first time, or code signing and notarization for distribution.
+
+`SelfContained` and `PublishSingleFile` apply only when publishing (`_IsPublishing`), so a plain
+`dotnet publish -r <rid>` produces the single file while ordinary builds stay framework-dependent. Publishing writes
+no symbol files, and source paths in compiler output are mapped to `/src/`.
+
+## Signing
+
+An unsigned `.exe` triggers SmartScreen ("Windows protected your PC") on other computers. For personal use, choose
+More info and then Run anyway. To distribute without that warning, sign the binary with a code-signing certificate
+(`signtool sign /fd SHA256 ...`). This matters more for a wallet than for most programs, because users trust the
+binary with their keys.
+
+## Maturity
+
+A packaged `.exe` looks finished, but packaging changes nothing about the code's maturity.
+
+- The program is a beta, unaudited release. Have it professionally audited before it holds real mainnet funds.
+- Exercise the full flow on stagenet before mainnet ([STAGENET-TESTING.md](STAGENET-TESTING.md)).
+- The package does not include `monero-wallet-rpc`, by design. Whoever runs it points Settings at their own verified
+  `monero-wallet-rpc` (see [SETUP-MONERO-RPC.md](SETUP-MONERO-RPC.md)) or uses the in-program Download & install,
+  which fetches the official build and checks Monero's signature and checksum first. The program never ships someone
+  else's key-handling binary.
+- Back up every seed independently of the program.
+
+## Versions
+
+The version is set in `src/Xrypt.App/Xrypt.App.csproj`. `<ReleaseVersion>` is the name the tag, the archives,
+Settings and the Browser link use. Beside it, `<Version>` (SemVer) and `<FileVersion>` (numeric, four fields,
+also the MSI's version) carry the same release in the forms .NET and Windows need, so change all three together,
+with the `<Version>` in `Directory.Build.props` (every other assembly) and the `assemblyIdentity` version in
+`src/Xrypt.App/app.manifest` (the four-field form).
+For a release `1.0.0`, `<ReleaseVersion>` and `<Version>` are `1.0.0` and `<FileVersion>` is `1.0.0.0`. The
+Browser link's manifests take their version from `<ReleaseVersion>` when `extension/build.mjs` runs. Every other
+assembly takes its version and metadata from `Directory.Build.props`.
+
+## Automated releases
+
+`.github/workflows/release.yml` runs the unit tests, then builds single-file self-contained executables for
+`win-x64`, `linux-x64` and `osx-arm64`, plus two Windows installers: `Xrypt-<tag>-win-x64-setup.exe` (Inno Setup,
+from `installer/Xrypt.iss`) and `Xrypt-<tag>-win-x64.msi` (WiX Toolset 3, from `installer/Xrypt.wxs`).
+`<tag>` is the release tag, so the Windows archive of 1.0.0 is `Xrypt-v1.0.0-win-x64.zip`. Each installer is
+checked in the same job. A silent per-user install must put the exact published exe in place, and
+uninstalling must remove it again, together with a `monero:` link handler pointing at it. Each archive holds the
+executable plus `README.md`, `SECURITY.md`, `CHANGELOG.md`, `LICENSE` and `THIRD-PARTY-NOTICES.md`. The
+Browser link is packaged for Chrome and Firefox (`Xrypt-<tag>-browser-chrome.zip` and `...-browser-firefox.zip`, from
+`extension/`). Everything is attached, with a `SHA256SUMS` file, to a draft release for review and publishing. There
+are two ways to start the workflow.
+
+- Push a tag such as `v1.0.0`.
+- Run it by hand (no git needed) from GitHub, Actions, Release, Run workflow, with `version` set to `v1.0.0`. The draft
+  targets the commit the run started from (normally `main`). GitHub creates the tag only when Publish is pressed on
+  the draft, and the workflow never creates or moves a tag. A run without a version only builds (a dry run) and
+  publishes nothing.
+
+Before building, the workflow stops if the version is not `vX.Y.Z`, optionally followed by a `-suffix`, if it does
+not match `<ReleaseVersion>` in `Xrypt.App.csproj` (or `<Version>` when there is no `<ReleaseVersion>`), if
+`CHANGELOG.md` has no `## <version>` section, or if a release already exists for it (draft or published). After
+building, it runs the Windows end-to-end test (`e2e-windows.yml`) on the very `win-x64` zip it built, and drafts
+nothing if that test fails. The release notes are a warning header followed by that CHANGELOG section. A version with
+a hyphen (`-rc.1`, for example) is marked as a pre-release, so it never shows as the repository's latest release. The
+binaries are unsigned until a code-signing certificate is added to the workflow.
+
+The commit being released must be on the default branch, and the plan job stops otherwise. A draft built from a
+different commit than the one a new run starts from is an error, not a no-op, so delete that draft or run again from
+its commit. The release job attests the files it attaches (who built them, from which commit and run). Check one with
+`gh attestation verify <file> --repo <owner>/<repo>`, which tells you what a `SHA256SUMS` made in the same run cannot.
+
+The SDK the release is built with is exactly the one `global.json` names. Every workflow reads it from there, no newer
+patch is taken, and Dependabot proposes the next one. Raising it is a reviewed change, because the runtime packs inside
+the exe come with it. Those packs (the .NET runtime and apphost for each platform) are not in any lock file, so
+`tools/runtime-packs.sh` holds them to the hashes in `tools/runtime-packs.sha512`. CI checks them on every push and the
+release checks them after publishing, so a pack that is not the pinned one stops the release. After raising the SDK in
+`global.json`, run `bash tools/runtime-packs.sh update` and review the new hashes in the same change. The script needs
+`openssl`, which is present on the GitHub runners and in Git for Windows.
+
+Publishing a draft creates its tag, which starts the workflow again. That run finds the existing release and does
+nothing. While a draft exists, do not also push the tag by hand, since the tag would point wherever it was pushed and
+not necessarily at the commit that was built.
+
+Before releasing, check that CI is green on the commit being released and that `CHANGELOG.md` has a section for the
+version.

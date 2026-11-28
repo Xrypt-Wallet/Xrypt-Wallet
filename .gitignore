@@ -1,0 +1,34 @@
+bin/
+obj/
+*.user
+.vs/
+.idea/
+.vscode/
+.DS_Store
+[Dd]ebug/
+[Rr]elease/
+TestResults/
+*.binlog
+
+# Local build and release outputs (build scripts, workflows, RELEASE.md)
+out/
+dist/
+obj-msi/
+extension-dist/
+extension/dist/
+.avalonia-build-tasks/
+node_modules/
+
+# Screen and end-to-end check outputs
+ui-snapshots/
+e2e-screens/
+e2e-screens-windows/
+
+# Wallet data and keys that must never be committed
+*.dat
+*.dat.tmp
+*.dat.replaced-*
+wallets.cache
+wallets.cache.tmp
+attempts.json
+*.pem

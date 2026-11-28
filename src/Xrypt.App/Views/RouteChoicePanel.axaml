@@ -1,0 +1,69 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:v="clr-namespace:Xrypt.App.Views"
+             x:Class="Xrypt.App.Views.RouteChoicePanel"
+             x:DataType="vm:RouteChoiceViewModel">
+
+    <!-- Route choice on the first run (startup setup card and Create your vault): built-in Tor, the default for a new
+         install, or Direct. Hidden once a vault exists; Settings, behind the password, change it from then on. -->
+    <StackPanel Spacing="8" IsVisible="{Binding Offered}" AutomationProperties.AutomationId="FirstRun.Route">
+        <TextBlock Text="HOW XRYPT CONNECTS TO THE NETWORK" Classes="eyebrow" IsVisible="{Binding ShowHeading}"/>
+
+        <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding WaitsForSettings}" AutomationProperties.AutomationId="FirstRun.WaitsForSettings"
+                   Text="The settings file could not be read, so the connection is picked in Settings. Open them, review the choices and save. No node is contacted before that."/>
+
+        <!-- A single row, so the Download &amp; install button of the setup card stays in the first view -->
+        <StackPanel Spacing="6" IsVisible="{Binding CanChoose}">
+            <StackPanel Orientation="Horizontal" Spacing="20">
+                <RadioButton GroupName="FirstRunRoute" AutomationProperties.AutomationId="FirstRun.Tor" AutomationProperties.Name="Built-in Tor"
+                             ToolTip.Tip="This is the recommended choice: nodes never learn your IP address, and no traffic leaves directly while Tor is connecting"
+                             IsChecked="{Binding RouteMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <c:Icon Data="{StaticResource IconOnion}" Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Built-in Tor" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton GroupName="FirstRunRoute" AutomationProperties.AutomationId="FirstRun.Direct" AutomationProperties.Name="Direct, the node sees your IP"
+                             IsChecked="{Binding RouteMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="Direct" FontWeight="SemiBold"/>
+                        <TextBlock AutomationProperties.AutomationId="FirstRun.DirectMeans" Foreground="{DynamicResource TextSecondary}" Text="(the node sees your IP)"/>
+                    </StackPanel>
+                </RadioButton>
+            </StackPanel>
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding OwnProxyChosen}" AutomationProperties.AutomationId="FirstRun.OwnProxy"
+                       Text="A SOCKS proxy of your own is set in Settings. It is used until you pick one of these."/>
+        </StackPanel>
+
+        <!-- Tor selected and a tor present: connection progress -->
+        <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding ShowTorStatus}" AutomationProperties.AutomationId="FirstRun.TorStatus">
+            <Ellipse Grid.Column="0" Width="8" Height="8" Margin="0,0,9,0" VerticalAlignment="Center"
+                     Classes.pulse="{Binding Tor.IsStarting}"
+                     Fill="{Binding Tor.IsReady, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
+            <TextBlock Grid.Column="1" Classes="mono" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="FirstRun.TorStatusText" Text="{Binding Tor.StatusText}"/>
+            <Button Grid.Column="2" Margin="12,0,0,0" Content="Start Tor" Command="{Binding StartTorCommand}" IsEnabled="{Binding !Tor.IsStarting}"
+                    IsVisible="{Binding !Tor.IsReady}" AutomationProperties.AutomationId="FirstRun.StartTor" AutomationProperties.Name="Start Tor"/>
+        </Grid>
+
+        <!-- Tor selected and no tor yet: install it here. This download is the only direct connection. -->
+        <Border Classes="inset" Padding="12,10" IsVisible="{Binding NeedsTorInstall}" AutomationProperties.AutomationId="FirstRun.TorInstall">
+            <StackPanel Spacing="8">
+                <!-- The line that stays visible says that this download is a direct connection -->
+                <c:HelpNote AutomationProperties.AutomationId="FirstRun.TorInstallNote" Title="the Tor download"
+                            Summary="Tor is not installed yet. This download goes straight to torproject.org."
+                            Detail="Tor is not installed yet. This single download goes straight to torproject.org (Tor cannot fetch itself), and the Tor Project signature is verified before anything is installed. Wallets wait until Tor is connected."/>
+                <v:TorSetupPanel Brief="True" DataContext="{Binding TorSetup}"/>
+            </StackPanel>
+        </Border>
+
+        <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="FirstRun.SaveProblem"
+                IsVisible="{Binding SaveProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextOnWarning}" Text="{Binding SaveProblem}"/>
+        </Border>
+    </StackPanel>
+</UserControl>

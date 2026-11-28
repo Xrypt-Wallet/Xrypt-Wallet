@@ -1,0 +1,172 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Xrypt.Engine.Logging;
+
+namespace Xrypt.App.ViewModels;
+
+/// <summary>The network route chosen on the first run (startup setup card and Create your vault): built-in Tor, the
+/// default for a new install, or Direct. It is offered only while no vault exists; afterwards the route changes in
+/// Settings, which ask for the vault password first. A choice is saved immediately, because a first run has no password
+/// to ask for. Settings that could not be read are not decided here but in Settings, after review and save.</summary>
+public sealed partial class RouteChoiceViewModel : ViewModelBase
+{
+    /// <param name="offered">False when this computer has a vault; nothing is shown or looked up then.</param>
+    /// <param name="heading">Whether to show a heading (Create your vault); the setup card keeps it to one
+    /// row.</param>
+    public RouteChoiceViewModel(bool offered, bool heading = true)
+    {
+        Offered = offered;
+        ShowHeading = heading;
+        AppSettings s = AppServices.Instance.Settings;
+        _routeMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
+        _torInstalled = offered && Tor.ResolveBinary().Length > 0;
+        TorSetup.Installed += installed =>
+        {
+            TorInstalled = true;
+            if (RouteMode == 1)
+            {
+                _ = StartTorAsync(); // switch to the newly installed tor
+            }
+        };
+    }
+
+    /// <summary>Gets whether the choice is shown (no vault yet).</summary>
+    public bool Offered { get; }
+
+    public bool ShowHeading { get; }
+
+    public TorController Tor => AppServices.Instance.Tor;
+
+    /// <summary>Gets the "Download &amp; install Tor" step, the only download that goes straight to
+    /// torproject.org.</summary>
+    public TorSetupViewModel TorSetup { get; } = new();
+
+    /// <summary>Gets whether the settings could not be read, in which case Settings decide the
+    /// connection.</summary>
+    public bool CanChoose => Offered && !AppServices.Instance.Settings.NeedsReview;
+
+    public bool WaitsForSettings => Offered && AppServices.Instance.Settings.NeedsReview;
+
+    /// <summary>Gets or sets the route: 1 built-in Tor, 0 Direct, 2 a SOCKS proxy set in Settings (shown but not
+    /// offered).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OwnProxyChosen))]
+    [NotifyPropertyChangedFor(nameof(NeedsTorInstall))]
+    [NotifyPropertyChangedFor(nameof(ShowTorStatus))]
+    private int _routeMode;
+
+    public bool OwnProxyChosen => RouteMode == 2;
+
+    /// <summary>Gets whether a tor can run (installed by the app, set in Settings, or on PATH).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NeedsTorInstall))]
+    [NotifyPropertyChangedFor(nameof(ShowTorStatus))]
+    private bool _torInstalled;
+
+    /// <summary>Gets whether Tor is selected without a tor present, so the install is offered
+    /// here.</summary>
+    public bool NeedsTorInstall => CanChoose && RouteMode == 1 && !TorInstalled;
+
+    /// <summary>Gets whether Tor is selected and a tor is present, so its progress is
+    /// shown.</summary>
+    public bool ShowTorStatus => CanChoose && RouteMode == 1 && TorInstalled;
+
+    /// <summary>Gets the save error when the choice could not be saved.</summary>
+    [ObservableProperty] private string _saveProblem = string.Empty;
+
+    /// <summary>Raised after a new choice is written to the settings; the download note on the setup card follows
+    /// it.</summary>
+    public event Action? Changed;
+
+    partial void OnRouteModeChanged(int oldValue, int newValue)
+    {
+        if (newValue == oldValue || newValue is not (0 or 1))
+        {
+            return;
+        }
+
+        AppSettings s = AppServices.Instance.Settings;
+        if (!CanChoose)
+        {
+            return; // nothing is offered, Settings decide
+        }
+
+        bool tor = newValue == 1;
+        s.UseBuiltInTor = tor;
+        if (!tor)
+        {
+            s.ProxyAddress = string.Empty; // Direct means no proxy, as Settings store it
+        }
+
+        try
+        {
+            AppServices.Instance.SaveSettings();
+            SaveProblem = string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("Saving settings failed: " + ex.GetType().Name);
+            SaveProblem = string.Empty; // shows a closed callout again when the same text returns
+            SaveProblem = "The choice is in use now, but it could not be saved for the next start: " + ex.Message;
+        }
+
+        Changed?.Invoke();
+        if (tor && TorInstalled)
+        {
+            _ = StartTorAsync();
+        }
+        else if (!tor)
+        {
+            _ = StopTorAsync();
+        }
+    }
+
+    /// <summary>Saves the current route once the vault exists, whether it was chosen or left at the offered default. A
+    /// default that was never written would make the next start find a vault without settings and wait for Settings
+    /// showing Direct, so a first run that ended before any other save would return closed and on a different route
+    /// than the one shown.</summary>
+    internal void SaveWithTheVault()
+    {
+        if (!CanChoose)
+        {
+            return; // unreadable settings are decided and saved in Settings
+        }
+
+        try
+        {
+            AppServices.Instance.SaveSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("Saving settings failed: " + ex.GetType().Name); // the next start waits for Settings, unchanged
+        }
+    }
+
+    /// <summary>Starts Tor again, for example after a failed start.</summary>
+    [RelayCommand]
+    private Task StartTor() => StartTorAsync();
+
+    private static async Task StartTorAsync()
+    {
+        try
+        {
+            await AppServices.Instance.Tor.EnsureStartedAsync();
+        }
+        catch (TorNotReadyException)
+        {
+            // the status line explains why
+        }
+    }
+
+    private static async Task StopTorAsync()
+    {
+        try
+        {
+            await AppServices.Instance.Tor.StopAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Stopping built-in Tor failed: " + ex.GetType().Name);
+        }
+    }
+}

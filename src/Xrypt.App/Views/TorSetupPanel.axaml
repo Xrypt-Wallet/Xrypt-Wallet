@@ -1,0 +1,48 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:app="clr-namespace:Xrypt.App"
+             x:Class="Xrypt.App.Views.TorSetupPanel"
+             x:DataType="vm:TorSetupViewModel">
+
+    <!-- "Download & install Tor" (Settings, Network & privacy). -->
+    <StackPanel Spacing="10">
+        <c:HelpNote x:Name="Details" InfoId="Tor.Info" Title="the Tor download" Summary="Checked against the Tor Project signature before it is installed."
+                    Detail="Xrypt downloads the Tor Expert Bundle from torproject.org, verifies the Tor Project signature on the checksum list of the release with the Tor Browser Developers key (built into the app), compares the download with the signed checksum, and installs tor alone."/>
+        <TextBlock x:Name="Route" Classes="caption" TextWrapping="Wrap" Text="{Binding RouteNote}"/>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <!-- A glass button, because Save changes is the only primary button in Settings -->
+            <Button Command="{Binding InstallCommand}"
+                    AutomationProperties.AutomationId="Tor.Install"
+                    AutomationProperties.Name="Download and install Tor">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <c:Icon Data="{StaticResource IconDownload}" Width="14" Height="14"/>
+                    <TextBlock Text="Download &amp; install"/>
+                </StackPanel>
+            </Button>
+            <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding Installing}"
+                    AutomationProperties.AutomationId="Tor.CancelInstall"
+                    AutomationProperties.Name="Cancel the Tor install"/>
+        </StackPanel>
+
+        <StackPanel Spacing="6" IsVisible="{Binding Installing}">
+            <ProgressBar Height="4" Minimum="0" Maximum="100" Value="{Binding Progress}" IsIndeterminate="{Binding !ProgressKnown}"/>
+            <TextBlock Classes="caption" Text="{Binding StageText}" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="Tor.Stage"/>
+        </StackPanel>
+
+        <Border app:CloseButtons.Enabled="True" Classes="callout" Classes.success="{Binding Succeeded}" Classes.warning="{Binding !Succeeded}"
+                IsVisible="{Binding HasResult}">
+            <Grid ColumnDefinitions="Auto,10,*">
+                <c:Icon Grid.Column="0" Width="15" Height="15" VerticalAlignment="Top" Margin="0,1,0,0"
+                        Data="{StaticResource IconShield}" IsVisible="{Binding Succeeded}" Foreground="{DynamicResource SuccessBrush}"/>
+                <c:Icon Grid.Column="0" Width="15" Height="15" VerticalAlignment="Top" Margin="0,1,0,0"
+                        Data="{StaticResource IconWarning}" IsVisible="{Binding !Succeeded}" Foreground="{DynamicResource WarningBrush}"/>
+                <TextBlock Grid.Column="2" Text="{Binding ResultText}" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="Tor.Result" AutomationProperties.LiveSetting="Polite"/>
+            </Grid>
+        </Border>
+    </StackPanel>
+</UserControl>

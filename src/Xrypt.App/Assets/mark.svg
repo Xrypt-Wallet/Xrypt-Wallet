@@ -1,0 +1,18 @@
+<svg width="64" height="64" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+  <!-- The Xrypt X, drawn with the same paths as Controls/BrandMark.cs. One stroke is a straight blade, the
+       other a curved line in blue that fades to cyan and ends in thin trailing lines. -->
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3DA9FF"/>
+      <stop offset="0.55" stop-color="#6EF3FF"/>
+      <stop offset="1" stop-color="#6EF3FF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="100" height="100" rx="24" fill="#03070F"/>
+  <g transform="translate(10 10) scale(0.8)">
+    <path d="M22 26 C 13 22, 12 10, 22 9 C 31 8, 35 19, 39 29 C 46 46, 55 62, 66 74 C 75 84, 86 90, 96 82" fill="none" stroke="url(#ink)" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M41 33 C 49 50, 59 66, 71 77 C 79 84, 88 87, 97 79" fill="none" stroke="url(#ink)" stroke-width="1.2" stroke-linecap="round" opacity="0.55"/>
+    <path d="M60 66 C 68 76, 78 84, 92 88" fill="none" stroke="url(#ink)" stroke-width="0.7" stroke-linecap="round" opacity="0.4"/>
+    <path d="M89 5 L53.2 52.4 L11 95 L46.8 47.6 Z" fill="#EAF4FF"/>
+  </g>
+</svg>

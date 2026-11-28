@@ -1,0 +1,195 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Xrypt.Engine.Rpc;
+using Xunit;
+
+namespace Xrypt.Engine.Tests;
+
+/// <summary>
+/// Checks that a bracketed node address reads the same to monero-wallet-rpc as to the program (epee tries an IPv6
+/// pattern first, with a lazy scheme and a greedy host), and that node probes follow no redirect, read at most 64 KiB
+/// and clean the node's text before it is shown. Also covers the route a node test takes for unsaved settings.
+/// </summary>
+public class NodeAddressAndProbeTests
+{
+    [Theory]
+    [InlineData("http://evil.example/x://[::1]:18081")] // epee reads scheme "http://evil.example/x" and host ::1
+    [InlineData("http://[::1]:18081/[x]")]
+    [InlineData("http://[::1]/x]y")] // the epee host extends to the last ']'
+    [InlineData("http://[::1]]:18081")]
+    public void BracketsAllowedOnlyAroundIPv6Host(string address)
+    {
+        Assert.False(DaemonAddress.IsValid(address));
+        Assert.False(DaemonAddress.IsLoopback(address));
+    }
+
+    [Theory]
+    [InlineData("http://[::1]:18081")]
+    [InlineData("http://[::1]")]
+    [InlineData("https://[2001:db8::7]:18089/monero")]
+    public void BracketedIPv6HostParses(string address) => Assert.True(DaemonAddress.IsValid(address));
+
+    /// <summary>Runs a loopback HTTP server that answers every request with <paramref name="response"/>.</summary>
+    private static async Task<T> WithNodeAsync<T>(string response, Func<string, Task<T>> probe)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var stop = new CancellationTokenSource();
+        Task serve = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                using TcpClient client = await listener.AcceptTcpClientAsync(stop.Token);
+                NetworkStream stream = client.GetStream();
+                var reader = new StreamReader(stream, Encoding.ASCII);
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token)))
+                {
+                    // skip the request line and headers
+                }
+
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(response), stop.Token);
+            }
+        });
+        try
+        {
+            return await probe($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            try { await serve; } catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException or IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task ProbeDoesNotFollowRedirect()
+    {
+        // The redirect target is a node that would answer, so following it would return a height.
+        string answer = "{\"height\":4242,\"status\":\"OK\"}";
+        int heights = await WithNodeAsync(
+            $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {answer.Length}\r\nConnection: close\r\n\r\n{answer}",
+            async real =>
+            {
+                string redirect = $"HTTP/1.1 302 Found\r\nLocation: {real}/get_height\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                return await WithNodeAsync(redirect, async node =>
+                {
+                    Assert.Equal(4242UL, await MoneroDiagnostics.ProbeDaemonAsync(real, null));
+                    InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonAsync(node, null));
+                    Assert.Contains("HTTP 302", ex.Message, StringComparison.Ordinal);
+                    return 1;
+                });
+            });
+        Assert.Equal(1, heights);
+    }
+
+    [Fact]
+    public async Task ProbeCapsBodyAndCleansNodeText()
+    {
+        string big = "{\"height\":1,\"pad\":\"" + new string('x', MoneroDiagnostics.MaxProbeResponseBytes) + "\"}";
+        await WithNodeAsync(
+            $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {big.Length}\r\nConnection: close\r\n\r\n{big}",
+            async node =>
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonAsync(node, null));
+                return 0;
+            });
+
+        string lure = "Bad\u202Egateway\u0007 call +1 555 0100";
+        await WithNodeAsync(
+            $"HTTP/1.1 500 Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {Encoding.UTF8.GetByteCount(lure)}\r\nConnection: close\r\n\r\n{lure}",
+            async node =>
+            {
+                InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonAsync(node, null));
+                Assert.DoesNotContain('\u202E', ex.Message);
+                Assert.DoesNotContain('\u0007', ex.Message);
+                return 0;
+            });
+    }
+
+    // The route a node test takes for settings that are on screen but not saved.
+
+    private const string RemoteNode = "http://node.example:18081";
+
+    /// <summary>Checks that with the own-proxy option selected and no usable proxy typed, the test is refused instead of
+    /// passing an empty field, which the HTTP client would treat as no proxy and expose the user's address.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    [InlineData("not-a-proxy")]
+    [InlineData("http://127.0.0.1:9050")]
+    [InlineData("host:0")]
+    [InlineData("host:65536")]
+    [InlineData("host:")]
+    [InlineData(":9050")]
+    public void OwnProxyModeWithoutProxyRefusesRemoteTest(string? typed)
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => NodeProbe.ForUnsavedSettings(NodeProbe.ModeOwnProxy, typed, RemoteNode));
+        Assert.Contains("host:port", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1:9050")]
+    [InlineData("  127.0.0.1:9050  ")]
+    public void OwnProxyModeRoutesRemoteTestThroughProxy(string typed)
+    {
+        NodeProbe route = NodeProbe.ForUnsavedSettings(NodeProbe.ModeOwnProxy, typed, RemoteNode);
+        Assert.Equal("127.0.0.1:9050", route.Proxy);
+        Assert.False(route.StartBuiltInTor);
+    }
+
+    /// <summary>Checks that a local node is reached directly whatever route is selected, as the wallet reaches it.</summary>
+    [Theory]
+    [InlineData(NodeProbe.ModeOwnProxy, "", "http://127.0.0.1:18081")]
+    [InlineData(NodeProbe.ModeOwnProxy, "127.0.0.1:9050", "http://127.0.0.1:18081")]
+    [InlineData(NodeProbe.ModeOwnProxy, "127.0.0.1:9050", "http://localhost:18081")]
+    [InlineData(NodeProbe.ModeOwnProxy, "not-a-proxy", "http://[::1]:18081")]
+    [InlineData(NodeProbe.ModeBuiltInTor, "", "http://127.0.0.1:18081")]
+    [InlineData(NodeProbe.ModeDirect, "", "http://localhost:18081")]
+    public void LocalNodeIsTestedDirectly(int mode, string typed, string node) =>
+        Assert.Equal(new NodeProbe(false, null), NodeProbe.ForUnsavedSettings(mode, typed, node));
+
+    [Fact]
+    public void TorAndDirectModesKeepTheirRoutes()
+    {
+        Assert.Equal(new NodeProbe(true, null), NodeProbe.ForUnsavedSettings(NodeProbe.ModeBuiltInTor, "127.0.0.1:9050", RemoteNode));
+        Assert.Equal(new NodeProbe(false, null), NodeProbe.ForUnsavedSettings(NodeProbe.ModeDirect, "127.0.0.1:9050", RemoteNode));
+        Assert.Equal(new NodeProbe(false, null), NodeProbe.ForUnsavedSettings(NodeProbe.ModeDirect, "", "not an address"));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1:9050", true)]
+    [InlineData("tor.example:1", true)]
+    [InlineData("[::1]:9050", true)]
+    [InlineData("host:65535", true)]
+    [InlineData("socks5://127.0.0.1:9050", false)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("host:port", false)]
+    [InlineData("host:-1", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsSocksHostPortAcceptsHostAndPort(string? proxy, bool valid) => Assert.Equal(valid, NodeProbe.IsSocksHostPort(proxy));
+
+    /// <summary>Checks that the port is plain digits and the host a name or an address. A sign, a space, user info
+    /// before an @, a path or an unbracketed IPv6 address would be read one way by wallet-rpc and another way by the
+    /// program's own SOCKS connections, which parse the same text as a URI.</summary>
+    [Theory]
+    [InlineData("127.0.0.1:+9050")]
+    [InlineData("127.0.0.1: 9050")]
+    [InlineData("127.0.0.1:9050 ")]
+    [InlineData("user@127.0.0.1:9050")]
+    [InlineData("user:pass@127.0.0.1:9050")]
+    [InlineData("tor example:9050")]
+    [InlineData("127.0.0.1/x:9050")]
+    [InlineData("::1:9050")]
+    [InlineData("[tor.example]:9050")]
+    public void IsSocksHostPortRejectsOddPortOrHost(string proxy) => Assert.False(NodeProbe.IsSocksHostPort(proxy));
+
+    [Theory]
+    [InlineData("localhost:9050")]
+    [InlineData("[fe80::1]:1080")]
+    [InlineData("10.0.0.2:09050")]
+    public void IsSocksHostPortAcceptsNameOrAddress(string proxy) => Assert.True(NodeProbe.IsSocksHostPort(proxy));
+}

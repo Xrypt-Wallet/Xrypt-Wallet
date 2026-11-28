@@ -1,0 +1,930 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Xrypt.App.Controls;
+using Xrypt.Engine.Money;
+using Xrypt.Engine.Rpc;
+using Xrypt.Engine.Vault;
+
+namespace Xrypt.App.ViewModels;
+
+/// <summary>The Manage wallet sheet, in four sections: name and node, accounts, backup (seed, keys and wallet info),
+/// and removal.</summary>
+public sealed partial class WalletViewModel
+{
+    [ObservableProperty] private bool _showManage;
+
+    /// <summary>Gets or sets the visible section: 0 name and node, 1 accounts, 2 backup and keys, 3
+    /// removal.</summary>
+    [ObservableProperty] private int _manageSection;
+
+    /// <summary>Leaving a section discards what was typed or revealed in it: the seed and keys are hidden, passwords
+    /// and the typed name are cleared, and the last notice, which referred to that section, is removed.</summary>
+    partial void OnManageSectionChanged(int value)
+    {
+        WipeRevealedSecrets();
+        RevealPassword.Clear();
+        RemovePassword.Clear();
+        RemoveConfirmName = string.Empty;
+        ManageNotice = string.Empty;
+    }
+
+    /// <summary>Gets the feedback shown inside the sheet.</summary>
+    [ObservableProperty] private string _manageNotice = string.Empty;
+    [ObservableProperty] private bool _manageNoticeIsError;
+
+    [RelayCommand]
+    private void OpenManage()
+    {
+        ManageSection = 0; // and on its first section
+        WipeRevealedSecrets(); // the sheet always opens with the seed and keys hidden
+        RevealPassword.Clear();
+        RemovePassword.Clear();
+        RemoveConfirmName = string.Empty;
+        ManageNotice = string.Empty;
+        RenameText = _secrets.Name;
+        NodeAddress = _secrets.DaemonAddress;
+        SelectedNodePreset = null;
+        NodePresets = IsLocalTestChain ? Array.Empty<object>() : RemoteNodes.Grouped((int)_secrets.Network);
+        RebuildBackupRows();
+        AccountRenameText = SelectedAccount?.Label ?? string.Empty;
+        ShowManage = true;
+    }
+
+    [RelayCommand]
+    private void CloseManage()
+    {
+        ShowManage = false;
+        WipeRevealedSecrets();
+        RevealPassword.Clear();
+        RemovePassword.Clear();
+        RemoveConfirmName = string.Empty;
+    }
+
+    /// <summary>Closes the sheet, by its button or because another wallet came on screen: the seed and keys are
+    /// hidden and the passwords typed in it are discarded.</summary>
+    partial void OnShowManageChanged(bool value)
+    {
+        if (!value)
+        {
+            WipeRevealedSecrets();
+            RevealPassword.Clear();
+            RemovePassword.Clear();
+        }
+    }
+
+    private void Notice(string text, bool error = false)
+    {
+        bool same = text == ManageNotice;
+        ManageNotice = text;
+        ManageNoticeIsError = error;
+        if (same)
+        {
+            OnPropertyChanged(nameof(ManageNotice)); // repeated (a second wrong password), so the sheet shows it again
+        }
+    }
+
+    // ------------------------------------------------------------------ name
+
+    [ObservableProperty] private string _renameText = string.Empty;
+
+    [RelayCommand]
+    private async Task RenameAsync()
+    {
+        if (await _profile.RenameAsync(WalletId, RenameText) is { } error)
+        {
+            Notice(error, error: true);
+            return;
+        }
+
+        Notice("Renamed.");
+    }
+
+    // ------------------------------------------------------------------ node
+
+    [ObservableProperty] private string _nodeAddress = string.Empty;
+
+    /// <summary>Gets the public nodes for the network of this wallet only (a node on another network cannot serve
+    /// it), under one heading, or none for a wallet on the user's own local test chain.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNodePresets))]
+    private IReadOnlyList<object> _nodePresets = Array.Empty<object>();
+
+    public bool HasNodePresets => NodePresets.Count > 0;
+
+    /// <summary>Gets or sets the picked public node. Picking only fills the field; Test and Switch to this node still
+    /// decide.</summary>
+    [ObservableProperty] private RemoteNode? _selectedNodePreset;
+
+    partial void OnSelectedNodePresetChanged(RemoteNode? value)
+    {
+        if (value is not null)
+        {
+            NodeAddress = value.Url;
+        }
+    }
+
+    // The pick is cleared once the field no longer holds the picked address, so picking the same node again raises
+    // the change and fills the field.
+    partial void OnNodeAddressChanged(string value)
+    {
+        if (SelectedNodePreset is { } pick && !string.Equals(value, pick.Url, StringComparison.Ordinal))
+        {
+            SelectedNodePreset = null;
+        }
+    }
+
+    /// <summary>Gets whether a node may be contacted. It is false while the settings wait for review and the node
+    /// is on another computer, because nothing may be sent there until Settings are reviewed and saved (see
+    /// AppSettings.NeedsReview).</summary>
+    internal static bool CanReachNodeNow(string address) =>
+        !AppServices.Instance.Settings.NeedsReview || DaemonAddress.IsLoopback(address);
+
+    [RelayCommand]
+    private async Task TestNodeAsync()
+    {
+        Notice("Reaching the node…");
+        try
+        {
+            ulong height = await MoneroDiagnostics.ProbeDaemonAsync(NodeAddress.Trim(), await AppServices.Instance.GetNetworkProxyAsync(NodeAddress.Trim(), _cts.Token), _cts.Token);
+            Notice(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"OK: the node is at height {height:N0}."));
+        }
+        catch (Exception ex)
+        {
+            Notice(ex.Message, error: true);
+        }
+    }
+
+    private static string NetworkName(int index) => index switch { 1 => "stagenet", 2 => "testnet", _ => "mainnet" };
+
+    private const string SettingsNotRead =
+        "The settings file could not be read, so Xrypt does not know the connection you picked (Tor, proxy). " +
+        "A node on a different computer waits until you open Settings, review them and save.";
+
+    /// <summary>Switches this wallet to another node: live (no rescan) and saved for next time, or by restarting
+    /// the wallet backend when the new node uses another route (Tor or direct). A backup node picked here trades
+    /// places with the node it replaces (<see cref="WalletCredentials.UseNode"/>).</summary>
+    [RelayCommand]
+    private async Task ApplyNodeAsync()
+    {
+        string address = NodeAddress.Trim();
+        if (!DaemonAddress.IsValid(address))
+        {
+            Notice("A node is an http(s) URL, for example http://127.0.0.1:18081.", error: true);
+            return;
+        }
+
+        // Badly read settings keep the network closed (AppSettings.NeedsReview): the route to a node on another
+        // computer is unknown and the defaults would mean a direct connection. Testing a node already refuses
+        // (GetNetworkProxyAsync), and a live switch must refuse as well, or wallet-rpc would connect by itself.
+        if (!CanReachNodeNow(address))
+        {
+            Notice(SettingsNotRead, error: true);
+            return;
+        }
+
+        // A public node on another network cannot serve this wallet (the picker never offers one; a typed one is caught
+        // here).
+        if (WrongNetwork(address) is { } wrong)
+        {
+            Notice(wrong, error: true);
+            return;
+        }
+
+        if (address == _secrets.DaemonAddress)
+        {
+            Notice("This wallet already uses that node.");
+            return;
+        }
+
+        if (!_nodeGate.Wait(0))
+        {
+            Notice(NodeBusy, error: true);
+            return;
+        }
+
+        try
+        {
+            (string Node, List<string> Backups) before = (_secrets.DaemonAddress, new List<string>(_secrets.BackupNodes));
+            (NodeMoveResult result, string message) = await MoveToNodeAsync(address,
+                () => _secrets.UseNode(address),
+                () => (_secrets.DaemonAddress, _secrets.BackupNodes) = before,
+                progress: m => Notice(m));
+            if (result == NodeMoveResult.Canceled)
+            {
+                return;
+            }
+
+            if (result is NodeMoveResult.Moved or NodeMoveResult.Restarted or NodeMoveResult.RestartFailed)
+            {
+                NoteNodeAnswered(); // a new node is judged from now on, not on the outage of the node it replaced
+            }
+
+            Notice(message, error: result is NodeMoveResult.HeldBack or NodeMoveResult.Failed or NodeMoveResult.Refused);
+            RebuildBackupRows();
+        }
+        finally
+        {
+            _nodeGate.Release();
+        }
+    }
+
+    /// <summary>The outcome of a switch to another node (see <see
+    /// cref="MoveToNodeAsync"/>).</summary>
+    internal enum NodeMoveResult
+    {
+        /// <summary>Switched live.</summary>
+        Moved,
+
+        /// <summary>Saved, and the backend restarted for it.</summary>
+        Restarted,
+
+        /// <summary>Saved, but the backend failed to restart.</summary>
+        RestartFailed,
+
+        /// <summary>A payment is being confirmed or sent and the switch needs a restart, so nothing
+        /// changed.</summary>
+        HeldBack,
+
+        /// <summary>Nothing changed because the vault could not save it.</summary>
+        Failed,
+
+        /// <summary>Nothing changed because the backend refused the node.</summary>
+        Refused,
+
+        /// <summary>Nothing changed, because the program locked or the switch was dropped first.</summary>
+        Canceled,
+    }
+
+    /// <summary>Switches this wallet to <paramref name="address"/>: live (no rescan) when the backend reaches it by its
+    /// current route, otherwise by restarting the backend, and saved for next time. <paramref name="commit"/> applies
+    /// the change to the vault copy, and <paramref name="undo"/> reverts it when the vault cannot save. Switch to this
+    /// node and the switch to a backup share this method, so both follow the same route and Tor rules.</summary> <param
+    /// name="progress">Notified when a restart begins, since it takes a while.</param> <param name="stillWanted">Asked
+    /// once more just before anything changes, and again just before a restart (when the change is already
+    /// made).</param>
+    private async Task<(NodeMoveResult Result, string Message)> MoveToNodeAsync(
+        string address, Action commit, Action undo, Action<string>? progress, Func<bool>? stillWanted = null)
+    {
+        // The backend keeps its route to nodes (see NodeSwitchNeedsRestart). When the new node needs the other
+        // route, the backend is restarted for it; a live switch never bypasses Tor. Not while a payment is being
+        // confirmed or sent.
+        string targetRoute = AppServices.Instance.DescribeRoute(address);
+        bool routeRestart = IsReady && NodeSwitchNeedsRestart(RouteName, _route, targetRoute, ConfiguredProxy);
+
+        // The backend also keeps the mode it was started in: the user's own local test chain
+        // (--allow-mismatched-daemon-version) or not. A node of the other kind also needs a restart, which sets the
+        // network label of the wallet again; a node that cannot be asked leaves everything as it is.
+        bool chainRestart = false;
+        if (IsReady && !routeRestart)
+        {
+            LocalTestChain chain;
+            try
+            {
+                chain = await ProbeTestChain(address, _route, _cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return (NodeMoveResult.Canceled, string.Empty); // locked in the meantime
+            }
+
+            chainRestart = chain != LocalTestChain.Unknown && (chain == LocalTestChain.Yes) != IsLocalTestChain;
+        }
+
+        bool restart = routeRestart || chainRestart;
+        if (restart && (ShowSendConfirm || Sending))
+        {
+            return (NodeMoveResult.HeldBack, routeRestart
+                ? "A payment is being confirmed or sent. Let it finish first: that node is reached by another route, so the wallet must restart to use it."
+                : "A payment is being confirmed or sent. Let it finish first: that node is on a different chain, so the wallet must restart to use it.");
+        }
+
+        if (stillWanted is not null && !stillWanted())
+        {
+            return (NodeMoveResult.Canceled, string.Empty);
+        }
+
+        try
+        {
+            if (restart)
+            {
+                commit();
+                if (await SaveProfileAsync() is { } saveError)
+                {
+                    undo();
+                    return (NodeMoveResult.Failed, saveError);
+                }
+
+                // The save took time; a payment opened for review in the meantime, or a switch no longer wanted,
+                // must not lose its backend, so the change is reverted.
+                bool paying = ShowSendConfirm || Sending;
+                if (paying || (stillWanted is not null && !stillWanted()))
+                {
+                    undo();
+                    await SaveProfileAsync(); // if this fails too, the saved node is still one the user approved
+                    return paying
+                        ? (NodeMoveResult.HeldBack, "A payment is being confirmed or sent. Let it finish, then pick the node again: the wallet must restart to use it.")
+                        : (NodeMoveResult.Canceled, string.Empty);
+                }
+
+                progress?.Invoke(routeRestart
+                    ? "Restarting this wallet to reach that node by the route your network settings set…"
+                    : "Restarting this wallet for the chain of that node…");
+                await (RestartForCheck?.Invoke() ?? RestartBackendAsync());
+                OnPropertyChanged(nameof(CanRescanSpent));
+                return StartupFailed
+                    ? (NodeMoveResult.RestartFailed, "The node is saved, but the wallet did not restart. Press Retry on the message at the top.")
+                    : (NodeMoveResult.Restarted, "This wallet uses that node from now on.");
+            }
+
+            // Saved first, so the backend is never touched when the vault cannot accept the change (switching there
+            // and back on every refresh turn would be a node change the user never sees).
+            commit();
+            if (await SaveProfileAsync() is { } error)
+            {
+                undo();
+                return (NodeMoveResult.Failed, error);
+            }
+
+            if (IsReady)
+            {
+                try
+                {
+                    await (SetDaemonForCheck?.Invoke(address) ?? _wallet.SetDaemonAsync(address, _cts.Token));
+                }
+                catch (Exception ex)
+                {
+                    undo();
+                    await SaveProfileAsync(); // if this fails too, the saved node is still one the user approved
+                    return (ex is OperationCanceledException && _cts.IsCancellationRequested
+                        ? NodeMoveResult.Canceled : NodeMoveResult.Refused, "The switch to that node failed: " + Friendly(ex));
+                }
+            }
+
+            OnPropertyChanged(nameof(CanRescanSpent));
+            RequestRefreshSoon();
+            return (NodeMoveResult.Moved, "This wallet uses that node from now on.");
+        }
+        catch (Exception ex)
+        {
+            return (NodeMoveResult.Failed, "The switch to that node failed: " + Friendly(ex));
+        }
+    }
+
+    /// <summary>Gets or sets what a live switch tells the backend instead (for the checks, since a screen without a
+    /// backend has none).</summary>
+    internal Func<string, Task>? SetDaemonForCheck { get; set; }
+
+    /// <summary>Gets or sets what identifies a node (see <see cref="MoneroDiagnostics.ProbeLocalTestChainAsync"/>); a
+    /// check can answer for it.</summary>
+    internal Func<string, string?, CancellationToken, Task<LocalTestChain>> ProbeTestChain { get; set; } = MoneroDiagnostics.ProbeLocalTestChainAsync;
+
+    /// <summary>Gets or sets what a restart for a new node runs instead (for the checks, since a screen without a
+    /// backend cannot start one).</summary>
+    internal Func<Task>? RestartForCheck { get; set; }
+
+    /// <summary>Stops the wallet-rpc of this wallet and starts it again, so its route to the node (Tor, proxy or
+    /// direct) is decided anew. A refresh in progress finishes first and later ones wait for the new backend. The new
+    /// backend resumes from the files of the old one (held in memory meanwhile) rather than from the restore height,
+    /// unless <paramref name="goOn"/> is false, in which case it is restored and scans from the newly set restore
+    /// height.</summary>
+    private async Task RestartBackendAsync(bool goOn = true)
+    {
+        await _refreshGate.WaitAsync(_cts.Token);
+        try
+        {
+            IsReady = false;
+            _resume?.Dispose();
+            _resume = goOn ? await TakeFilesAsync() : null;
+            try { await _wallet.DisposeAsync(); } catch { /* best effort */ }
+        }
+        finally
+        {
+            try { _refreshGate.Release(); } catch (ObjectDisposedException) { }
+        }
+
+        await (_starting = InitializeAsync());
+    }
+
+    // ------------------------------------------------------------------ backup: seed, keys and wallet info
+
+    /// <summary>Gets the characters of the password field, in memory the app zeroes and never as a
+    /// string.</summary>
+    public SecretText RevealPassword { get; } = new();
+
+    /// <summary>Gets whether the seed view is open (seed, offset if any, private keys).</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(KeysHidden))] private bool _secretsShown;
+
+    /// <summary>Gets whether the wallet info view is open (<see cref="RevealedInfo"/> plus the private keys, which both
+    /// views read from here).</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(KeysHidden))] private bool _infoShown;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RevealedSeedWords)), NotifyPropertyChangedFor(nameof(HasMnemonic))]
+    private string _revealedMnemonic = string.Empty;
+
+    /// <summary>Gets the revealed seed, numbered, for the same grid the create screen uses for a new seed (empty while
+    /// hidden).</summary>
+    public IReadOnlyList<SeedWord> RevealedSeedWords =>
+        RevealedMnemonic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select((w, i) => new SeedWord(i + 1, w)).ToList();
+    [ObservableProperty] private string _revealedSeedOffset = string.Empty;
+    [ObservableProperty] private string _revealedViewKey = string.Empty;
+    [ObservableProperty] private string _revealedSpendKey = string.Empty;
+
+    /// <summary>Gets what the wallet info view lists besides the private keys, or <see cref="WalletInfo.Empty"/> while
+    /// hidden (never null, because the view bindings exist whether shown or not).</summary>
+    [ObservableProperty] private WalletInfo _revealedInfo = WalletInfo.Empty;
+
+    public bool HasMnemonic => RevealedMnemonic.Length > 0;
+
+    /// <summary>Gets whether neither view is open, so the password field and its two buttons are
+    /// shown.</summary>
+    public bool KeysHidden => !SecretsShown && !InfoShown;
+
+    /// <summary>Changes whenever the secrets are hidden, including when the sheet closes, so a
+    /// reveal still waiting for the password check or wallet-rpc then shows nothing.</summary>
+    private int _revealEpoch;
+
+    /// <summary>Shows the seed and private keys of this wallet after the vault password, so someone
+    /// at an unlocked computer cannot simply read them off the screen.</summary>
+    [RelayCommand]
+    private Task RevealSecretsAsync() => RevealAsync(info: false);
+
+    /// <summary>Shows what identifies this wallet (its public and private keys, its address and a few facts) behind
+    /// the same password check as the seed.</summary>
+    [RelayCommand]
+    private Task ShowInfoAsync() => RevealAsync(info: true);
+
+    private async Task RevealAsync(bool info)
+    {
+        if (RevealPassword.IsEmpty)
+        {
+            Notice(info ? "Type your password to show the wallet info." : "Type your password to show the seed and keys.", error: true);
+            return;
+        }
+
+        char[] password = RevealPassword.ToPinnedArray();
+        RevealPassword.Clear();
+        // One view at a time. A reveal still waiting for the password or wallet-rpc is dropped (its epoch is stale),
+        // so pressing both buttons in a row cannot leave both panels open.
+        WipeRevealedSecrets();
+        int epoch = _revealEpoch;
+        bool StillWanted() => epoch == _revealEpoch && ShowManage && !_disposed;
+        PasswordCheck check = await _profile.CheckPasswordAsync(password);
+        if (!check.IsRight)
+        {
+            if (StillWanted())
+            {
+                Notice(WrongPasswords.Refusal("Wrong password.", check), error: true);
+            }
+
+            return;
+        }
+
+        try
+        {
+            string mnemonic = string.Empty;
+            string viewKey;
+            string spendKey;
+            if (info)
+            {
+                // The seed is not requested, because this view does not use it.
+                (viewKey, spendKey) = IsReady ? await _wallet.GetPrivateKeysAsync(_cts.Token) : (_secrets.ViewKey, _secrets.SpendKey);
+            }
+            else
+            {
+                (mnemonic, viewKey, spendKey) = IsReady
+                    ? await _wallet.GetKeysAsync(_cts.Token)
+                    : (_secrets.Mnemonic, _secrets.ViewKey, _secrets.SpendKey);
+            }
+
+            if (!StillWanted())
+            {
+                return; // the sheet closed or the secrets were hidden while this ran
+            }
+
+            RevealedViewKey = viewKey.Length > 0 ? viewKey : _secrets.ViewKey;
+            string spend = spendKey.Length > 0 ? spendKey : _secrets.SpendKey; // like the view key: the vault copy when wallet-rpc reports nothing
+            RevealedSpendKey = _secrets.Kind == WalletKind.ViewOnly || spend.Trim('0').Length == 0 ? string.Empty : spend;
+            if (info)
+            {
+                RevealedInfo = BuildInfo();
+                InfoShown = true;
+                Notice(CanSpend
+                    ? "Whoever sees the spend key can take all the funds of this wallet. Hide it once you are finished."
+                    : "Whoever sees the view key can see each payment this wallet received. Hide it once you are finished.", error: true);
+                return;
+            }
+
+            RevealedMnemonic = _secrets.Kind == WalletKind.Seed ? _secrets.Mnemonic : mnemonic.Trim();
+            RevealedSeedOffset = _secrets.SeedOffset;
+            OnPropertyChanged(nameof(HasMnemonic));
+            SecretsShown = true;
+            Notice("Whoever sees the seed or the spend key can take all the funds of this wallet. Hide them once you are finished.", error: true);
+        }
+        catch (Exception ex) when (StillWanted())
+        {
+            Notice("The keys could not be read: " + Friendly(ex), error: true);
+        }
+        catch (Exception)
+        {
+            // closed, hidden or locked in the meantime, so nothing to report
+        }
+    }
+
+    /// <summary>Builds what the wallet info view shows next to the private keys. Every wallet gets every row, whatever
+    /// its kind and whichever password opened it; only a note differs (a watch-only wallet has no spend key).</summary>
+    private WalletInfo BuildInfo()
+    {
+        const string NotYet = "Shown once the wallet has started.";
+        string address = PrimaryAddress.Length > 0 ? PrimaryAddress : _secrets.Address;
+        MoneroAddressKeys? keys = MoneroAddressKeys.TryDecode(address);
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        return new WalletInfo(
+            Kind: _secrets.Kind switch
+            {
+                WalletKind.Seed => "Full wallet, made from a seed",
+                WalletKind.Keys => "Full wallet, made from its keys",
+                _ => "Watch-only: sees incoming payments, cannot spend",
+            },
+            Network: NetworkLabel,
+            Address: address.Length > 0 ? address : NotYet,
+            PublicSpendKey: keys?.PublicSpendKey ?? NotYet,
+            PublicViewKey: keys?.PublicViewKey ?? NotYet,
+            RestoreHeight: _secrets.RestoreHeight.ToString("N0", invariant),
+            Accounts: IsReady ? Accounts.Count.ToString(invariant) : NotYet, // the list holds one placeholder until the wallet has started
+            NoSpendKeyNote: CanSpend ? NotYet : "This wallet cannot spend, so it holds no spend key.",
+            HasAddress: address.Length > 0,
+            HasPublicKeys: keys is not null);
+    }
+
+    [RelayCommand]
+    private void HideSecrets()
+    {
+        WipeRevealedSecrets();
+        ManageNotice = string.Empty;
+    }
+
+    private void WipeRevealedSecrets()
+    {
+        _revealEpoch++;
+        SecretsShown = false;
+        InfoShown = false;
+        RevealedInfo = WalletInfo.Empty;
+        RevealedMnemonic = RevealedSeedOffset = RevealedViewKey = RevealedSpendKey = string.Empty;
+        OnPropertyChanged(nameof(HasMnemonic));
+        EditingRestoreHeight = false; // the restore height is set from the wallet info and goes away with it
+        NewRestoreHeightText = RestoreHeightNotice = string.Empty;
+        _raiseAccepted = null;
+    }
+
+    [RelayCommand]
+    private void CopyViewKey() => Copy(RevealedViewKey, "View key");
+
+    [RelayCommand]
+    private void CopyInfoAddress() => Copy(RevealedInfo is { HasAddress: true } info ? info.Address : null, "Main address");
+
+    [RelayCommand]
+    private void CopyPublicSpendKey() => Copy(RevealedInfo is { HasPublicKeys: true } info ? info.PublicSpendKey : null, "Public spend key");
+
+    [RelayCommand]
+    private void CopyPublicViewKey() => Copy(RevealedInfo is { HasPublicKeys: true } info ? info.PublicViewKey : null, "Public view key");
+
+    // ------------------------------------------------------------------ restore height (wallet info)
+
+    /// <summary>Gets whether the field for a new restore height is open (Change, next to the height in the wallet
+    /// info).</summary>
+    [ObservableProperty] private bool _editingRestoreHeight;
+
+    /// <summary>Gets or sets the new restore height as typed.</summary>
+    [ObservableProperty] private string _newRestoreHeightText = string.Empty;
+
+    /// <summary>Change opens the field; Cancel closes it and forgets the input and the
+    /// message.</summary>
+    [RelayCommand]
+    private void ToggleRestoreHeightEdit()
+    {
+        EditingRestoreHeight = !EditingRestoreHeight && InfoShown;
+        NewRestoreHeightText = RestoreHeightNotice = string.Empty;
+        _raiseAccepted = null;
+    }
+
+    /// <summary>Gets the closable result of setting the height: done, refused, or what raising it
+    /// hides.</summary>
+    [ObservableProperty] private string _restoreHeightNotice = string.Empty;
+
+    [ObservableProperty] private bool _restoreHeightNoticeIsWarning;
+
+    /// <summary>The higher height whose consequences the user was told about; pressing Set again with it raises the
+    /// height.</summary>
+    private ulong? _raiseAccepted;
+
+    private bool _settingRestoreHeight;
+
+    partial void OnNewRestoreHeightTextChanged(string value) => _raiseAccepted = null;
+
+    /// <summary>Gets or sets the time at which the clock-based chain estimate is read (for the checks; the
+    /// current time otherwise).</summary>
+    internal Func<DateTimeOffset> NowForCheck { get; set; } = () => DateTimeOffset.UtcNow;
+
+    private void RestoreHeightSays(string text, bool warning)
+    {
+        bool same = text == RestoreHeightNotice;
+        RestoreHeightNotice = text;
+        RestoreHeightNoticeIsWarning = warning;
+        if (same)
+        {
+            OnPropertyChanged(nameof(RestoreHeightNotice)); // repeated, so a closed notice shows again
+        }
+    }
+
+    /// <summary>Sets a new restore height for this wallet. A lower height restores the wallet and scans again from
+    /// there (safe, but long on a long history). A higher height hides payments received before it, so the user is
+    /// warned first and presses Set again. It is refused above the node tip and never allowed above the clock estimate
+    /// of the chain (<see cref="RestoreHeights.HighestRaise"/>), so a node that lies about its height cannot hide
+    /// payments that way, and it is refused while the tip is unknown. The height is sealed in the vault together with a
+    /// new password for the wallet files, so files kept from the earlier scan (Remember sync progress) never open for
+    /// it again: the next start scans from the new height, now or after a lock, even if the restart fails.</summary>
+    [RelayCommand]
+    private async Task SetRestoreHeightAsync()
+    {
+        if (!InfoShown)
+        {
+            return; // set only from the wallet info, which is behind the password
+        }
+
+        if (_settingRestoreHeight)
+        {
+            RestoreHeightSays("The wallet is still restarting from the restore height you just set. Try again after it has started.", warning: true);
+            return;
+        }
+
+        if (_secure is not null)
+        {
+            // A secure wallet's keys open a single backend (see OpenBackendAsync) and never reach the vault.
+            RestoreHeightSays("The restore height of a secure wallet stays fixed while it is open. Close it, then open it again with the new restore height.", warning: true);
+            return;
+        }
+
+        if (!BlockHeight.TryParse(NewRestoreHeightText, out ulong height))
+        {
+            RestoreHeightSays("Type a block height, for example 3150000 (or 0 to scan the entire chain).", warning: true);
+            return;
+        }
+
+        string heightText = height.ToString("N0", System.Globalization.CultureInfo.InvariantCulture); // grouped the way History groups it
+
+        ulong current = _secrets.RestoreHeight;
+        if (height == current)
+        {
+            RestoreHeightSays("This wallet already has that restore height.", warning: false);
+            return;
+        }
+
+        if (ShowSendConfirm || Sending || Relaying || ReviewHeld)
+        {
+            RestoreHeightSays("A payment is being confirmed or sent. Let it finish first: a new restore height restarts the wallet.", warning: true);
+            return;
+        }
+
+        if (SendNeedsCheck)
+        {
+            // A scan from another height may lose the coins that payment spent and then cannot check it.
+            RestoreHeightSays("A payment may have left and is not checked yet. Check it in History first: a new restore height restarts the wallet.", warning: true);
+            return;
+        }
+
+        if (_retrying || !_starting.IsCompleted)
+        {
+            RestoreHeightSays("The wallet is still starting. Try again after it has started.", warning: true);
+            return;
+        }
+
+        bool raise = height > current;
+        if (raise)
+        {
+            ulong highest = RestoreHeights.HighestRaise(DaemonHeight, _secrets.Network, NowForCheck());
+            if (highest == 0)
+            {
+                RestoreHeightSays("The height of the node is not known yet, so a higher restore height cannot be compared with the chain. " +
+                                  "Try again after the wallet connects.", warning: true);
+                return;
+            }
+
+            if (height > highest)
+            {
+                string tip = highest.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+                RestoreHeightSays($"That is above the height Xrypt can confirm for the chain ({tip}). " +
+                                  "A restore height past the tip would hide all payments.", warning: true);
+                return;
+            }
+
+            if (_raiseAccepted != height)
+            {
+                _raiseAccepted = height;
+                RestoreHeightSays($"Raising it to {heightText} hides each payment this wallet received before that block: " +
+                                  "History, Coins and the balance leave them out until you lower it again. " +
+                                  "The funds remain yours, and the seed still restores them. Press Set again to raise it.", warning: true);
+                return;
+            }
+        }
+
+        _settingRestoreHeight = true;
+        string passwordBefore = _secrets.EphemeralWalletPassword;
+        try
+        {
+            _secrets.RestoreHeight = height;
+            // Files kept at a lock are bound to this password (see ScanCache.Fingerprint), so a new password means the
+            // files of the earlier scan never open again, and wallet-rpc could not open them with it either.
+            _secrets.EphemeralWalletPassword = Convert.ToHexString(Xrypt.Engine.Vault.VaultCipher.RandomBytes(24));
+            if (await SaveProfileAsync() is { } error)
+            {
+                _secrets.RestoreHeight = current;
+                _secrets.EphemeralWalletPassword = passwordBefore;
+                RestoreHeightSays(error, warning: true);
+                return;
+            }
+
+            _raiseAccepted = null;
+            NewRestoreHeightText = string.Empty;
+            EditingRestoreHeight = false;
+            if (InfoShown)
+            {
+                RevealedInfo = RevealedInfo with { RestoreHeight = heightText };
+            }
+
+            RestoreHeightSays(raise
+                ? $"The restore height is now {heightText}. The wallet restarts from that block."
+                : $"The restore height is now {heightText}. The wallet scans again from that block, which can take hours on a long history.",
+                warning: false);
+            await (RestartForCheck?.Invoke() ?? RestartBackendAsync(goOn: false));
+            if (StartupFailed)
+            {
+                RestoreHeightSays("The new restore height is saved, but the wallet did not start again. Press Retry on the message at the top.", warning: true);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // locked in the meantime (a lock disposes the refresh gate the restart waits on); the height is saved
+            // and the next unlock scans from it
+        }
+        finally
+        {
+            _settingRestoreHeight = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ accounts
+
+    [ObservableProperty] private string _newAccountLabel = string.Empty;
+    [ObservableProperty] private string _accountRenameText = string.Empty;
+
+    partial void OnSelectedAccountChanging(AccountChoice? value) => AccountRenameText = value?.Label ?? string.Empty;
+
+    /// <summary>Creates an account, a separate balance within the same wallet and seed.</summary>
+    [RelayCommand]
+    private async Task CreateAccountAsync()
+    {
+        if (!IsReady)
+        {
+            return;
+        }
+
+        string label = NewAccountLabel.Trim();
+        if (label.Length > MaxLabelLength)
+        {
+            Notice($"Names are limited to {MaxLabelLength} characters.", error: true);
+            return;
+        }
+
+        try
+        {
+            (uint index, _) = await _wallet.NewAccountAsync(_cts.Token);
+            _secrets.SubaddressCounts[index] = Math.Max(_secrets.SubaddressCounts.GetValueOrDefault(index), 1);
+            if (label.Length > 0)
+            {
+                _secrets.AccountLabels[index] = label;
+            }
+
+            // A failed save keeps the account in memory on purpose, as with a new subaddress: it
+            // already exists in the wallet, and the next successful save records it.
+            if (await SaveProfileAsync() is { } error)
+            {
+                Notice("The account is usable, but the vault has not stored it yet, so after you lock it can be missing "
+                       + "until a later change is saved. " + error, error: true);
+            }
+            else
+            {
+                Notice("The account is created.");
+            }
+
+            NewAccountLabel = string.Empty;
+            await RefreshAccountsAsync(_cts.Token);
+            SelectedAccount = Accounts.FirstOrDefault(a => a.Index == index) ?? SelectedAccount;
+        }
+        catch (OperationCanceledException)
+        {
+            // locked in the meantime
+        }
+        catch (Exception ex)
+        {
+            Notice("No account could be created: " + Friendly(ex), error: true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RenameAccountAsync()
+    {
+        if (SelectedAccount is not { } account)
+        {
+            return;
+        }
+
+        string label = AccountRenameText.Trim();
+        if (label.Length > MaxLabelLength)
+        {
+            Notice($"Names are limited to {MaxLabelLength} characters.", error: true);
+            return;
+        }
+
+        string? before = _secrets.AccountLabels.GetValueOrDefault(account.Index);
+        if (label.Length == 0)
+        {
+            _secrets.AccountLabels.Remove(account.Index);
+        }
+        else
+        {
+            _secrets.AccountLabels[account.Index] = label;
+        }
+
+        if (await SaveProfileAsync() is { } error)
+        {
+            if (before is null)
+            {
+                _secrets.AccountLabels.Remove(account.Index);
+            }
+            else
+            {
+                _secrets.AccountLabels[account.Index] = before;
+            }
+
+            Notice(error, error: true);
+            return;
+        }
+
+        account.Label = label;
+        Notice("The account is renamed.");
+    }
+
+    // ------------------------------------------------------------------ removal
+
+    /// <summary>Gets the characters of the password field, in memory the app zeroes and never as a
+    /// string.</summary>
+    public SecretText RemovePassword { get; } = new();
+
+    [ObservableProperty] private string _removeConfirmName = string.Empty;
+
+    /// <summary>Removes this wallet from the vault. It needs both the password and the typed name,
+    /// because the seed is lost for good unless it was written down somewhere.</summary>
+    [RelayCommand]
+    private async Task RemoveWalletAsync()
+    {
+        if (!string.Equals(RemoveConfirmName.Trim(), _secrets.Name, StringComparison.Ordinal))
+        {
+            Notice($"To confirm, type the name of the wallet (“{_secrets.Name}”).", error: true);
+            return;
+        }
+
+        if (RemovePassword.IsEmpty)
+        {
+            Notice("Type your password to remove this wallet.", error: true);
+            return;
+        }
+
+        char[] password = RemovePassword.ToPinnedArray();
+        RemovePassword.Clear();
+        if (await _profile.RemoveAsync(WalletId, password) is { } error)
+        {
+            Notice(error, error: true);
+            return;
+        }
+
+        ShowManage = false;
+    }
+}
+
+/// <summary>The rows of the wallet info view other than the private keys, which stay in fields of the view model so
+/// the two views never hold two copies. Plain text, created when the view opens and dropped when it closes.</summary>
+public sealed record WalletInfo(
+    string Kind,
+    string Network,
+    string Address,
+    string PublicSpendKey,
+    string PublicViewKey,
+    string RestoreHeight,
+    string Accounts,
+    string NoSpendKeyNote,
+    bool HasAddress,
+    bool HasPublicKeys)
+{
+    /// <summary>The empty value held while the wallet info is hidden.</summary>
+    public static WalletInfo Empty { get; } = new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, false, false);
+}

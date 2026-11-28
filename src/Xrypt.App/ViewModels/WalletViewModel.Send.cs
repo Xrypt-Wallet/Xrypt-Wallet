@@ -1,0 +1,1691 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Xrypt.Engine.Logging;
+using Xrypt.Engine.Money;
+using Xrypt.Engine.Rpc;
+using Xrypt.Engine.Vault;
+
+namespace Xrypt.App.ViewModels;
+
+/// <summary>An additional recipient of the same transaction; the main form is the first one.</summary>
+public sealed partial class RecipientRow : ObservableObject
+{
+    public RecipientRow(int number, ProfileViewModel profile)
+    {
+        Number = number;
+        Profile = profile;
+    }
+
+    /// <summary>Gets the contacts for the picker, bound from the row itself so it never waits on the visual
+    /// tree.</summary>
+    public ProfileViewModel Profile { get; }
+
+    /// <summary>Gets the recipient number: 2, 3 and so on (the main form is recipient 1).</summary>
+    public int Number { get; set; }
+
+    public string Title => $"Recipient {Number}";
+
+    [ObservableProperty] private string _address = string.Empty;
+    [ObservableProperty] private string _amountText = string.Empty;
+    [ObservableProperty] private string _amountPreview = string.Empty;
+    [ObservableProperty] private bool _amountPreviewIsError;
+
+    /// <summary>Gets or sets the contact picked from the address book, which fills the
+    /// address.</summary>
+    [ObservableProperty] private ContactRow? _contact;
+
+    /// <summary>Gets the contact this row pays: picked, with the address unchanged since. It is kept
+    /// separately from the picker selection, which a picker drops when the contact list moves the
+    /// item.</summary>
+    private ContactRow? _payee;
+
+    partial void OnContactChanged(ContactRow? value)
+    {
+        if (value is not null)
+        {
+            _payee = value;
+            Address = value.Address;
+        }
+    }
+
+    partial void OnAddressChanged(string value)
+    {
+        if (_payee is { } payee && payee.Address != value.Trim())
+        {
+            _payee = null; // edited away from the picked contact
+            Contact = null;
+        }
+
+        RefreshWarnings();
+    }
+
+    /// <summary>Gets the contact the typed address belongs to ("Contact: Carol"), as below the address of the first
+    /// recipient; empty when it belongs to nobody.</summary>
+    public string RecipientName => Profile.ContactNameFor(Address) is { } name ? "Contact: " + name : string.Empty;
+
+    /// <summary>Gets the address the row holds, for the line with its first and last characters; empty while it is not
+    /// an address.</summary>
+    public string CheckedAddress => MoneroAddress.AddressIn(Address) ?? string.Empty;
+
+    /// <summary>Gets or sets how the form finds the known address this one resembles (set when the row joins the
+    /// form).</summary>
+    internal Func<string, LookalikeComparison?>? LookalikeOf { get; set; }
+
+    /// <summary>Gets this address next to the known one it resembles, or nothing.</summary>
+    public IReadOnlyList<LookalikeComparison> Comparisons => LookalikeOf?.Invoke(Address) is { } found ? [found] : [];
+
+    public bool HasComparison => Comparisons.Count > 0;
+
+    /// <summary>Updates the names and warnings, which follow the address, the contacts and the addresses the wallet
+    /// knows.</summary>
+    internal void RefreshWarnings()
+    {
+        OnPropertyChanged(nameof(RecipientName));
+        OnPropertyChanged(nameof(CheckedAddress));
+        OnPropertyChanged(nameof(Comparisons));
+        OnPropertyChanged(nameof(HasComparison));
+    }
+
+    /// <summary>Follows a contact that was edited or deleted, or lets it go.</summary>
+    internal void OnContactChanged(ContactRow row, bool removed)
+    {
+        if (!ReferenceEquals(_payee, row))
+        {
+            return;
+        }
+
+        if (removed)
+        {
+            _payee = null; // the address stays as it was
+            Contact = null;
+        }
+        else
+        {
+            Address = row.Address;
+            Contact = row;
+        }
+    }
+
+    partial void OnAmountTextChanged(string value)
+    {
+        (AmountPreview, AmountPreviewIsError) = WalletViewModel.PreviewAmount(value);
+    }
+
+    internal void Renumber(int number)
+    {
+        Number = number;
+        OnPropertyChanged(nameof(Number));
+        OnPropertyChanged(nameof(Title));
+    }
+}
+
+/// <summary>One line of the send confirmation: who receives how much.</summary>
+public sealed record ConfirmLine(string Who, string Address, string Amount);
+
+/// <summary>An address that starts and ends like a known one, placed next to it so the differing characters are
+/// visible.</summary> <param name="Heading">Which recipient it is when a payment has several ("Recipient 2"); empty for
+/// a single one.</param> <param name="KnownLabel">The owner of the known address ("Carol's address").</param>
+public sealed record LookalikeComparison(string Heading, string KnownLabel, string Known, string Candidate)
+{
+    public bool HasHeading => Heading.Length > 0;
+}
+
+public sealed partial class WalletViewModel
+{
+    // ------------------------------------------------------------------ the form
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SendRecipientName))]
+    [NotifyPropertyChangedFor(nameof(SendAddressLookalike))]
+    [NotifyPropertyChangedFor(nameof(SendAddressChecked))]
+    private string _sendAddress = string.Empty;
+
+    /// <summary>Gets the address the form holds (also the one inside a pasted payment link), shown by its first and
+    /// last characters below the field; empty while the text is not an address.</summary>
+    public string SendAddressChecked => MoneroAddress.AddressIn(SendAddress) ?? string.Empty;
+
+    /// <summary>Gets or sets the amount exactly as typed. It is parsed by <see cref="XmrAmount"/>
+    /// independently of culture and never bound as a number, because culture-aware conversion would
+    /// read "0,25" as 25 XMR.</summary>
+    [ObservableProperty] private string _sendAmountText = string.Empty;
+
+    /// <summary>Gets how the typed amount is understood, such as "= 0.25 XMR", updated as the user
+    /// types.</summary>
+    [ObservableProperty] private string _sendAmountPreview = string.Empty;
+    [ObservableProperty] private bool _sendAmountPreviewIsError;
+
+    /// <summary>Gets what a pasted payment link asked for ("Payment request: Rent July"), or why it cannot be
+    /// paid.</summary>
+    [ObservableProperty] private string _paymentRequestNote = string.Empty;
+    [ObservableProperty] private bool _paymentRequestIsProblem;
+
+    /// <summary>The address the shown payment request refers to; the note goes when the address
+    /// changes.</summary>
+    private string _paymentRequestAddress = string.Empty;
+
+    /// <summary>Gets the source of the shown payment request when it was not typed or pasted here
+    /// ("your browser (shop.example)", "a monero: link"); empty otherwise.</summary>
+    private string _paymentRequestSource = string.Empty;
+
+    /// <summary>Set while <see cref="ApplyPaymentRequest"/> fills the form; a link pasted by hand has
+    /// no outside source.</summary>
+    private bool _applyingOutsideRequest;
+
+    /// <summary>Repeated on the confirmation, because an unexpected request deserves a second look.</summary>
+    [ObservableProperty] private string _confirmRequestSource = string.Empty;
+
+    /// <summary>Gets the paying wallet and account ("From Everyday · Primary account").</summary>
+    [ObservableProperty] private string _confirmFromText = string.Empty;
+
+    /// <summary>The amount an outside request filled in; once it changes, the form belongs to the
+    /// user.</summary>
+    private string _outsideAmountText = string.Empty;
+
+    /// <summary>Applies a payment request from outside (a monero: link, or the Browser link). It fills an
+    /// empty form, or replaces an earlier untouched outside request, opens the Send tab and states the
+    /// source. Nothing is sent: the user reviews and confirms as for any payment, and Review waits a moment
+    /// so a click meant for something else cannot land on it. It never replaces a payment being confirmed. A
+    /// form the user filled, or a payment that may have left and waits to be checked, is replaced only when
+    /// <paramref name="userChose"/> is set (the user clicked Open it), and the warning about that payment
+    /// stays on screen.</summary>
+    internal PaymentOffer ApplyPaymentRequest(OutsidePayment payment, bool userChose = false)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        if (ShowSendConfirm || Sending)
+        {
+            return PaymentOffer.Confirming;
+        }
+
+        if (!CanSpend)
+        {
+            return PaymentOffer.WatchOnly;
+        }
+
+        if (!userChose && SendOutcome == SendOutcome.NeedsCheck)
+        {
+            return PaymentOffer.CheckLastPayment;
+        }
+
+        if (!userChose && HasOwnSendInput())
+        {
+            return PaymentOffer.FormInUse;
+        }
+
+        bool replacing = _paymentRequestSource.Length > 0;
+        if (SendOutcome != SendOutcome.NeedsCheck)
+        {
+            SendResult = string.Empty; // a payment that may have left stays visible until the user has checked it
+        }
+
+        ClearSendForm();
+        _paymentRequestSource = payment.Source;
+        _applyingOutsideRequest = true;
+        try
+        {
+            SendAddress = payment.Uri; // read like a pasted link: address, amount and note
+        }
+        finally
+        {
+            _applyingOutsideRequest = false;
+        }
+
+        _outsideAmountText = SendAmountText;
+        if (replacing && PaymentRequestNote.Length > 0)
+        {
+            PaymentRequestNote += " It took the place of an earlier request.";
+        }
+
+        HoldReview();
+        SelectedTab = 1;
+        return PaymentOffer.Shown;
+    }
+
+    /// <summary>Gets whether something in the form came from the user: an address, an amount or extra
+    /// recipients that are not an untouched outside request.</summary>
+    private bool HasOwnSendInput() =>
+        ExtraRecipients.Count > 0 || (ChoosingCoins && _chosenCoins.Count > 0) || (_paymentRequestSource.Length == 0
+            ? SendAddress.Trim().Length > 0 || SendAmountText.Trim().Length > 0
+            : SendAddress.Trim() != _paymentRequestAddress || SendAmountText != _outsideAmountText);
+
+    /// <summary>How long Review (and Send max) wait after an outside request fills the form.</summary>
+    internal static readonly TimeSpan ReviewHoldTime = TimeSpan.FromSeconds(1.5);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReview))]
+    private bool _reviewHeld;
+
+    /// <summary>Gets whether Review and Send max can be pressed: nothing is being prepared, no outside
+    /// request has just arrived, and no payment that may have left waits to be checked (a second payment
+    /// could pay twice, and starting one would clear the only copy of the first transaction ID).</summary>
+    public bool CanReview => !Sending && !ReviewHeld && !SendNeedsCheck;
+
+    private DispatcherTimer? _reviewHold;
+
+    /// <summary>Stops the hold timers of Review and Send now as the wallet closes (on the UI thread, where they
+    /// run).</summary>
+    private void StopHoldTimers()
+    {
+        void Stop()
+        {
+            _reviewHold?.Stop();
+            _confirmHold?.Stop();
+            _reviewHold = _confirmHold = null;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            Stop();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(Stop);
+        }
+    }
+
+    /// <summary>Gets whether a hold timer of Review or Send is running (for the checks).</summary>
+    internal bool HoldTimerRunning => _reviewHold?.IsEnabled == true || _confirmHold?.IsEnabled == true;
+
+    private void HoldReview()
+    {
+        ReviewHeld = true;
+        _reviewHold?.Stop();
+        _reviewHold = new DispatcherTimer { Interval = ReviewHoldTime };
+        _reviewHold.Tick += (_, _) =>
+        {
+            _reviewHold?.Stop();
+            ReviewHeld = false;
+        };
+        _reviewHold.Start();
+    }
+
+    /// <summary>Records that the user checked a payment that may have left: its warning goes and outside
+    /// requests are accepted again. The vault mark goes first, because a warning dismissed but still marked
+    /// there would return after the next lock, while one unmarked but still on screen would not.</summary>
+    [RelayCommand]
+    private async Task DismissSendResultAsync()
+    {
+        List<SentPayment> marked = _secrets.Payments.Values.Where(p => p.NeedsCheck).ToList();
+        foreach (SentPayment p in marked)
+        {
+            p.NeedsCheck = false;
+        }
+
+        if (marked.Count > 0 && await SaveProfileAsync() is { } error)
+        {
+            foreach (SentPayment p in marked)
+            {
+                p.NeedsCheck = true;
+            }
+
+            Toast(error, ok: false);
+            return;
+        }
+
+        SendResult = string.Empty;
+    }
+
+    /// <summary>Closes the outcome of a payment that was sent or not sent. A payment that may have left keeps its
+    /// warning until <see cref="DismissSendResultAsync"/> records the check.</summary>
+    [RelayCommand]
+    private void CloseSendResult()
+    {
+        if (!SendNeedsCheck)
+        {
+            SendResult = string.Empty;
+        }
+    }
+
+    /// <summary>Restores, on the first wallet screen after a lock or crash that interrupted a broadcast, the
+    /// warning the lock removed, for every payment the vault still marks as needing a check.</summary>
+    private void ShowPaymentsToCheck()
+    {
+        List<string> marked = _secrets.Payments.Where(p => p.Value.NeedsCheck).Select(p => p.Key).ToList();
+        if (marked.Count == 0)
+        {
+            return;
+        }
+
+        SendResult = marked.Count == 1
+            ? $"The send was cut off, and the transaction might still have been broadcast. Look for txid {marked[0]} in History before you send again."
+            : "The send was cut off, and these transactions might still have been broadcast. " +
+              $"Look for txids {string.Join(", ", marked)} in History before you send again.";
+        SendOutcome = SendOutcome.NeedsCheck; // after the text, because a new message on its own reads as not sent
+    }
+
+    /// <summary>Gets or sets the contact picked from the address book, which fills the
+    /// address.</summary>
+    [ObservableProperty] private ContactRow? _selectedSendContact;
+
+    /// <summary>Gets the contact the form pays: picked, with the address unchanged since. It is kept
+    /// separately from the picker selection, which a picker drops when the contact list moves the
+    /// item.</summary>
+    private ContactRow? _payee;
+
+    /// <summary>Contact addresses replaced since the payment being built was captured; a payment to
+    /// one of them is set aside when it is ready, as happens once the confirmation shows.</summary>
+    private readonly HashSet<string> _replacedAddresses = new(StringComparer.Ordinal);
+
+    private const string ReplacedWhileBuilding =
+        "The address of a contact changed while this payment was being built, so nothing left. Review it again.";
+
+    /// <summary>Gets a warning when an address in the form starts and ends like a known one (a contact, an
+    /// address of this wallet, one paid before) without being it, which points to address poisoning or
+    /// malware that replaced a copied address with a lookalike. Every recipient is checked, each named by
+    /// position when there are several.</summary>
+    public string SendAddressLookalike =>
+        LookalikeWarningFor(new[] { SendAddress }.Concat(ExtraRecipients.Select(r => r.Address)).ToList());
+
+    /// <summary>Gets the warning for the first recipient alone, shown below its address; the other recipients show
+    /// theirs on their own rows (the combined warning above serves the checks and the confirmation snapshot).</summary>
+    public string PrimaryAddressLookalike => LookalikeWarning(SendAddress);
+
+    /// <summary>Follows a recipient that was added or removed: the warning follows its address and stops following a
+    /// removed row.</summary>
+    private void OnExtraRecipientsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        foreach (RecipientRow row in e.OldItems?.OfType<RecipientRow>() ?? [])
+        {
+            row.PropertyChanged -= OnRecipientChanged;
+        }
+
+        foreach (RecipientRow row in e.NewItems?.OfType<RecipientRow>() ?? [])
+        {
+            row.PropertyChanged += OnRecipientChanged;
+            row.LookalikeOf = address => LookalikeComparisonOf(address);
+            row.RefreshWarnings();
+        }
+
+        OnPropertyChanged(nameof(SendAddressLookalike));
+    }
+
+    private void OnRecipientChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(RecipientRow.Address))
+        {
+            OnPropertyChanged(nameof(SendAddressLookalike));
+        }
+    }
+
+    /// <summary>Gets the same warning for the payment being confirmed, captured with it.</summary>
+    [ObservableProperty] private string _confirmLookalike = string.Empty;
+
+    /// <summary>Returns what to say about <paramref name="address"/> when it resembles a known address without
+    /// being one; empty otherwise. A contact or an address of this wallet counts as known as it is, while an
+    /// address paid before only reveals what a lookalike would copy (paying a lookalike once does not make it
+    /// trusted).</summary>
+    internal string LookalikeWarning(string? address) =>
+        FindLookalike(address) is { } found
+            ? $"This address starts and ends like {found.Whose}, but it is another address. Scammers and " +
+              "malware that swaps addresses create addresses like this. Compare each character before paying."
+            : string.Empty;
+
+    /// <summary>Returns the known address that <paramref name="address"/> starts and ends like without being it, and
+    /// its owner; null when it is no lookalike or is itself known.</summary>
+    private (string Known, string Whose)? FindLookalike(string? address)
+    {
+        string a = MoneroAddress.AddressIn(address) ?? string.Empty;
+        // The other wallets of this vault under this password (the decoy knows only its own), by main address.
+        var otherWallets = _profile.Profile.Wallets.Where(w => w.Id != WalletId && w.Address.Length > 0)
+            .Select(w => (w.Address, "the address of your wallet " + w.Name)).ToList();
+        if (a.Length == 0 || _profile.Contacts.Any(c => c.Address == a) || a == PrimaryAddress || Addresses.Any(r => r.Address == a)
+            || otherWallets.Any(w => w.Address == a)
+            || _knownByAccount.Values.Any(list => list.Any(k => k.Address == a && k.Whose != PaidBefore)))
+        {
+            return null;
+        }
+
+        IEnumerable<(string Address, string Whose)> known = _profile.Contacts.Select(c => (c.Address, c.Name + "'s address"))
+            .Append((PrimaryAddress, "the address of this wallet"))
+            .Concat(otherWallets)
+            .Concat(Addresses.Select(r => (r.Address, OwnAddress)))
+            .Concat(_entries.SelectMany(e => e.Destinations ?? []).Select(d => (d.Address, PaidBefore)))
+            .Concat(_knownByAccount.Values.SelectMany(list => list)); // every account, not only the one on screen
+        foreach ((string knownAddress, string whose) in known)
+        {
+            if (MoneroAddress.IsLookalike(a, knownAddress))
+            {
+                return (knownAddress.Trim(), whose);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns the lookalike of one address next to the known address it resembles, or null when there is
+    /// none.</summary>
+    private LookalikeComparison? LookalikeComparisonOf(string? address, string heading = "") =>
+        FindLookalike(address) is { } found && MoneroAddress.AddressIn(address) is { } candidate
+            ? new LookalikeComparison(heading, char.ToUpperInvariant(found.Whose[0]) + found.Whose[1..], found.Known, candidate)
+            : null;
+
+    /// <summary>Gets the address of the first recipient next to the known one it resembles, shown below the warning on
+    /// the form (the other recipients show theirs on their own rows).</summary>
+    public IReadOnlyList<LookalikeComparison> SendLookalikeComparisons =>
+        LookalikeComparisonOf(SendAddress, ExtraRecipients.Count > 0 ? "Recipient 1" : string.Empty) is { } found ? [found] : [];
+
+    /// <summary>Gets each recipient of the payment being confirmed that resembles a known address, next to that
+    /// address.</summary>
+    public IReadOnlyList<LookalikeComparison> ConfirmLookalikeComparisons
+    {
+        get
+        {
+            var lines = ConfirmLines.Select(l => l.Address).ToList();
+            return lines.Select((a, i) => LookalikeComparisonOf(a, lines.Count > 1 ? $"Recipient {i + 1}" : string.Empty))
+                .OfType<LookalikeComparison>().ToList();
+        }
+    }
+
+    /// <summary>Updates what depends on the warning: the comparisons and the name and warning of every extra recipient
+    /// (each follows the contacts and the known addresses, as the warning of the form does).</summary>
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(SendAddressLookalike))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PrimaryAddressLookalike)));
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(SendLookalikeComparisons)));
+            foreach (RecipientRow row in ExtraRecipients)
+            {
+                row.RefreshWarnings();
+            }
+        }
+        else if (e.PropertyName == nameof(ConfirmLookalike))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ConfirmLookalikeComparisons)));
+        }
+    }
+
+    /// <summary>The accounts whose addresses have been read at least once, and whether a payment must wait for that
+    /// (not on a screen without a backend). The lookalike warning knows the subaddresses of an account only after
+    /// that, so a payment is reviewed only once it does.</summary>
+    private readonly HashSet<uint> _addressesLoaded = new();
+    private bool _waitsForAddresses;
+
+    private bool WaitingForAddresses => _waitsForAddresses && !_addressesLoaded.Contains(AccountIndex);
+
+    /// <summary>Makes a screen without a backend wait for its addresses as a real one does, until <see
+    /// cref="MarkAddressesLoadedForCheck"/> (for the checks).</summary>
+    internal void WaitForAddressesForCheck() => _waitsForAddresses = true;
+
+    internal void MarkAddressesLoadedForCheck() => _addressesLoaded.Add(AccountIndex);
+
+    internal const string WaitForAddressesText = "The wallet is still loading the addresses of this account. Try again shortly.";
+
+    private const string OwnAddress = "one of the addresses of this wallet";
+    private const string PaidBefore = "an address you have paid before";
+
+    /// <summary>Returns the warnings for every recipient of a payment: a single warning when one recipient
+    /// resembles a known address, and each one named by position when several do.</summary>
+    internal string LookalikeWarningFor(IReadOnlyList<string> addresses)
+    {
+        var found = addresses.Select((a, i) => (Number: i + 1, Warning: LookalikeWarning(a))).Where(x => x.Warning.Length > 0).ToList();
+        return found.Count switch
+        {
+            0 => string.Empty,
+            1 when addresses.Count == 1 => found[0].Warning,
+            _ => string.Join("\n", found.Select(x => $"Recipient {x.Number}: {x.Warning}")),
+        };
+    }
+
+    /// <summary>What the wallet knows about the addresses of each account and whom that account paid, kept
+    /// across account switches, because the warning above must know a subaddress of another account, or a
+    /// payee paid from it, as well as those on screen.</summary>
+    private readonly Dictionary<uint, List<(string Address, string Whose)>> _knownByAccount = new();
+
+    /// <summary>When the other accounts were last read (<see cref="Clock"/>), or null when not
+    /// yet.</summary>
+    private long? _knownElsewhere;
+
+    private static readonly TimeSpan KnownElsewhereEvery = TimeSpan.FromMinutes(2);
+
+    /// <summary>Stores what is known about <paramref name="account"/> (merged with earlier knowledge, so a
+    /// briefly failing refresh forgets nothing) and signals that the form warning may have changed.</summary>
+    internal void NoteKnown(uint account, IEnumerable<(string Address, string Whose)> known)
+    {
+        List<(string Address, string Whose)> merged = (_knownByAccount.TryGetValue(account, out var before) ? before.Concat(known) : known)
+            .Where(k => k.Address.Length > 0).DistinctBy(k => k.Address).ToList();
+        _knownByAccount[account] = merged;
+
+        // Only when something new was learned, because every refresh records the same addresses again, and a
+        // warning raised again with the same text would bring back a callout the user closed (and move the form
+        // under the pointer).
+        if (before is null || !merged.SequenceEqual(before))
+        {
+            OnPropertyChanged(nameof(SendAddressLookalike));
+        }
+    }
+
+    /// <summary>Records the account on screen: its addresses and the people it paid.</summary>
+    private void NoteKnownOnScreen() =>
+        NoteKnown(AccountIndex, Addresses.Select(r => (r.Address, OwnAddress))
+            .Concat(_entries.SelectMany(e => e.Destinations ?? []).Select(d => (d.Address, PaidBefore))));
+
+    private bool _readingElsewhere;
+
+    /// <summary>Reads the addresses and payees of the other accounts at most every couple of minutes, one pass at
+    /// a time and outside the refresh gate. Never throws.</summary>
+    private async Task ReadKnownElsewhereAsync()
+    {
+        if (_readingElsewhere || _disposed || (_knownElsewhere is { } read && SteadyClock.Elapsed(read, Clock()) < KnownElsewhereEvery))
+        {
+            return;
+        }
+
+        _readingElsewhere = true;
+        try
+        {
+            await RefreshKnownElsewhereAsync(_cts.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        catch (Exception ex)
+        {
+            Xrypt.Engine.Logging.Log.InfoOnce("known-elsewhere", "Addresses of other accounts not loaded: " + ex.GetType().Name);
+        }
+        finally
+        {
+            _readingElsewhere = false;
+        }
+    }
+
+    private async Task RefreshKnownElsewhereAsync(CancellationToken ct)
+    {
+        _knownElsewhere = Clock();
+        uint onScreen = AccountIndex;
+        foreach (AccountChoice account in Accounts.ToArray())
+        {
+            if (account.Index == onScreen)
+            {
+                continue;
+            }
+
+            var found = new List<(string Address, string Whose)>();
+            try
+            {
+                found.AddRange((await _wallet.GetAddressesAsync(account.Index, ct)).Select(a => (a.Address, OwnAddress)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // not now; the next pass asks again
+            }
+
+            try
+            {
+                found.AddRange(WithKeptDestinations(await _wallet.GetHistoryAsync(account.Index, ct)).SelectMany(e => e.Destinations ?? []).Select(d => (d.Address, PaidBefore)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // the history is unavailable until the wallet has scanned
+            }
+
+            NoteKnown(account.Index, found);
+        }
+    }
+
+    /// <summary>Returns the contact the typed address belongs to, if any.</summary>
+    public string SendRecipientName => _profile.ContactNameFor(SendAddress) is { } name ? "Contact: " + name : string.Empty;
+
+    partial void OnSelectedSendContactChanged(ContactRow? value)
+    {
+        if (value is not null)
+        {
+            _payee = value;
+            SendAddress = value.Address;
+        }
+    }
+
+    /// <summary>Follows a contact edited or deleted from the Contacts tab of any wallet. A form
+    /// paying it moves to the new address, or, after a deletion, keeps the address and drops the
+    /// name. A payment already built for the old address is set aside for another review.</summary>
+    internal void OnContactChanged(ContactRow row, string oldAddress, bool removed)
+    {
+        if (removed && ReferenceEquals(_editingContact, row))
+        {
+            CancelContact(); // deleted from the Contacts tab of another wallet while being edited here
+        }
+
+        if (ReferenceEquals(_payee, row))
+        {
+            if (removed)
+            {
+                _payee = null;
+                SelectedSendContact = null;
+            }
+            else
+            {
+                SendAddress = row.Address;
+                SelectedSendContact = row; // back in the picker if the list move dropped it
+            }
+        }
+
+        foreach (RecipientRow r in ExtraRecipients)
+        {
+            r.OnContactChanged(row, removed);
+        }
+
+        if (!removed && oldAddress != row.Address)
+        {
+            _replacedAddresses.Add(oldAddress); // a payment still being built to it is set aside when ready
+            if (ShowSendConfirm && ConfirmLines.Any(l => l.Address == oldAddress))
+            {
+                CancelSend();
+                SendResult = $"The address of {row.Name} changed, so nothing left. Review the payment again.";
+            }
+        }
+
+        OnContactNamesChanged();
+    }
+
+    /// <summary>Redraws the names shown for addresses after the address book changed.</summary>
+    internal void OnContactNamesChanged()
+    {
+        OnPropertyChanged(nameof(SendRecipientName));
+        OnPropertyChanged(nameof(SendAddressLookalike));
+        RebuildHistoryRows(); // destinations show contact names
+    }
+
+    /// <summary>Returns the text of a request as placed between the quotation marks of the app, without quotation
+    /// marks of its own (one could close the app quotation and make what follows read as the app
+    /// speaking).</summary>
+    internal static string InsideQuotes(string words)
+    {
+        var sb = new System.Text.StringBuilder(words.Length);
+        foreach (char c in words)
+        {
+            sb.Append(c is '"' or '\u201C' or '\u201D' or '\u201E' or '\u201F' or '\u00AB' or '\u00BB' or '\u2033' or '\u2036' or '\uFF02'
+                or '\u275D' or '\u275E' or '\u301D' or '\u301E' or '\u301F'
+                ? '\''
+                : c);
+        }
+
+        return sb.ToString();
+    }
+
+    partial void OnSendAddressChanged(string value)
+    {
+        // A pasted monero: link fills the form, amount included, instead of being sent as an address.
+        if (MoneroUri.IsUri(value))
+        {
+            if (!_applyingOutsideRequest)
+            {
+                _paymentRequestSource = string.Empty; // typed or pasted here
+            }
+
+            MoneroPaymentRequest? request = MoneroUri.TryParse(value, out string? problem);
+            if (request is null)
+            {
+                PaymentRequestNote = problem ?? "That payment link is not usable.";
+                PaymentRequestIsProblem = true;
+                _paymentRequestAddress = string.Empty; // no address yet, so whatever is typed next removes the note
+                return;
+            }
+
+            _paymentRequestAddress = request.Address;
+            SendAddress = request.Address; // enters this handler again with a plain address
+            if (request.Amount is { } amount)
+            {
+                SendAmountText = XmrAmount.Format(amount);
+            }
+
+            // A request from outside shows its source first, then its text, quoted, on a line of its own.
+            string note;
+            if (_paymentRequestSource.Length > 0)
+            {
+                string words = string.Join(": ", new[] { request.RecipientName, request.Description }.Where(w => w.Length > 0));
+                note = $"Opened from {_paymentRequestSource}. Confirm the address with the page or person asking before you pay."
+                       + (words.Length > 0 ? "\nThe request says: “" + InsideQuotes(words) + "”" : string.Empty);
+            }
+            else
+            {
+                string who = request.RecipientName.Length > 0 ? " from " + request.RecipientName : string.Empty;
+                string what = request.Description.Length > 0 ? ": " + request.Description : string.Empty;
+                note = $"Payment request{who}{what}";
+            }
+
+            // A link for another network cannot be paid from this wallet, so say so now rather than
+            // at Review.
+            string? wrongNetwork = MoneroAddress.Problem(request.Address, _secrets.Network);
+            PaymentRequestNote = wrongNetwork is null ? note : note + "\n" + wrongNetwork; // its own line, after the text of the request
+            PaymentRequestIsProblem = wrongNetwork is not null;
+            return;
+        }
+
+        if (_payee is { } payee && payee.Address != value.Trim())
+        {
+            _payee = null; // edited away from the picked contact
+            SelectedSendContact = null;
+        }
+
+        string typed = value.Trim();
+        if (PaymentRequestNote.Length > 0 && (typed.Length == 0 || typed != _paymentRequestAddress))
+        {
+            PaymentRequestNote = string.Empty; // the request was for another address
+            PaymentRequestIsProblem = false;
+            _paymentRequestAddress = string.Empty;
+            _paymentRequestSource = string.Empty;
+        }
+    }
+
+    partial void OnSendAmountTextChanged(string value) =>
+        (SendAmountPreview, SendAmountPreviewIsError) = PreviewAmount(value);
+
+    /// <summary>Returns "= 0.25 XMR", or why the text is not an amount.</summary>
+    internal static (string preview, bool isError) PreviewAmount(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return (string.Empty, false);
+        }
+
+        if (XmrAmount.TryParse(value, out decimal xmr, out string? error))
+        {
+            return (XmrAmount.LooksThousandsGrouped(value)
+                ? $"= {XmrAmount.Format(xmr)} XMR (the separator counts as a decimal point)"
+                : $"= {XmrAmount.Format(xmr)} XMR", false);
+        }
+
+        return (error ?? "That amount is not valid.", true);
+    }
+
+    [ObservableProperty] private int _sendPriority = 0; // Default (index 0 in SendTab.axaml) lets the wallet pick the fee tier
+
+    /// <summary>Gets the extra recipients of the same transaction, which share one fee.</summary>
+    public ObservableCollection<RecipientRow> ExtraRecipients { get; } = new();
+
+    public bool HasExtraRecipients => ExtraRecipients.Count > 0;
+
+    [RelayCommand]
+    private void AddRecipient()
+    {
+        if (ExtraRecipients.Count + 1 >= MoneroWalletService.MaxDestinations)
+        {
+            if (!SendNeedsCheck) // never over the warning about a payment that may have left
+            {
+                SendResult = $"A single transaction pays {MoneroWalletService.MaxDestinations} recipients at most.";
+            }
+
+            return;
+        }
+
+        ExtraRecipients.Add(new RecipientRow(ExtraRecipients.Count + 2, _profile));
+        OnPropertyChanged(nameof(HasExtraRecipients));
+    }
+
+    [RelayCommand]
+    private void RemoveRecipient(RecipientRow? row)
+    {
+        if (row is null || !ExtraRecipients.Remove(row))
+        {
+            return;
+        }
+
+        for (int i = 0; i < ExtraRecipients.Count; i++)
+        {
+            ExtraRecipients[i].Renumber(i + 2);
+        }
+
+        OnPropertyChanged(nameof(HasExtraRecipients));
+    }
+
+    // ------------------------------------------------------------------ outcome
+
+    /// <summary>Gets one line about the outcome of the last send attempt ("12.5 XMR sent", or why
+    /// not).</summary>
+    [ObservableProperty] private string _sendResult = string.Empty;
+
+    /// <summary>Gets the second line of a completed send: the fee and when the funds
+    /// move.</summary>
+    [ObservableProperty] private string _sendResultDetail = string.Empty;
+
+    /// <summary>Gets how <see cref="SendResult"/> is presented: success, check before retrying, or not
+    /// sent.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SendSucceeded))]
+    [NotifyPropertyChangedFor(nameof(SendNeedsCheck))]
+    [NotifyPropertyChangedFor(nameof(SendFailed))]
+    [NotifyPropertyChangedFor(nameof(CanReview))]
+    private SendOutcome _sendOutcome;
+
+    public bool SendSucceeded => SendOutcome == SendOutcome.Sent;
+
+    public bool SendNeedsCheck => SendOutcome == SendOutcome.NeedsCheck;
+
+    public bool SendFailed => SendOutcome == SendOutcome.Failed;
+
+    // Any message counts as not sent until a send path states otherwise; clearing it clears the
+    // outcome.
+    partial void OnSendResultChanged(string value)
+    {
+        if (value.Length == 0)
+        {
+            SendOutcome = SendOutcome.None;
+            SendResultDetail = string.Empty;
+            OfferSaveRecipient = false;
+        }
+        else if (SendOutcome == SendOutcome.None)
+        {
+            SendOutcome = SendOutcome.Failed;
+        }
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReview))]
+    [NotifyPropertyChangedFor(nameof(CoinChoicesEditable))]
+    private bool _sending;
+
+    /// <summary>Gets whether a confirmed payment is being sealed and broadcast. A lock waits for it (see
+    /// ProfileViewModel), so its outcome is known and written to the vault before the session closes. It is not set
+    /// while a payment is being prepared.</summary>
+    internal bool Relaying { get; private set; }
+
+    /// <summary>Simulates a broadcast in progress without a backend (for the checks).</summary>
+    internal void RelayingForCheck(bool value) => Relaying = value;
+
+    /// <summary>Gets whether to offer saving the address after paying one that is not in the
+    /// address book.</summary>
+    [ObservableProperty] private bool _offerSaveRecipient;
+    private string _lastRecipientAddress = string.Empty;
+
+    [RelayCommand]
+    private void SaveRecipientAsContact()
+    {
+        OfferSaveRecipient = false;
+        StartNewContact(_lastRecipientAddress);
+        SelectedTab = 3;
+    }
+
+    // ------------------------------------------------------------------ confirmation
+
+    // Send confirmation overlay (an irreversible action, so it is always confirmed)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CoinChoicesEditable))]
+    private bool _showSendConfirm;
+    [ObservableProperty] private string _sendSummary = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConfirmAmountPad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmFeePad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmTotalPad))]
+    private string _confirmAmountText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConfirmAmountPad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmFeePad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmTotalPad))]
+    private string _sendFeeText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConfirmAmountPad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmFeePad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmTotalPad))]
+    private string _sendTotalText = string.Empty;
+
+    /// <summary>Returns what follows the whole part of an amount ("0.25 XMR" becomes ".25 XMR"): the characters from
+    /// the position of its decimal point, present or implied, to the end.</summary>
+    internal static int AfterWholePart(string amount)
+    {
+        int end = amount.IndexOf('.');
+        if (end < 0)
+        {
+            end = amount.IndexOf(' ');
+        }
+
+        return end < 0 ? 0 : amount.Length - end;
+    }
+
+    private int LongestAfterWholePart => Math.Max(AfterWholePart(ConfirmAmountText), Math.Max(AfterWholePart(SendFeeText), AfterWholePart(SendTotalText)));
+
+    /// <summary>Returns how many characters an amount gives up at its right end on the confirmation so the decimal
+    /// points of the amount, the fee and the total line up (they use a monospaced font).</summary>
+    public int ConfirmAmountPad => LongestAfterWholePart - AfterWholePart(ConfirmAmountText);
+
+    public int ConfirmFeePad => LongestAfterWholePart - AfterWholePart(SendFeeText);
+
+    public int ConfirmTotalPad => LongestAfterWholePart - AfterWholePart(SendTotalText);
+
+    /// <summary>Gets the captured destination the prepared transaction actually pays (single
+    /// recipient). The overlay binds to this value, not to the live SendAddress field, so nothing
+    /// typed under the overlay can make the display differ from what Confirm broadcasts.</summary>
+    [ObservableProperty] private string _confirmSendAddress = string.Empty;
+
+    /// <summary>Gets the contact name of the single recipient, when it is a contact.</summary>
+    [ObservableProperty] private string _confirmRecipientName = string.Empty;
+
+    /// <summary>Gets the captured recipients of a transaction that pays several.</summary>
+    public ObservableCollection<ConfirmLine> ConfirmLines { get; } = new();
+
+    [ObservableProperty] private bool _confirmHasSeveral;
+
+    /// <summary>Gets a warning set when the prepared fee is unusually high relative to the amount,
+    /// so a habituated user cannot click through a fee spike without notice.</summary>
+    [ObservableProperty] private string _sendFeeWarning = string.Empty;
+
+    // Transaction built by ReviewSend (do_not_relay) and broadcast only on explicit confirmation.
+    // It holds the exact fee; discarding it (Cancel) means nothing ever reaches the network.
+    private TransferResult? _preparedTx;
+    private decimal _preparedAmount;
+
+    // Prepared send-all (Send max): the same do_not_relay contract, but it may span several
+    // transactions. Mutually exclusive with _preparedTx; exactly one is non-null while the
+    // confirmation overlay is up.
+    private SweepAllResult? _preparedSweep;
+
+    // Whom the prepared payment pays (trimmed address, atomic amount), for the vault record. Set and
+    // cleared together with _preparedTx and _preparedSweep; a send-all keeps its single address here.
+    private List<SentDestination>? _preparedDestinations;
+
+    // The payment proof is the transaction key of the most recent send, which is safe to share for verification
+    // on an explorer.
+    [ObservableProperty] private bool _hasLastTx;
+    [ObservableProperty] private string _lastTxId = string.Empty;
+    [ObservableProperty] private string _lastTxKey = string.Empty;
+
+    [RelayCommand]
+    private void CopyLastTxId() => Copy(LastTxId, "Transaction ID");
+
+    [RelayCommand]
+    private void CopyLastTxKey() => Copy(LastTxKey, "Transaction key");
+
+    /// <summary>Returns how a recipient is shown: a contact name, one of your own wallets, or a short
+    /// address.</summary>
+    private string Who(string address) =>
+        _profile.ContactNameFor(address)
+        ?? (address == PrimaryAddress ? "This wallet" : null)
+        ?? (_profile.NameOfWalletWithAddress(address) is { } own ? own + " (your wallet)" : null)
+        ?? (address.Length > 20 ? address[..8] + "…" + address[^8..] : address);
+
+    /// <summary>The first step of sending: validates the form, builds the transaction without
+    /// broadcasting it (do_not_relay) and shows the exact fee in the confirmation overlay. Monero
+    /// transactions cannot be reversed, so the user confirms with the real cost in view, and
+    /// problems such as insufficient funds for amount and fee appear here, before anything is
+    /// committed.</summary>
+    [RelayCommand]
+    private async Task ReviewSendAsync()
+    {
+        // Reentrancy guard. The form stays reachable by keyboard under the overlay, and a second prepare
+        // racing a pending confirmation could make the display differ from the broadcast, so one prepared
+        // transaction exists at a time, driven only by the overlay buttons. It also holds briefly after
+        // an outside request and while a payment that may have left waits to be checked (I checked it
+        // ends that).
+        if (Sending || ShowSendConfirm || ReviewHeld || SendNeedsCheck)
+        {
+            return;
+        }
+
+        SendResult = string.Empty;
+
+        if (!IsReady)
+        {
+            SendResult = "The wallet is not ready yet.";
+            return;
+        }
+
+        if (WaitingForAddresses)
+        {
+            SendResult = WaitForAddressesText;
+            return;
+        }
+
+        if (!CanSpend)
+        {
+            SendResult = "This wallet is watch-only, so it cannot send.";
+            return;
+        }
+
+        // Every recipient needs a plausible address on this network and a valid amount.
+        // monero-wallet-rpc stays the final authority; this catches wrong network and truncated paste
+        // mistakes early.
+        var destinations = new List<(string address, decimal xmr)>();
+        var rows = new List<(string address, string amountText, string label)>
+        {
+            (SendAddress, SendAmountText, ExtraRecipients.Count > 0 ? "Recipient 1: " : string.Empty),
+        };
+        rows.AddRange(ExtraRecipients.Select(r => (r.Address, r.AmountText, r.Title + ": ")));
+        foreach ((string address, string amountText, string label) in rows)
+        {
+            if (MoneroAddress.Problem(address, _secrets.Network) is { } problem)
+            {
+                SendResult = label + problem;
+                return;
+            }
+
+            if (!XmrAmount.TryParse(amountText, out decimal amount, out string? amountError))
+            {
+                SendResult = label + (amountError ?? "Type a valid amount.");
+                return;
+            }
+
+            destinations.Add((address.Trim(), amount));
+        }
+
+        decimal total = destinations.Sum(d => d.xmr);
+        string[] chosen = ChosenCoinsForSend(out string? choiceProblem);
+        if (choiceProblem is not null)
+        {
+            SendResult = choiceProblem;
+            return;
+        }
+
+        if (chosen.Length > 0 && total > MoneroRpcClient.AtomicToXmr(ChosenAtomic))
+        {
+            SendResult = ChosenShortText();
+            return;
+        }
+
+        if (total > UnlockedBalance)
+        {
+            string balance = HideBalances ? string.Empty : $" ({XmrAmount.Format(UnlockedBalance)} XMR)"; // hidden means hidden
+            SendResult = $"That is more than your spendable balance{balance}. " +
+                         "Part of the balance may still be maturing, and the network fee is added on top.";
+            return;
+        }
+
+        // The checksum is checked before anything reaches wallet-rpc, so a mistyped character gets a plain message
+        // rather than an RPC error.
+        for (int i = 0; i < destinations.Count; i++)
+        {
+            if (MoneroAddress.ChecksumProblem(destinations[i].address, _secrets.Network) is { } invalid)
+            {
+                SendResult = rows[i].label + invalid;
+                return;
+            }
+        }
+
+        // The payer and the requester as they are now; the overlay describes what this prepare builds,
+        // whatever changes on screen meanwhile.
+        uint account = AccountIndex;
+        string from = FromText();
+        string requestSource = RequestSourceFor(destinations.Select(d => d.address));
+        Sending = true;
+        try
+        {
+            // Everything the transaction is built from is captured before the await. The overlay
+            // shows only these captures, so nothing typed into the form during the prepare (the
+            // fields stay editable) can make the display differ from what the transaction pays.
+            uint priority = (uint)Math.Clamp(SendPriority, 0, 3);
+            string prio = priority switch { 1 => "Low", 2 => "Medium", 3 => "High", _ => "Default" };
+
+            _replacedAddresses.Clear();
+            ClearConfirmCoins();
+            (string? frozenWait, TransferResult? built) = await BuildWithFrozenCoinsAsync(
+                () => FromChosenCoinsAsync<TransferResult>(account, chosen,
+                    () => _wallet.PrepareSendAsync(destinations, account, priority, _cts.Token), MoneroWalletService.SpentBy),
+                _cts.Token, chosenCoins: chosen.Length > 0);
+            if (frozenWait is not null || built is null)
+            {
+                SendResult = frozenWait ?? "Xrypt could not build the payment.";
+                return;
+            }
+
+            TransferResult prepared = built;
+            await ShowSpentCoinsAsync(account, MoneroWalletService.SpentBy(prepared), chosen.Length > 0);
+            if (destinations.Any(d => _replacedAddresses.Contains(d.address)))
+            {
+                SendResult = ReplacedWhileBuilding; // built for an address its contact no longer has
+                return;
+            }
+
+            _preparedTx = prepared;
+            _preparedDestinations = destinations.Select(d => new SentDestination { Address = d.address, Amount = MoneroRpcClient.XmrToAtomic(d.xmr) }).ToList();
+            _preparedAmount = total;
+            ConfirmLines.Clear();
+            foreach ((string address, decimal xmr) in destinations)
+            {
+                ConfirmLines.Add(new ConfirmLine(Who(address), address, $"{XmrAmount.Format(xmr)} XMR"));
+            }
+
+            ConfirmHasSeveral = destinations.Count > 1;
+            ConfirmFromText = from;
+            ConfirmRequestSource = requestSource;
+            ConfirmSendAddress = destinations.Count == 1 ? destinations[0].address : string.Empty;
+            ConfirmRecipientName = destinations.Count == 1 ? _profile.ContactNameFor(destinations[0].address) ?? string.Empty : string.Empty;
+            ConfirmLookalike = LookalikeWarningFor(destinations.Select(d => d.address).ToList());
+            _lastRecipientAddress = destinations.Count == 1 ? destinations[0].address : string.Empty;
+
+            decimal fee = MoneroRpcClient.AtomicToXmr(_preparedTx.Fee);
+            string several = destinations.Count > 1 ? $" · {destinations.Count} recipients" : string.Empty;
+            string coinsNote = chosen.Length > 0 ? " · only the coins you picked" : FrozenNote();
+            SendSummary = $"{prio} priority{several}{coinsNote} · built and signed, not broadcast yet";
+            ConfirmAmountText = $"{XmrAmount.Format(total)} XMR";
+            SendFeeText = $"{XmrAmount.Format(fee)} XMR";
+            SendTotalText = $"{XmrAmount.Format(total + fee)} XMR";
+            SendFeeWarning = FeeWarning(fee, total);
+            ShowSendConfirm = true;
+        }
+        catch (OperationCanceledException)
+        {
+            // the wallet locked or closed during the prepare, so there is nothing to report
+        }
+        catch (Exception ex)
+        {
+            _preparedTx = null;
+            _preparedDestinations = null;
+            ClearConfirmCoins();
+            SendResult = "The transaction could not be prepared: " + Friendly(ex) + (chosen.Length > 0 ? ChosenHint(ex) : FrozenHint(ex));
+        }
+        finally
+        {
+            Sending = false;
+        }
+    }
+
+    /// <summary>Builds the transactions of Send max, which send the entire spendable balance (do_not_relay)
+    /// through the same review, confirm and relay flow as a normal send. It avoids guessing the fee
+    /// when emptying a wallet; the overlay shows the exact amount and total fee.</summary>
+    [RelayCommand]
+    private async Task ReviewSendMaxAsync()
+    {
+        if (Sending || ShowSendConfirm || ReviewHeld || SendNeedsCheck)
+        {
+            return;
+        }
+
+        SendResult = string.Empty;
+
+        if (!IsReady)
+        {
+            SendResult = "The wallet is not ready yet.";
+            return;
+        }
+
+        if (WaitingForAddresses)
+        {
+            SendResult = WaitForAddressesText;
+            return;
+        }
+
+        if (!CanSpend)
+        {
+            SendResult = "This wallet is watch-only, so it cannot send.";
+            return;
+        }
+
+        if (ExtraRecipients.Count > 0)
+        {
+            SendResult = "Send max pays one recipient. Remove the other recipients first.";
+            return;
+        }
+
+        if (MoneroAddress.Problem(SendAddress, _secrets.Network) is { } problem)
+        {
+            SendResult = problem;
+            return;
+        }
+
+        if (UnlockedBalance <= 0m)
+        {
+            SendResult = "Nothing can be spent at the moment.";
+            return;
+        }
+
+        // Send max with picked coins sends exactly those coins; every other coin is kept out, as for a payment.
+        string[] chosen = ChosenCoinsForSend(out string? choiceProblem);
+        if (choiceProblem is not null)
+        {
+            SendResult = choiceProblem;
+            return;
+        }
+
+        if (MoneroAddress.ChecksumProblem(SendAddress, _secrets.Network) is { } invalid)
+        {
+            SendResult = invalid;
+            return;
+        }
+
+        string destination = SendAddress.Trim();
+        uint account = AccountIndex;
+        string from = FromText();
+        string requestSource = RequestSourceFor(new[] { destination });
+        Sending = true;
+        try
+        {
+            uint priority = (uint)Math.Clamp(SendPriority, 0, 3);
+
+            _replacedAddresses.Clear();
+            ClearConfirmCoins();
+            (string? frozenWait, SweepAllResult? built) = await BuildWithFrozenCoinsAsync(
+                () => FromChosenCoinsAsync<SweepAllResult>(account, chosen,
+                    () => _wallet.PrepareSweepAllAsync(destination, account, priority, _cts.Token), MoneroWalletService.SpentBy),
+                _cts.Token, chosenCoins: chosen.Length > 0);
+            if (frozenWait is not null || built is null)
+            {
+                SendResult = frozenWait ?? "Xrypt could not build the payment.";
+                return;
+            }
+
+            SweepAllResult sweep = built;
+            await ShowSpentCoinsAsync(account, MoneroWalletService.SpentBy(sweep), chosen.Length > 0);
+            if (_replacedAddresses.Contains(destination))
+            {
+                SendResult = ReplacedWhileBuilding;
+                return;
+            }
+
+            _preparedSweep = sweep;
+            _preparedDestinations = [new SentDestination { Address = destination }];
+            ConfirmFromText = from;
+            ConfirmRequestSource = requestSource;
+            ConfirmSendAddress = destination;
+            ConfirmRecipientName = _profile.ContactNameFor(destination) ?? string.Empty;
+            ConfirmLookalike = LookalikeWarning(destination);
+            _lastRecipientAddress = destination;
+            ConfirmHasSeveral = false;
+
+            decimal amount = MoneroRpcClient.AtomicToXmr((ulong)sweep.AmountList.Sum(a => (decimal)a));
+            decimal fee = MoneroRpcClient.AtomicToXmr((ulong)sweep.FeeList.Sum(f => (decimal)f));
+            _preparedAmount = amount;
+            ConfirmLines.Clear();
+            ConfirmLines.Add(new ConfirmLine(Who(destination), destination, $"{XmrAmount.Format(amount)} XMR"));
+
+            string txNote = sweep.TxMetadataList.Count > 1 ? $" in {sweep.TxMetadataList.Count} transactions" : "";
+            SendSummary = chosen.Length > 0
+                ? $"Sending all of {SweptOfChosen(MoneroWalletService.SpentBy(sweep).Count, chosen.Length)}{txNote} · not broadcast yet"
+                : $"Sending all spendable funds{txNote}{FrozenNote()} · not broadcast yet";
+            ConfirmAmountText = $"{XmrAmount.Format(amount)} XMR";
+            SendFeeText = $"{XmrAmount.Format(fee)} XMR";
+            SendTotalText = $"{XmrAmount.Format(amount + fee)} XMR";
+            SendFeeWarning = FeeWarning(fee, amount);
+            ShowSendConfirm = true;
+        }
+        catch (OperationCanceledException)
+        {
+            // the wallet locked or closed during the prepare, so there is nothing to report
+        }
+        catch (Exception ex)
+        {
+            _preparedSweep = null;
+            _preparedDestinations = null;
+            ClearConfirmCoins();
+            SendResult = "Sending everything could not be prepared: " + Friendly(ex) + (chosen.Length > 0 ? ChosenHint(ex) : FrozenHint(ex));
+        }
+        finally
+        {
+            Sending = false;
+        }
+    }
+
+    private string FromText() =>
+        "From " + WalletName + (HasSeveralAccounts || AccountIndex != 0 ? " · " + (SelectedAccount?.Name ?? "Primary account") : string.Empty);
+
+    /// <summary>Gets the confirmation note shown when the payment pays the address an outside request asked
+    /// for: its claimed source, and that nobody vouches for it.</summary>
+    private string RequestSourceFor(IEnumerable<string> addresses) =>
+        _paymentRequestSource.Length > 0 && addresses.Contains(_paymentRequestAddress, StringComparer.Ordinal)
+            ? "Arrived from outside Xrypt: " + _paymentRequestSource + ". Xrypt cannot confirm the sender, so check the address."
+            : string.Empty;
+
+    /// <summary>How long Send now waits after the confirmation appears, so a second click meant for Review,
+    /// or one timed by another program, cannot land on it.</summary>
+    internal static readonly TimeSpan ConfirmHoldTime = TimeSpan.FromMilliseconds(800);
+
+    [ObservableProperty] private bool _confirmHeld;
+
+    private DispatcherTimer? _confirmHold;
+
+    partial void OnShowSendConfirmChanged(bool value)
+    {
+        _confirmHold?.Stop();
+        ConfirmHeld = value;
+        if (value)
+        {
+            HoldConfirm();
+        }
+    }
+
+    /// <summary>Handles window activation: Send now holds again while the confirmation shows, and Review holds while an
+    /// outside request fills the form, so a click timed with the window coming forward cannot land on either.</summary>
+    internal void WindowActivated()
+    {
+        if (ShowSendConfirm)
+        {
+            HoldConfirm();
+        }
+        else if (_paymentRequestSource.Length > 0 && PaymentRequestNote.Length > 0 && !Sending)
+        {
+            HoldReview();
+        }
+    }
+
+    /// <summary>Makes Send now ignore clicks for <see cref="ConfirmHoldTime"/> from now.</summary>
+    private void HoldConfirm()
+    {
+        _confirmHold?.Stop();
+        ConfirmHeld = true;
+        _confirmHold = new DispatcherTimer { Interval = ConfirmHoldTime };
+        _confirmHold.Tick += (_, _) =>
+        {
+            _confirmHold?.Stop();
+            ConfirmHeld = false;
+        };
+        _confirmHold.Start();
+    }
+
+    /// <summary>Gets whether the fee is far out of proportion to the amount, which usually means a
+    /// faulty fee estimate from the node (or a unit mistake), so it is pointed out instead of
+    /// clicked through out of habit.</summary>
+    private static string FeeWarning(decimal fee, decimal amount) =>
+        amount > 0m && fee > 0.001m && fee > amount * 0.01m
+            ? $"This fee is unusually high ({(fee / amount).ToString("P1", CultureInfo.InvariantCulture)} of the amount). Unless you picked a high priority deliberately, cancel and check your node."
+            : string.Empty;
+
+    /// <summary>Places a prepared payment on the confirmation without a backend (for the checks).</summary>
+    internal void PreparedForCheck(TransferResult prepared, List<SentDestination> to)
+    {
+        _preparedTx = prepared;
+        _preparedDestinations = to;
+        ConfirmLines.Clear();
+        foreach (SentDestination d in to)
+        {
+            ConfirmLines.Add(new ConfirmLine(Who(d.Address), d.Address, $"{XmrAmount.Format(d.Amount)} XMR"));
+        }
+
+        ShowSendConfirm = true;
+        ConfirmHeld = false;
+    }
+
+    /// <summary>Cancels by discarding the prepared transactions, which were never
+    /// broadcast.</summary>
+    [RelayCommand]
+    private void CancelSend()
+    {
+        ShowSendConfirm = false;
+        _preparedTx = null;
+        _preparedSweep = null;
+        _preparedDestinations = null;
+        ConfirmSendAddress = string.Empty;
+        ConfirmRecipientName = string.Empty;
+        ConfirmLookalike = string.Empty;
+        ConfirmLines.Clear();
+        SendFeeWarning = string.Empty;
+        ClearConfirmCoins();
+        _preparedAmount = 0m;
+    }
+
+    /// <summary>The second step, after explicit confirmation: broadcasts the transactions already
+    /// built. The fee shown in the overlay is part of them and cannot change.</summary>
+    [RelayCommand]
+    private async Task ConfirmSendAsync()
+    {
+        if (ConfirmHeld)
+        {
+            return; // Enter was pressed the moment the confirmation appeared
+        }
+
+        // Knowledge has grown since the review (account addresses and payees load in the background), so a
+        // lookalike that only appears now is shown to the user first, and the button waits again briefly.
+        string lookalike = LookalikeWarningFor(ConfirmLines.Select(l => l.Address).ToList());
+        if (lookalike.Length > 0 && lookalike != ConfirmLookalike)
+        {
+            ConfirmLookalike = lookalike;
+            HoldConfirm();
+            return;
+        }
+
+        ShowSendConfirm = false;
+        SendFeeWarning = string.Empty;
+        TransferResult? prepared = _preparedTx;
+        SweepAllResult? sweep = _preparedSweep;
+        List<SentDestination> paid = _preparedDestinations ?? [];
+        _preparedTx = null;
+        _preparedSweep = null;
+        _preparedDestinations = null;
+
+        if (sweep is not null)
+        {
+            await ConfirmSweepAsync(sweep, paid.FirstOrDefault()?.Address ?? string.Empty);
+            return;
+        }
+
+        if (prepared is null)
+        {
+            // Nothing is ever sent unseen, and an explicitly clicked confirmation must never look
+            // like a send.
+            SendResult = "Nothing was broadcast, because the prepared transaction was gone. " +
+                         "Review the payment again.";
+            return;
+        }
+
+        Sending = true;
+        Relaying = true;
+        string notKept = string.Empty;
+        try
+        {
+            // The proof key of the payment and its recipients go into the vault before anything is broadcast (the
+            // wallet file that also holds them is shredded at a lock), marked as needing a check until the
+            // broadcast returns, so a lock or crash in between brings the warning back on the next wallet screen.
+            notKept = await KeepPaymentsAsync([(prepared.TxHash, prepared.TxKey, paid)]);
+            string txHash = await _wallet.RelaySendAsync(prepared.TxMetadata, _cts.Token);
+            await SettleAsync([prepared.TxHash]);
+            decimal fee = MoneroRpcClient.AtomicToXmr(prepared.Fee);
+            string several = ConfirmLines.Count > 1 ? $" to {ConfirmLines.Count} recipients" : string.Empty;
+            SendResult = $"{XmrAmount.Format(_preparedAmount)} XMR sent{several}";
+            SendResultDetail = $"Network fee {XmrAmount.Format(fee)} XMR. Confirmation takes about 2 minutes; " +
+                               "your change can be spent again after 10 confirmations (about 20 minutes)." + notKept;
+            SendOutcome = SendOutcome.Sent;
+
+            // Shows the transaction key so the payment can be proven on an explorer.
+            LastTxId = string.IsNullOrWhiteSpace(txHash) ? prepared.TxHash : txHash;
+            LastTxKey = prepared.TxKey;
+            HasLastTx = !string.IsNullOrWhiteSpace(LastTxId);
+            OfferSaveRecipient = !IsSecureWallet && _lastRecipientAddress.Length > 0 && _profile.ContactNameFor(_lastRecipientAddress) is null; // the vault learns nothing about payments of a secure wallet
+
+            ClearSendForm();
+            await SoftRefreshAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // The broadcast request may have reached the network before the cancellation.
+            SendResult = "The send was cut off, and the transaction might still have been broadcast. " +
+                         $"Look for txid {prepared.TxHash} in History before you send again.";
+            SendResultDetail = notKept.Trim();
+            SendOutcome = SendOutcome.NeedsCheck;
+        }
+        catch (Exception ex)
+        {
+            // The message favors accuracy over reassurance, since a relay that looks failed may still have reached the
+            // network, and retrying too early can pay twice with a second transaction. The
+            // transaction ID makes "check History" actionable.
+            SendResult = "Broadcasting failed: " + Friendly(ex) +
+                         $" The transaction may or may not have reached the network. Look for txid {prepared.TxHash} in History before you send again.";
+            SendResultDetail = notKept.Trim();
+            SendOutcome = SendOutcome.NeedsCheck;
+        }
+        finally
+        {
+            if (Relaying)
+            {
+                await SettleAsync([]); // not certainly broadcast, so its mark stays
+            }
+
+            ConfirmSendAddress = string.Empty;
+            ConfirmRecipientName = string.Empty;
+            ConfirmLookalike = string.Empty;
+            ConfirmLines.Clear();
+            ClearConfirmCoins();
+            _preparedAmount = 0m;
+            Sending = false;
+        }
+    }
+
+    /// <summary>Clears the needs-check mark in the vault for payments whose broadcast returned, and ends <see
+    /// cref="Relaying"/>. The save is requested before the flag goes, so a lock waiting on the flag closes the
+    /// session only after this write. A failed save leaves the mark in the vault, which means a needless warning
+    /// after the next unlock, never a missing one.</summary>
+    private async Task SettleAsync(IEnumerable<string> broadcast)
+    {
+        bool changed = false;
+        foreach (string txId in broadcast)
+        {
+            if (_secrets.Payments.TryGetValue(txId.ToLowerInvariant(), out SentPayment? p) && p.NeedsCheck)
+            {
+                p.NeedsCheck = false;
+                changed = true;
+            }
+        }
+
+        Task<string?> saved = changed ? SaveProfileAsync() : Task.FromResult<string?>(null);
+        Relaying = false;
+        try
+        {
+            await saved;
+        }
+        catch (Exception)
+        {
+            // Treated like a failed save: the mark stays in the vault. Not logged, because the log never
+            // mentions a payment.
+        }
+    }
+
+    /// <summary>Stores the proof key and recipients of each payment in the vault (see <see
+    /// cref="WalletCredentials.Payments"/>) and saves. Returns an empty string when they were saved (or nothing
+    /// well formed needed storing), otherwise the sentence added to the outcome. A payment that could not be saved
+    /// is not kept in memory either, because it would ride along on every later save and make each one fail in a
+    /// full vault. The backend of this session still has its key.</summary>
+    private async Task<string> KeepPaymentsAsync(IReadOnlyList<(string TxId, string TxKey, List<SentDestination> To)> payments)
+    {
+        var before = new Dictionary<string, SentPayment>(_secrets.Payments, StringComparer.Ordinal);
+        bool any = false;
+        foreach ((string txId, string txKey, List<SentDestination> to) in payments)
+        {
+            any |= _secrets.RecordPayment(txId, new SentPayment
+            {
+                TxKey = txKey,
+                Destinations = to.Select(d => new SentDestination { Address = d.Address, Amount = d.Amount }).ToList(),
+                NeedsCheck = true,
+            });
+        }
+
+        if (!any || await SaveProfileAsync() is not { } error)
+        {
+            return any ? SecureProofNote : string.Empty;
+        }
+
+        _secrets.Payments = before;
+        return " The vault could not store its proof key: copy it from History (open the payment, then Prove this payment) before you lock. " + error;
+    }
+
+    private void ClearSendForm()
+    {
+        SendAddress = string.Empty;
+        SendAmountText = string.Empty;
+        _payee = null;
+        SelectedSendContact = null;
+        PaymentRequestNote = string.Empty;
+        PaymentRequestIsProblem = false;
+        _paymentRequestSource = string.Empty;
+        _paymentRequestAddress = string.Empty;
+        _outsideAmountText = string.Empty;
+        foreach (RecipientRow row in ExtraRecipients)
+        {
+            row.PropertyChanged -= OnRecipientChanged; // a clear does not say which rows went
+        }
+
+        ExtraRecipients.Clear(); // also raises the warning change
+        OnPropertyChanged(nameof(HasExtraRecipients));
+        ChoosingCoins = false; // the picked coins belonged to this form
+    }
+
+    /// <summary>Broadcasts every transaction of a confirmed send-all, in order. After a failure
+    /// partway through it reports exactly which transactions went out and never presents an
+    /// ambiguous state as a clean failure.</summary>
+    private async Task ConfirmSweepAsync(SweepAllResult sweep, string destination)
+    {
+        Sending = true;
+        Relaying = true;
+        int relayed = 0;
+        string notKept = string.Empty;
+        var broadcast = new List<string>();
+        try
+        {
+            // Every transaction of the send-all, with its key and what it pays, is stored before the first one
+            // is broadcast.
+            notKept = await KeepPaymentsAsync(sweep.TxHashList.Select((txid, i) => (txid,
+                i < sweep.TxKeyList.Count ? sweep.TxKeyList[i] : string.Empty,
+                new List<SentDestination> { new() { Address = destination, Amount = i < sweep.AmountList.Count ? sweep.AmountList[i] : 0 } })).ToList());
+            for (int i = 0; i < sweep.TxMetadataList.Count; i++)
+            {
+                string txHash = await _wallet.RelaySendAsync(sweep.TxMetadataList[i], _cts.Token);
+                if (string.IsNullOrWhiteSpace(txHash) && i < sweep.TxHashList.Count)
+                {
+                    txHash = sweep.TxHashList[i];
+                }
+
+                relayed++;
+                if (i < sweep.TxHashList.Count)
+                {
+                    broadcast.Add(sweep.TxHashList[i]);
+                }
+
+                LastTxId = txHash;
+                LastTxKey = i < sweep.TxKeyList.Count ? sweep.TxKeyList[i] : string.Empty;
+            }
+
+            await SettleAsync(broadcast);
+            HasLastTx = !string.IsNullOrWhiteSpace(LastTxId);
+            decimal fee = MoneroRpcClient.AtomicToXmr((ulong)sweep.FeeList.Sum(f => (decimal)f));
+            string txNote = relayed > 1 ? $" in {relayed} transactions" : "";
+            SendResult = $"{XmrAmount.Format(_preparedAmount)} XMR sent in full{txNote}";
+            SendResultDetail = $"Total network fee {XmrAmount.Format(fee)} XMR. Confirmation takes about 2 minutes." + notKept;
+            SendOutcome = SendOutcome.Sent;
+            OfferSaveRecipient = !IsSecureWallet && _lastRecipientAddress.Length > 0 && _profile.ContactNameFor(_lastRecipientAddress) is null; // the vault learns nothing about payments of a secure wallet
+            ClearSendForm();
+            await SoftRefreshAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || relayed > 0)
+        {
+            string done = relayed == 0
+                ? "No transaction is confirmed as sent, but the first one might still have reached the network."
+                : $"{relayed} of {sweep.TxMetadataList.Count} transactions went out before it failed.";
+            SendResult = $"Sending everything was cut off: {Friendly(ex)} {done} Check History before trying again: " +
+                         "running it again too early can clash with the transactions already sent.";
+            SendResultDetail = notKept.Trim();
+            SendOutcome = SendOutcome.NeedsCheck;
+        }
+        catch (OperationCanceledException)
+        {
+            // The same accuracy as the single send path: the relay in progress (relayed == 0 here;
+            // a cancel after a successful relay is handled above) may have reached the network.
+            // Points to the first prepared transaction ID when there is one.
+            string tip = sweep.TxHashList.Count > 0 ? $"txid {sweep.TxHashList[0]}" : "the payment";
+            SendResult = "Sending everything was cut off, and a transaction might still have been broadcast. " +
+                         $"Look for {tip} in History before you send everything again.";
+            SendResultDetail = notKept.Trim();
+            SendOutcome = SendOutcome.NeedsCheck;
+        }
+        finally
+        {
+            if (Relaying)
+            {
+                await SettleAsync(broadcast); // those that went out; the rest keep their mark
+            }
+
+            ConfirmSendAddress = string.Empty;
+            ConfirmRecipientName = string.Empty;
+            ConfirmLookalike = string.Empty;
+            ConfirmLines.Clear();
+            ClearConfirmCoins();
+            _preparedAmount = 0m;
+            Sending = false;
+        }
+    }
+
+    /// <summary>Handles Pay from the Contacts tab: fills the form with that contact and its current
+    /// address, even when the form already had it picked. While a payment that may have left waits to be
+    /// checked, the Send tab shows that warning instead and the form stays unchanged.</summary>
+    internal void PayContact(ContactRow contact)
+    {
+        if (SendNeedsCheck)
+        {
+            SelectedTab = 1;
+            return;
+        }
+
+        SendResult = string.Empty;
+        _payee = contact;
+        SendAddress = contact.Address;
+        SelectedSendContact = contact;
+        SelectedTab = 1;
+    }
+}

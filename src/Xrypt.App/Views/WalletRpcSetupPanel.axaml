@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:v="clr-namespace:Xrypt.App.Views"
+             x:Class="Xrypt.App.Views.WalletRpcSetupPanel"
+             x:DataType="vm:WalletRpcSetupViewModel">
+
+    <!-- "Download & install" for monero-wallet-rpc (shared by the startup screen and Settings). -->
+    <StackPanel Spacing="10">
+        <c:HelpNote InfoId="WalletRpc.Info" Title="the monero-wallet-rpc download" Summary="Checked against the signed release list before it is installed."
+                    Detail="Recommended: fetch the Monero CLI from getmonero.org on your own, verify it and pick monero-wallet-rpc. Xrypt can also fetch it: the signature on the release list is verified with the binaryFate key (built into the app), the download is compared with the signed checksum, and only monero-wallet-rpc is installed."/>
+        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding RouteNote}"/>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <!-- The primary button on the startup screen; a glass button in Settings, where Save changes is the only primary -->
+            <Button Classes.accent="{Binding $parent[v:WalletRpcSetupPanel].InstallIsPrimary}" Command="{Binding InstallCommand}"
+                    AutomationProperties.AutomationId="WalletRpc.Install"
+                    AutomationProperties.Name="Download and install monero-wallet-rpc">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <c:Icon Data="{StaticResource IconDownload}" Width="14" Height="14"/>
+                    <TextBlock Text="Download &amp; install"/>
+                </StackPanel>
+            </Button>
+            <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding Installing}"
+                    AutomationProperties.AutomationId="WalletRpc.CancelInstall"
+                    AutomationProperties.Name="Cancel the monero-wallet-rpc install"/>
+        </StackPanel>
+
+        <StackPanel Spacing="6" IsVisible="{Binding Installing}">
+            <ProgressBar Height="4" Minimum="0" Maximum="100" Value="{Binding Progress}" IsIndeterminate="{Binding !ProgressKnown}"/>
+            <TextBlock Classes="caption" Text="{Binding StageText}" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="WalletRpc.Stage"/>
+        </StackPanel>
+
+        <Border app:CloseButtons.Enabled="True" Classes="callout" Classes.success="{Binding Succeeded}" Classes.warning="{Binding !Succeeded}"
+                IsVisible="{Binding HasResult}">
+            <Grid ColumnDefinitions="Auto,10,*">
+                <c:Icon Grid.Column="0" Width="15" Height="15" VerticalAlignment="Top" Margin="0,1,0,0"
+                        Data="{StaticResource IconShield}" IsVisible="{Binding Succeeded}" Foreground="{DynamicResource SuccessBrush}"/>
+                <c:Icon Grid.Column="0" Width="15" Height="15" VerticalAlignment="Top" Margin="0,1,0,0"
+                        Data="{StaticResource IconWarning}" IsVisible="{Binding !Succeeded}" Foreground="{DynamicResource WarningBrush}"/>
+                <TextBlock Grid.Column="2" Text="{Binding ResultText}" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="WalletRpc.Result" AutomationProperties.LiveSetting="Polite"/>
+            </Grid>
+        </Border>
+    </StackPanel>
+</UserControl>

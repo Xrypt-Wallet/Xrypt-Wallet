@@ -1,0 +1,325 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Xrypt.Engine.Money;
+using Xrypt.Engine.Rpc;
+using Xrypt.Engine.Vault;
+
+namespace Xrypt.App.ViewModels;
+
+public sealed partial class WalletViewModel
+{
+    /// <summary>Gets the rows shown in the History list, rebuilt and filtered from <see
+    /// cref="_entries"/>.</summary>
+    public ObservableCollection<HistoryRow> History { get; } = new();
+
+    /// <summary>The raw transfers from the last fetch, the source for both the rows and the CSV
+    /// export.</summary>
+    private IReadOnlyList<TransferEntry> _entries = Array.Empty<TransferEntry>();
+
+    /// <summary>Gets whether the History tab is empty because no history exists.</summary>
+    [ObservableProperty] private bool _hasHistory;
+
+    /// <summary>Gets whether history exists but the filter or search hides all of it.</summary>
+    [ObservableProperty] private bool _noHistoryMatches;
+
+    /// <summary>Gets or sets the filter: 0 all, 1 incoming, 2 outgoing, 3 pending.</summary>
+    [ObservableProperty] private int _historyFilter;
+
+    [ObservableProperty] private string _historySearch = string.Empty;
+
+    [ObservableProperty] private string _historyNotice = string.Empty;
+
+    /// <summary>Gets whether the detailed ledger (Settings, Appearance) replaces the two-line
+    /// rows.</summary>
+    [ObservableProperty] private bool _historyDetailed = AppServices.Instance.Settings.HistoryDetailed;
+
+    private void OnHistoryLayoutChanged() =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => HistoryDetailed = AppServices.Instance.Settings.HistoryDetailed);
+
+    partial void OnHistoryFilterChanged(int value) => RebuildHistoryRows();
+
+    partial void OnHistorySearchChanged(string value) => RebuildHistoryRows();
+
+    /// <summary>Replaces the transfer list (also used by the UI previews).</summary>
+    internal void SetHistory(IReadOnlyList<TransferEntry> entries)
+    {
+        _entries = WithKeptDestinations(entries);
+        RebuildHistoryRows();
+    }
+
+    /// <summary>Gets the recipient of each sent payment from the vault record where wallet-rpc no longer has
+    /// it (a wallet restored from its seed after a lock keeps no recipients).</summary>
+    private IReadOnlyList<TransferEntry> WithKeptDestinations(IReadOnlyList<TransferEntry> entries)
+    {
+        foreach (TransferEntry e in entries)
+        {
+            if (e.Type is not ("in" or "pool" or "block") && e.Destinations is not { Count: > 0 }
+                && _secrets.Payments.TryGetValue(e.TxId.ToLowerInvariant(), out SentPayment? kept) && kept.Destinations.Count > 0)
+            {
+                e.Destinations = kept.Destinations.Select(d => new TransferDestination { Address = d.Address, Amount = d.Amount }).ToList();
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>Returns the identity of a row across rebuilds: its transaction, its direction and its subaddress (one
+    /// transaction can pay several addresses of this wallet, one row each). Height, time and type are excluded,
+    /// because they change while a pending transfer is mined.</summary>
+    private static (string TxId, bool Incoming, uint Major, uint Minor) RowIdentity(TransferEntry t) =>
+        (t.TxId, t.Type is "in" or "pool" or "block", t.SubaddrIndex.Major, t.SubaddrIndex.Minor);
+
+    private void RebuildHistoryRows()
+    {
+        // The expanded row stays expanded, together with a note being typed in it, while rows rebuild as blocks
+        // arrive. Only that row qualifies; rows with the same identity are told apart by their position among
+        // them.
+        HistoryRow? open = History.FirstOrDefault(r => r.IsExpanded);
+        (string, bool, uint, uint)? openId = open is null ? null : RowIdentity(open.Entry);
+        int openPlace = open is null ? -1 : History.TakeWhile(r => !ReferenceEquals(r, open)).Count(r => RowIdentity(r.Entry) == openId);
+        int place = 0;
+        History.Clear();
+        string query = HistorySearch.Trim();
+        Dictionary<TransferEntry, decimal> balances = RunningBalances(_entries);
+        foreach (TransferEntry t in _entries)
+        {
+            HistoryRow row = BuildRow(t, balances[t]);
+            bool shown = HistoryFilter switch
+            {
+                1 => row.IsIncoming,
+                2 => row.IsOutgoing,
+                3 => row.IsPending,
+                _ => true,
+            };
+            if (shown && row.Matches(query))
+            {
+                if (open is not null && RowIdentity(t) == openId && place++ == openPlace)
+                {
+                    row.IsExpanded = true;
+                    row.NoteDraft = open.NoteDraft;
+                }
+
+                History.Add(row);
+            }
+        }
+
+        HasHistory = _entries.Count > 0;
+        NoHistoryMatches = HasHistory && History.Count == 0;
+    }
+
+    private HistoryRow BuildRow(TransferEntry t, decimal balanceAfter)
+    {
+        string note = _secrets.TxNotes.GetValueOrDefault(t.TxId) ?? string.Empty;
+        string receivedAt = string.Empty;
+        IReadOnlyList<string>? destinations = null;
+        var labels = new List<string>();
+        if (t.Type is "in" or "pool" or "block")
+        {
+            uint a = t.SubaddrIndex.Major;
+            uint i = t.SubaddrIndex.Minor;
+            string label = LabelOf(a, i);
+            string name = label.Length > 0 ? label : (a, i) switch
+            {
+                (0, 0) => "the main address",
+                (_, 0) => "the account address",
+                _ => $"subaddress #{i}",
+            };
+            string account = HasSeveralAccounts ? $" of {Accounts.FirstOrDefault(c => c.Index == a)?.Name ?? $"account #{a}"}" : string.Empty;
+            receivedAt = $"Arrived at {name}{account}";
+            labels.Add(label.Length > 0 ? label : (a, i) switch
+            {
+                (0, 0) => "Main address",
+                (_, 0) => "Account address",
+                _ => $"Subaddress #{i}",
+            });
+        }
+        else if (t.Destinations is { Count: > 0 } dests)
+        {
+            destinations = dests.Select(d => $"{Who(d.Address)} · {(HideBalances ? Masked : XmrAmount.Format(d.Amount) + " XMR")}").ToList();
+            labels.AddRange(dests.Select(d => Who(d.Address)).Distinct());
+        }
+
+        string balance = HideBalances ? Masked : XmrAmount.Format(balanceAfter);
+        return new HistoryRow(t, Height, HideBalances, note, receivedAt, destinations, labels, balance);
+    }
+
+    /// <summary>Computes the account balance after each transfer, starting from the oldest: incoming amounts minus
+    /// outgoing amounts and their fees (a failed transfer moves nothing). Transfers waiting for a block come
+    /// last.</summary>
+    internal static Dictionary<TransferEntry, decimal> RunningBalances(IReadOnlyList<TransferEntry> entries)
+    {
+        var after = new Dictionary<TransferEntry, decimal>(ReferenceEqualityComparer.Instance);
+        decimal balance = 0m;
+        foreach (TransferEntry t in entries.OrderBy(e => e.Height == 0 ? ulong.MaxValue : e.Height).ThenBy(e => e.Timestamp))
+        {
+            balance += t.Type switch
+            {
+                "in" or "pool" or "block" => MoneroRpcClient.AtomicToXmr(t.Amount),
+                "failed" => 0m,
+                _ => -(MoneroRpcClient.AtomicToXmr(t.Amount) + MoneroRpcClient.AtomicToXmr(t.Fee)),
+            };
+            after[t] = balance;
+        }
+
+        return after;
+    }
+
+    private static bool SameHistory(IReadOnlyList<TransferEntry> shown, IReadOnlyList<TransferEntry> fresh)
+    {
+        if (shown.Count != fresh.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < fresh.Count; i++)
+        {
+            TransferEntry a = shown[i], b = fresh[i];
+            if (a.TxId != b.TxId || a.Type != b.Type || a.Height != b.Height || a.Amount != b.Amount || a.Timestamp != b.Timestamp)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Expands or collapses the details of a row.</summary>
+    [RelayCommand]
+    private void ToggleRow(HistoryRow? row)
+    {
+        if (row is null)
+        {
+            return;
+        }
+
+        bool open = !row.IsExpanded;
+        foreach (HistoryRow other in History)
+        {
+            other.IsExpanded = false;
+        }
+
+        row.IsExpanded = open;
+        row.NoteDraft = row.Note;
+    }
+
+    /// <summary>Saves the note of a transaction in the vault (the wallet file is shredded at every
+    /// lock).</summary>
+    [RelayCommand]
+    private async Task SaveNoteAsync(HistoryRow? row)
+    {
+        if (row is null)
+        {
+            return;
+        }
+
+        HistoryNotice = string.Empty; // cleared first, so a closed notice shows again when the same text returns
+        string note = row.NoteDraft.Trim();
+        if (note.Length > 500)
+        {
+            HistoryNotice = "Notes are limited to 500 characters.";
+            return;
+        }
+
+        string? before = _secrets.TxNotes.GetValueOrDefault(row.TxId);
+        if (note.Length == 0)
+        {
+            _secrets.TxNotes.Remove(row.TxId);
+        }
+        else
+        {
+            _secrets.TxNotes[row.TxId] = note;
+        }
+
+        if (await SaveProfileAsync() is { } error)
+        {
+            if (before is null)
+            {
+                _secrets.TxNotes.Remove(row.TxId);
+            }
+            else
+            {
+                _secrets.TxNotes[row.TxId] = before;
+            }
+
+            HistoryNotice = error;
+            return;
+        }
+
+        HistoryNotice = string.Empty;
+        row.Note = note;
+        Toast(note.Length == 0 ? "The note is removed." : "The note is saved.");
+    }
+
+    [RelayCommand]
+    private void CopyRowTxId(HistoryRow? row)
+    {
+        if (row is not null)
+        {
+            Copy(row.TxId, "Transaction ID");
+        }
+    }
+
+    /// <summary>Opens Tools with an outgoing payment from History filled in, to prove it.</summary>
+    [RelayCommand]
+    private async Task ProveRowAsync(HistoryRow? row)
+    {
+        if (row is null || !row.IsOutgoing)
+        {
+            return;
+        }
+
+        VerifyTxId = row.TxId;
+        VerifyAddress = row.Entry.Destinations is { Count: 1 } d ? d[0].Address : string.Empty;
+        VerifyResult = string.Empty;
+        ToolsSection = 0; // the payment proof, whichever tool was open
+        SelectedTab = 4;
+        await FetchTxKeyAsync();
+    }
+
+    /// <summary>Raised by Export CSV; the view shows the save dialog and writes <see
+    /// cref="BuildHistoryCsv"/>.</summary>
+    public event Action? ExportHistoryRequested;
+
+    [RelayCommand]
+    private void ExportHistory() => ExportHistoryRequested?.Invoke();
+
+    /// <summary>Returns the history as CSV for spreadsheets, notes included. Every row of the
+    /// account is written, whatever the filter shows.</summary>
+    public string BuildHistoryCsv()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("date,type,amount_xmr,fee_xmr,height,txid,note");
+        foreach (TransferEntry t in _entries)
+        {
+            // Transaction ID, type and date never contain commas or quotes (hex, fixed words, fixed
+            // format); a note may.
+            string note = _secrets.TxNotes.GetValueOrDefault(t.TxId) ?? string.Empty;
+            sb.Append(t.Date).Append(',')
+              .Append(t.Type).Append(',')
+              .Append(MoneroRpcClient.AtomicToXmr(t.Amount).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
+              .Append(MoneroRpcClient.AtomicToXmr(t.Fee).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
+              .Append(t.Height).Append(',')
+              .Append(t.TxId).Append(',')
+              .Append(CsvField(note)).AppendLine();
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Quotes a field per RFC 4180 and prefixes a quote to anything a spreadsheet would
+    /// evaluate as a formula (=, +, -, @), because a note is user text and must never become a
+    /// formula.</summary>
+    internal static string CsvField(string value)
+    {
+        if (value.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        string v = value is ['=' or '+' or '-' or '@' or '\t' or '\r', ..] ? "'" + value : value;
+        return v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
+    }
+}

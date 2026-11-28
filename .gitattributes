@@ -1,0 +1,23 @@
+# Text files are stored and checked out with LF on every platform, so a build from a Windows checkout
+# embeds the same bytes (signing keys, mark.svg, docs) as one from a Linux or macOS checkout.
+* text=auto eol=lf
+
+# Scripts and the files embedded in the program are always LF, whatever text=auto decides.
+*.sh text eol=lf
+*.asc text eol=lf
+*.svg text eol=lf
+*.ps1 text eol=lf
+*.iss text eol=lf
+*.rtf text eol=lf
+
+# The solution file is kept exactly as Visual Studio writes it (CRLF).
+*.sln -text
+
+*.png binary
+*.bmp binary
+*.ico binary
+*.ttf binary
+
+# The extension ships its files byte for byte, so every checkout has the same bytes on every platform.
+extension/** text eol=lf
+extension/**/*.png binary

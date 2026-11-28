@@ -1,0 +1,394 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
+             x:Class="Xrypt.App.Views.Wallet.ManageSheet"
+             x:DataType="vm:WalletViewModel">
+    <!-- While the sheet is open, Tab cycles through its own controls and never reaches the screen under the scrim -->
+    <Border Classes="card solid" Width="620" Padding="28,24" KeyboardNavigation.TabNavigation="Cycle">
+        <StackPanel Spacing="18">
+            <Grid ColumnDefinitions="Auto,12,*,Auto">
+                <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource AccentSoft}">
+                    <c:Icon Data="{StaticResource IconWallet}" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Classes="h2" Text="{Binding WalletName}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Classes="caption" Text="{Binding NetworkLabel}"/>
+                </StackPanel>
+                <Button x:Name="CloseButton" Grid.Column="3" Classes="ghost icon" VerticalAlignment="Top" AutomationProperties.AutomationId="Manage.Close" AutomationProperties.Name="Close"
+                        ToolTip.Tip="Close" Command="{Binding CloseManageCommand}">
+                    <c:Icon Data="{StaticResource IconClose}"/>
+                </Button>
+            </Grid>
+
+            <Border x:Name="ManageNoticeCallout" conv:CloseButtons.Enabled="True" Classes="callout" Classes.danger="{Binding ManageNoticeIsError}" Classes.success="{Binding !ManageNoticeIsError}"
+                    IsVisible="{Binding ManageNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock AutomationProperties.AutomationId="Manage.Notice" AutomationProperties.LiveSetting="Assertive" Text="{Binding ManageNotice}" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- A secure wallet: nothing to rename, back up or remove here, because nothing of it is stored. It only closes. -->
+            <Border Classes="inset" Padding="16,14" IsVisible="{Binding IsSecureWallet}" AutomationProperties.AutomationId="Secure.ManagePanel">
+                <StackPanel Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:Icon Data="{StaticResource IconShield}" Width="16" Height="16" Foreground="{DynamicResource AccentBrush}"/>
+                        <TextBlock Text="SECURE WALLET" Classes="eyebrow" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Secure.ManageText" Text="{Binding SecureManageText}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button AutomationProperties.AutomationId="Secure.Close" AutomationProperties.Name="Close this secure wallet" Command="{Binding CloseSecureWalletCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <c:Icon Data="{StaticResource IconClose}" Width="15" Height="15"/>
+                                <TextBlock Text="Close this secure wallet"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="danger" AutomationProperties.AutomationId="Secure.CloseWithoutFiles" AutomationProperties.Name="Close and do not keep its files"
+                                IsVisible="{Binding SecureKeepFailed}" Command="{Binding CloseSecureWalletWithoutFilesCommand}">
+                            <TextBlock Text="Close and do not keep its files"/>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- The sheet in sections so it fits a short window. The tab strip is the same pill strip as the wallet;
+                 its content is clipped to its box, so the box extends 20 px past the sheet padding for the focus glow
+                 of the fields -->
+            <TabControl x:Name="Sections" Classes="segmented" Padding="0" Margin="-20,0,-20,-20" SelectedIndex="{Binding ManageSection}" IsVisible="{Binding !IsSecureWallet}"
+                        AutomationProperties.AutomationId="Manage.Sections" AutomationProperties.Name="Sections">
+                <TabItem AutomationProperties.AutomationId="Manage.Tab.General" AutomationProperties.Name="Name and node">
+                    <TabItem.Header><TextBlock Classes="tabLabel" Text="Name &amp; node" VerticalAlignment="Center"/></TabItem.Header>
+                    <StackPanel Spacing="18" Margin="20,18,20,20">
+                        <!-- ===== Name ===== -->
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="NAME" Classes="eyebrow"/>
+                            <Grid ColumnDefinitions="*,8,Auto">
+                                <TextBox MaxLength="40" AutomationProperties.AutomationId="Manage.Name" AutomationProperties.Name="Wallet name" Text="{Binding RenameText}"/>
+                                <Button Grid.Column="2" Content="Rename" AutomationProperties.AutomationId="Manage.Rename" Command="{Binding RenameCommand}"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- ===== Node ===== -->
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="NODE" Classes="eyebrow"/>
+                            <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                                <TextBox Classes="mono" FontSize="12.5" PlaceholderText="http://host:port" AutomationProperties.AutomationId="Manage.Node"
+                                         AutomationProperties.Name="The node of this wallet" Text="{Binding NodeAddress}"/>
+                                <Button Grid.Column="2" Content="Test" AutomationProperties.AutomationId="Manage.TestNode" Command="{Binding TestNodeCommand}"/>
+                                <Button Grid.Column="4" Content="Switch to this node" AutomationProperties.AutomationId="Manage.ApplyNode" Command="{Binding ApplyNodeCommand}"/>
+                            </Grid>
+                            <c:NodeComboBox x:CompileBindings="False" HorizontalAlignment="Stretch" IsVisible="{Binding HasNodePresets}"
+                                            AutomationProperties.AutomationId="Manage.PresetNodes" AutomationProperties.Name="Public nodes"
+                                            ItemsSource="{Binding NodePresets}" SelectedItem="{Binding SelectedNodePreset}" PlaceholderText="Or choose a public node…"/>
+                            <c:HelpNote InfoId="Manage.Node.Info" Title="the node of this wallet" Summary="Applies right away. A remote node learns your IP address."
+                                        Detail="This wallet syncs from this node. A change takes effect right away (without a rescan) and is kept for next time. Your own node is the private option: a remote node learns your IP address."/>
+                        </StackPanel>
+
+                        <!-- ===== Backup nodes: the list the user builds, tried in order when the node above stops answering ===== -->
+                        <StackPanel Spacing="7" AutomationProperties.AutomationId="Manage.Nodes">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="eyebrow" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Nodes.Title"
+                                           Text="{Binding BackupNodesTitle}"/>
+                                <Button Grid.Column="1" Margin="12,0,0,0" AutomationProperties.AutomationId="Manage.Nodes.Add" AutomationProperties.Name="Add to backups (the node above)"
+                                        ToolTip.Tip="Tests the node in the field above, then appends it to this list" Command="{Binding AddBackupNodeCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <c:Icon Data="{StaticResource IconPlus}" Width="15" Height="15"/>
+                                        <TextBlock Text="Add to backups"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding BackupNodes}" IsVisible="{Binding HasBackupNodes}" AutomationProperties.AutomationId="Manage.Nodes.List"
+                                          AutomationProperties.Name="Backup nodes">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:BackupNodeRow">
+                                        <Grid ColumnDefinitions="26,*,Auto,Auto,Auto" Height="34">
+                                            <TextBlock Classes="mono" FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Text="{Binding Number}"/>
+                                            <TextBlock Grid.Column="1" Classes="mono" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                       AutomationProperties.AutomationId="Manage.Nodes.Address" Text="{Binding Address}" ToolTip.Tip="{Binding Address}"/>
+                                            <Button Grid.Column="2" Classes="ghost icon" Margin="6,0,0,0" IsEnabled="{Binding CanMoveUp}"
+                                                    AutomationProperties.AutomationId="Manage.Nodes.Up" AutomationProperties.Name="{Binding UpName}" ToolTip.Tip="Move it up"
+                                                    Command="{Binding $parent[w:ManageSheet].((vm:WalletViewModel)DataContext)?.MoveBackupNodeUpCommand}" CommandParameter="{Binding}">
+                                                <c:Icon Data="{StaticResource IconArrowUp}" Width="15" Height="15"/>
+                                            </Button>
+                                            <Button Grid.Column="3" Classes="ghost icon" IsEnabled="{Binding CanMoveDown}"
+                                                    AutomationProperties.AutomationId="Manage.Nodes.Down" AutomationProperties.Name="{Binding DownName}" ToolTip.Tip="Move it down"
+                                                    Command="{Binding $parent[w:ManageSheet].((vm:WalletViewModel)DataContext)?.MoveBackupNodeDownCommand}" CommandParameter="{Binding}">
+                                                <c:Icon Data="{StaticResource IconArrowDown}" Width="15" Height="15"/>
+                                            </Button>
+                                            <Button Grid.Column="4" Classes="ghost icon"
+                                                    AutomationProperties.AutomationId="Manage.Nodes.Remove" AutomationProperties.Name="{Binding RemoveName}" ToolTip.Tip="Remove from the list"
+                                                    Command="{Binding $parent[w:ManageSheet].((vm:WalletViewModel)DataContext)?.RemoveBackupNodeCommand}" CommandParameter="{Binding}">
+                                                <c:Icon Data="{StaticResource IconTrash}" Width="15" Height="15"/>
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasBackupNodes}" AutomationProperties.AutomationId="Manage.Nodes.Empty"
+                                       Text="No backups yet. Type or pick a node in the field above and press Add to backups; it is tested first."/>
+                            <c:HelpNote InfoId="Manage.Nodes.Info" Title="backup nodes" Summary="Used in order when the node above stops answering."
+                                        Detail="If the node above stays silent for about a minute, this wallet switches to the first backup that answers, never in the middle of a payment. The node it leaves moves to the end. A node on this computer is never switched away from automatically; a notice says when it stops answering."/>
+                        </StackPanel>
+                    </StackPanel>
+                </TabItem>
+                <TabItem AutomationProperties.AutomationId="Manage.Tab.Accounts" AutomationProperties.Name="Accounts">
+                    <TabItem.Header><TextBlock Classes="tabLabel" Text="Accounts" VerticalAlignment="Center"/></TabItem.Header>
+                    <StackPanel Spacing="18" Margin="20,18,20,20">
+                        <!-- ===== Accounts ===== -->
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="ACCOUNTS" Classes="eyebrow"/>
+                            <c:HelpNote InfoId="Manage.Accounts.Info" Title="Accounts" Summary="Separate balances within this one wallet."
+                                        Detail="Separate balances within this one wallet (one seed restores all of them). With two or more, choose one next to the balance."/>
+                            <Grid ColumnDefinitions="*,8,Auto">
+                                <TextBox MaxLength="40" PlaceholderText="Name of a new account (optional)" AutomationProperties.AutomationId="Manage.NewAccountLabel"
+                                         AutomationProperties.Name="Name of the new account" Text="{Binding NewAccountLabel}"/>
+                                <Button Grid.Column="2" AutomationProperties.AutomationId="Manage.CreateAccount" AutomationProperties.Name="New account" Command="{Binding CreateAccountCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <c:Icon Data="{StaticResource IconPlus}" Width="15" Height="15"/>
+                                        <TextBlock Text="New account"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,8,Auto">
+                                <TextBox MaxLength="40" PlaceholderText="New name for the shown account" AutomationProperties.AutomationId="Manage.AccountName"
+                                         AutomationProperties.Name="New name for the shown account" Text="{Binding AccountRenameText}"/>
+                                <Button Grid.Column="2" Content="Rename account" AutomationProperties.AutomationId="Manage.RenameAccount" Command="{Binding RenameAccountCommand}"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- ===== A secure wallet derived from the seed of this wallet ===== -->
+                        <StackPanel Spacing="7" AutomationProperties.AutomationId="Secure.ManageLink">
+                            <TextBlock Text="SECURE WALLET" Classes="eyebrow"/>
+                            <c:HelpNote IsVisible="{Binding CanMakeSecureWallet}" InfoId="Secure.ManageOpen.Info" Title="Secure wallet" Summary="For funds the vault password alone should not open."
+                                        Detail="All accounts open with the seed of this wallet. For funds that the vault password alone should not open, use a secure wallet: a separate wallet from this seed plus a passphrase you type every time and that is never stored."/>
+                            <Button HorizontalAlignment="Left" IsVisible="{Binding CanMakeSecureWallet}" AutomationProperties.AutomationId="Secure.ManageOpen"
+                                    AutomationProperties.Name="Open a secure wallet" Command="{Binding OpenSecureWalletCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <c:Icon Data="{StaticResource IconShield}" Width="15" Height="15"/>
+                                    <TextBlock Text="Open a secure wallet"/>
+                                </StackPanel>
+                            </Button>
+                            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding CantMakeSecureWallet}" AutomationProperties.AutomationId="Secure.ManageNoSeed"
+                                       Text="{Binding NoSecureWalletText}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </TabItem>
+                <TabItem AutomationProperties.AutomationId="Manage.Tab.Backup" AutomationProperties.Name="Backup and keys">
+                    <TabItem.Header><TextBlock Classes="tabLabel" Text="Backup &amp; keys" VerticalAlignment="Center"/></TabItem.Header>
+                    <StackPanel Spacing="18" Margin="20,18,20,20">
+                        <!-- ===== Backup: seed and keys ===== -->
+                        <Border Classes="inset" Padding="16,14">
+                            <StackPanel Spacing="9">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:Icon Data="{StaticResource IconKey}" Width="16" Height="16" Foreground="{DynamicResource WarningBrush}"/>
+                                    <TextBlock Text="SEED AND KEYS BACKUP" Classes="eyebrow" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <c:HelpNote IsVisible="{Binding !InfoShown}" InfoId="Manage.Backup.Info" Title="the seed and keys backup" Summary="The seed restores this wallet anywhere. Keep it offline."
+                                            Detail="Any Monero wallet can restore this wallet from the seed. Write it down on paper and keep it offline; never enter it on a website or in a chat."/>
+                                <Grid ColumnDefinitions="*,8,Auto,8,Auto" IsVisible="{Binding KeysHidden}">
+                                    <c:SecretTextBox PasswordChar="&#x25CF;" PlaceholderText="Password" AutomationProperties.AutomationId="Manage.RevealPassword"
+                                                     AutomationProperties.Name="Password needed to show the seed or the wallet info" Secret="{Binding RevealPassword}">
+                                        <TextBox.InnerRightContent>
+                                            <c:RevealButton What="password" AutomationProperties.AutomationId="Manage.RevealPassword.Reveal"/>
+                                        </TextBox.InnerRightContent>
+                                    </c:SecretTextBox>
+                                    <Button Grid.Column="2" AutomationProperties.AutomationId="Manage.Reveal" AutomationProperties.Name="Show seed and keys" Command="{Binding RevealSecretsCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:Icon Data="{StaticResource IconEye}" Width="15" Height="15"/>
+                                            <TextBlock Text="Show seed &amp; keys"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="4" AutomationProperties.AutomationId="Manage.ShowInfo" AutomationProperties.Name="Show wallet info"
+                                            ToolTip.Tip="The address, the public and private keys, and the restore height" Command="{Binding ShowInfoCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:Icon Data="{StaticResource IconWallet}" Width="15" Height="15"/>
+                                            <TextBlock Text="Show wallet info"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <StackPanel Spacing="10" IsVisible="{Binding SecretsShown}">
+                                    <StackPanel Spacing="4" IsVisible="{Binding HasMnemonic}">
+                                        <TextBlock Text="SEED WORDS" Classes="eyebrow"/>
+                                        <!-- Numbered and in order, as the create screen shows a new seed -->
+                                        <ItemsControl AutomationProperties.AutomationId="Manage.Seed" AutomationProperties.Name="Seed words" ItemsSource="{Binding RevealedSeedWords}" Margin="-3,0">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <UniformGrid Columns="5"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:SeedWord">
+                                                    <Border Background="{DynamicResource InsetBg}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                                                            CornerRadius="8" Padding="8,4" Margin="3">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <TextBlock Text="{Binding Number}" Classes="mono" FontSize="10.5" Foreground="{DynamicResource TextTertiary}"
+                                                                       MinWidth="15" TextAlignment="Right" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding Word}" Classes="mono" FontSize="12.5" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" IsVisible="{Binding RevealedSeedOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                        <TextBlock Text="SEED PASSPHRASE" Classes="eyebrow"/>
+                                        <TextBlock Classes="mono" FontSize="12.5" TextWrapping="Wrap" Text="{Binding RevealedSeedOffset}"/>
+                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Required along with the seed: on its own the seed restores another wallet, an empty one."/>
+                                    </StackPanel>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="PRIVATE VIEW KEY" Classes="eyebrow"/>
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.ViewKey" Text="{Binding RevealedViewKey}"/>
+                                            <Button Grid.Column="1" Classes="ghost icon" Margin="8,0,0,0" VerticalAlignment="Top" AutomationProperties.AutomationId="Manage.CopyViewKey"
+                                                    AutomationProperties.Name="Copy view key" ToolTip.Tip="Copy the view key (it reveals incoming payments and cannot spend)"
+                                                    Command="{Binding CopyViewKeyCommand}">
+                                                <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" IsVisible="{Binding RevealedSpendKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                        <TextBlock Text="PRIVATE SPEND KEY" Classes="eyebrow"/>
+                                        <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.SpendKey" Text="{Binding RevealedSpendKey}"/>
+                                    </StackPanel>
+                                    <Button HorizontalAlignment="Left" AutomationProperties.AutomationId="Manage.Hide" AutomationProperties.Name="Hide seed and keys" Command="{Binding HideSecretsCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:Icon Data="{StaticResource IconEyeOff}" Width="15" Height="15"/>
+                                            <TextBlock Text="Hide"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                                <StackPanel Spacing="10" IsVisible="{Binding InfoShown}" AutomationProperties.AutomationId="Manage.Info">
+                                    <Grid ColumnDefinitions="*,16,*">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="KIND" Classes="eyebrow"/>
+                                            <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.Kind" Text="{Binding RevealedInfo.Kind}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="4">
+                                            <TextBlock Text="NETWORK" Classes="eyebrow"/>
+                                            <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.Network" Text="{Binding RevealedInfo.Network}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4">
+                                        <TextBlock Text="MAIN ADDRESS" Classes="eyebrow" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.Address" Text="{Binding RevealedInfo.Address}"/>
+                                        <Button Grid.Column="1" Classes="ghost icon" MinWidth="28" MinHeight="28" Padding="5" Margin="0,-7" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.CopyAddress"
+                                            AutomationProperties.Name="Copy main address" ToolTip.Tip="Copy the main address" IsVisible="{Binding RevealedInfo.HasAddress}"
+                                            Command="{Binding CopyInfoAddressCommand}">
+                                            <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                        </Button>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4">
+                                        <TextBlock Text="PUBLIC SPEND KEY" Classes="eyebrow" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.PublicSpendKey" Text="{Binding RevealedInfo.PublicSpendKey}"/>
+                                        <Button Grid.Column="1" Classes="ghost icon" MinWidth="28" MinHeight="28" Padding="5" Margin="0,-7" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.CopyPublicSpendKey"
+                                            AutomationProperties.Name="Copy public spend key" ToolTip.Tip="Copy the public spend key" IsVisible="{Binding RevealedInfo.HasPublicKeys}"
+                                            Command="{Binding CopyPublicSpendKeyCommand}">
+                                            <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                        </Button>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4">
+                                        <TextBlock Text="PUBLIC VIEW KEY" Classes="eyebrow" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.PublicViewKey" Text="{Binding RevealedInfo.PublicViewKey}"/>
+                                        <Button Grid.Column="1" Classes="ghost icon" MinWidth="28" MinHeight="28" Padding="5" Margin="0,-7" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.CopyPublicViewKey"
+                                            AutomationProperties.Name="Copy public view key" ToolTip.Tip="Copy the public view key" IsVisible="{Binding RevealedInfo.HasPublicKeys}"
+                                            Command="{Binding CopyPublicViewKeyCommand}">
+                                            <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                        </Button>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4">
+                                        <TextBlock Text="PRIVATE VIEW KEY" Classes="eyebrow" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.ViewKey" Text="{Binding RevealedViewKey}"
+                                            IsVisible="{Binding RevealedViewKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.ViewKeyNote" Text="Shown once the wallet has started."
+                                            IsVisible="{Binding RevealedViewKey, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
+                                        <Button Grid.Column="1" Classes="ghost icon" MinWidth="28" MinHeight="28" Padding="5" Margin="0,-7" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.CopyViewKey"
+                                            AutomationProperties.Name="Copy private view key" ToolTip.Tip="Copy the view key (it reveals incoming payments and cannot spend)"
+                                            IsVisible="{Binding RevealedViewKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                            Command="{Binding CopyViewKeyCommand}">
+                                            <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                        </Button>
+                                    </Grid>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="PRIVATE SPEND KEY" Classes="eyebrow"/>
+                                        <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.SpendKey" Text="{Binding RevealedSpendKey}"
+                                                   IsVisible="{Binding RevealedSpendKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                        <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.SpendKeyNote" Text="{Binding RevealedInfo.NoSpendKeyNote}"
+                                                   IsVisible="{Binding RevealedSpendKey, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
+                                    </StackPanel>
+                                    <Grid ColumnDefinitions="*,16,*">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="RESTORE HEIGHT" Classes="eyebrow"/>
+                                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                                <TextBlock AutomationProperties.AutomationId="Manage.Info.RestoreHeight" Text="{Binding RevealedInfo.RestoreHeight}" VerticalAlignment="Center"/>
+                                                <Button Classes="link" Content="Change" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.ChangeRestoreHeight"
+                                                        AutomationProperties.Name="Change the restore height" ToolTip.Tip="Scan again from an earlier block, or begin at a later one"
+                                                        Command="{Binding ToggleRestoreHeightEditCommand}" IsVisible="{Binding !EditingRestoreHeight}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="4">
+                                            <TextBlock Text="ACCOUNTS" Classes="eyebrow"/>
+                                            <TextBlock AutomationProperties.AutomationId="Manage.Info.Accounts" Text="{Binding RevealedInfo.Accounts}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <!-- A new restore height (after Change): lower scans again from there, higher hides what came before it -->
+                                    <StackPanel Spacing="6" AutomationProperties.AutomationId="Manage.RestoreHeightChange" IsVisible="{Binding EditingRestoreHeight}">
+                                        <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                                            <TextBox Classes="mono" FontSize="12.5" PlaceholderText="New restore height, for example 3150000" AutomationProperties.AutomationId="Manage.NewRestoreHeight"
+                                                     AutomationProperties.Name="New restore height" Text="{Binding NewRestoreHeightText}"/>
+                                            <Button Grid.Column="2" Content="Set" AutomationProperties.AutomationId="Manage.SetRestoreHeight" AutomationProperties.Name="Set restore height"
+                                                    ToolTip.Tip="Set the restore height of this wallet" Command="{Binding SetRestoreHeightCommand}"/>
+                                            <Button Grid.Column="4" Content="Cancel" AutomationProperties.AutomationId="Manage.CancelRestoreHeight" AutomationProperties.Name="Cancel the restore height change"
+                                                    Command="{Binding ToggleRestoreHeightEditCommand}"/>
+                                        </Grid>
+                                        <c:HelpNote InfoId="Manage.RestoreHeight.Info" Title="a new restore height" Summary="Lower scans again from there. Higher hides earlier payments."
+                                                    Detail="A lower height scans again from that block, to find older payments. A higher height starts later, and payments that arrived before it are not shown."/>
+                                    </StackPanel>
+                                    <Border conv:CloseButtons.Enabled="True" Classes="callout" Classes.warning="{Binding RestoreHeightNoticeIsWarning}" Padding="12,9"
+                                            AutomationProperties.AutomationId="Manage.RestoreHeightNotice"
+                                            IsVisible="{Binding RestoreHeightNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                        <TextBlock AutomationProperties.AutomationId="Manage.RestoreHeightNoticeText" AutomationProperties.LiveSetting="Polite" Text="{Binding RestoreHeightNotice}" TextWrapping="Wrap"/>
+                                    </Border>
+                                    <Button HorizontalAlignment="Left" AutomationProperties.AutomationId="Manage.Info.Hide" AutomationProperties.Name="Hide wallet info" Command="{Binding HideSecretsCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:Icon Data="{StaticResource IconEyeOff}" Width="15" Height="15"/>
+                                            <TextBlock Text="Hide"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </TabItem>
+                <TabItem AutomationProperties.AutomationId="Manage.Tab.Remove" AutomationProperties.Name="Remove">
+                    <TabItem.Header><TextBlock Classes="tabLabel" Text="Remove" VerticalAlignment="Center"/></TabItem.Header>
+                    <StackPanel Spacing="18" Margin="20,18,20,20">
+                        <!-- ===== Removal ===== -->
+                        <Border Classes="callout danger" Padding="16,14">
+                            <StackPanel Spacing="9">
+                                <TextBlock Text="REMOVE THIS WALLET" Classes="eyebrow" Foreground="{DynamicResource DangerBrush}"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextOnDanger}"
+                                           Text="The wallet is taken out of this vault. Its funds remain on the blockchain, but you can only reach them again with the seed written down. The last wallet in a vault cannot be removed."/>
+                                <Grid ColumnDefinitions="*,8,*,8,Auto">
+                                    <TextBox MaxLength="40" PlaceholderText="Type the name of the wallet" AutomationProperties.AutomationId="Manage.RemoveName"
+                                             AutomationProperties.Name="Wallet name, as confirmation" Text="{Binding RemoveConfirmName}"/>
+                                    <c:SecretTextBox Grid.Column="2" PasswordChar="&#x25CF;" PlaceholderText="Your password" AutomationProperties.AutomationId="Manage.RemovePassword"
+                                                     AutomationProperties.Name="Password, as confirmation" Secret="{Binding RemovePassword}">
+                                        <TextBox.InnerRightContent>
+                                            <c:RevealButton What="password" AutomationProperties.AutomationId="Manage.RemovePassword.Reveal"/>
+                                        </TextBox.InnerRightContent>
+                                    </c:SecretTextBox>
+                                    <Button Grid.Column="4" Classes="danger" AutomationProperties.AutomationId="Manage.Remove" AutomationProperties.Name="Remove this wallet" Command="{Binding RemoveWalletCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:Icon Data="{StaticResource IconTrash}" Width="15" Height="15"/>
+                                            <TextBlock Text="Remove"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </TabItem>
+            </TabControl>
+        </StackPanel>
+    </Border>
+</UserControl>

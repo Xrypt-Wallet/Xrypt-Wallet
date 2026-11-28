@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the end-to-end scenario (tests/Ui.Shared) against the real published Xrypt.exe, driven
+    from outside the process through Windows UI Automation, with the official Windows
+    monero-wallet-rpc.exe beside it and a private regtest node. The arguments are the path to
+    Xrypt.exe and the screenshot folder (see .github/workflows/e2e-windows.yml). It refuses a
+    profile that already holds a vault. EnableWindowsTargeting lets the regular CI compile it
+    anywhere, while it runs on Windows alone.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Xrypt.Ui</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Ui.Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+  </ItemGroup>
+
+</Project>

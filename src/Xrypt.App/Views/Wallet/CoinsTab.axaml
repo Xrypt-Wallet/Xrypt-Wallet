@@ -1,0 +1,120 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             x:Class="Xrypt.App.Views.Wallet.CoinsTab"
+             x:DataType="vm:WalletViewModel">
+    <Border Classes="card" Margin="0,14,0,0" Padding="12,10,12,12">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+            <!-- Heading and summary -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,14,*" Margin="12,6,4,4">
+                <TextBlock Grid.Column="0" Text="COINS" Classes="eyebrow" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Classes="caption" VerticalAlignment="Center" AutomationProperties.AutomationId="Coins.Summary"
+                           Text="{Binding CoinsSummary}"/>
+            </Grid>
+            <!-- Filter and order -->
+            <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="12,6,4,8" IsVisible="{Binding HasCoins}">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <RadioButton Classes="chip" GroupName="CoinFilter" Content="All" AutomationProperties.AutomationId="Coins.FilterAll"
+                                 IsChecked="{Binding CoinFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}"/>
+                    <RadioButton Classes="chip" GroupName="CoinFilter" Content="Spendable" AutomationProperties.AutomationId="Coins.FilterSpendable"
+                                 IsChecked="{Binding CoinFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}"/>
+                    <RadioButton Classes="chip" GroupName="CoinFilter" Content="Frozen" AutomationProperties.AutomationId="Coins.FilterFrozen"
+                                 IsChecked="{Binding CoinFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}"/>
+                    <RadioButton Classes="chip" GroupName="CoinFilter" Content="Maturing" AutomationProperties.AutomationId="Coins.FilterMaturing"
+                                 IsChecked="{Binding CoinFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}"/>
+                </StackPanel>
+                <ComboBox Grid.Column="2" MinWidth="150" MinHeight="36" Padding="12,4" VerticalAlignment="Center" SelectedIndex="{Binding CoinSort}"
+                          AutomationProperties.AutomationId="Coins.Sort" AutomationProperties.Name="Coin order">
+                    <ComboBoxItem>Largest first</ComboBoxItem>
+                    <ComboBoxItem>Oldest first</ComboBoxItem>
+                </ComboBox>
+            </Grid>
+            <c:HelpNote Grid.Row="2" Margin="12,0,12,8" InfoId="Coins.Header.Info" Title="Coins" Summary="Each payment received is a coin. Freeze one to keep it apart."
+                        Detail="Every payment you receive is a separate coin. Freeze the coins you want to keep apart, so no payment can spend them together with others and reveal to the recipient that they share an owner. A frozen coin stays frozen through a lock, until you unfreeze it."/>
+            <Border Grid.Row="3" conv:CloseButtons.Enabled="True" Margin="12,0,12,6" AutomationProperties.AutomationId="Coins.NoticeCallout"
+                    IsVisible="{Binding CoinsNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="Coins.Notice" AutomationProperties.LiveSetting="Assertive" Text="{Binding CoinsNotice}"/>
+            </Border>
+
+            <ItemsControl Grid.Row="4" Classes="scrolling" c:LongList.Threshold="150" IsVisible="{Binding HasCoins}"
+                          AutomationProperties.AutomationId="Coins.List" AutomationProperties.Name="Coins" ItemsSource="{Binding Coins}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CoinRow">
+                        <Border Classes="txRow">
+                            <Grid ColumnDefinitions="Auto,14,*,16,Auto,12,Auto">
+                                <Border Grid.Column="0" Classes="txIcon" Background="{DynamicResource AccentSoft}" IsVisible="{Binding !IsFrozen}">
+                                    <c:Icon Data="{StaticResource IconCoins}" Foreground="{DynamicResource AccentBrush}" Width="17" Height="17"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Grid.Column="0" Classes="txIcon" Background="{DynamicResource InfoSoft}" IsVisible="{Binding IsFrozen}">
+                                    <c:Icon Data="{StaticResource IconSnow}" Foreground="{DynamicResource InfoBrush}" Width="17" Height="17"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+
+                                <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{Binding ReceivedAt}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                        <Border Classes="pill info" IsVisible="{Binding IsFrozen}" Padding="7,1">
+                                            <TextBlock Text="frozen" FontSize="10.5" FontWeight="SemiBold"/>
+                                        </Border>
+                                        <Border Classes="pill warning" IsVisible="{Binding IsLocked}" Padding="7,1">
+                                            <TextBlock Text="maturing" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <TextBlock Classes="caption" Text="{Binding Age}"/>
+                                        <TextBlock Classes="caption mono" Text="{Binding ShortTxId}" Foreground="{DynamicResource TextTertiary}"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="4" Text="{Binding AmountText}" Classes="mono" FontSize="14" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" HorizontalAlignment="Right"/>
+
+                                <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <Button Classes="ghost icon" AutomationProperties.AutomationId="Coins.CopyTxId" AutomationProperties.Name="Copy transaction ID"
+                                            ToolTip.Tip="Copy the ID of the transaction that brought this coin"
+                                            Command="{Binding $parent[w:CoinsTab].((vm:WalletViewModel)DataContext)?.CopyCoinTxIdCommand}" CommandParameter="{Binding}">
+                                        <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                    </Button>
+                                    <Button Width="118" HorizontalContentAlignment="Center" IsVisible="{Binding CanFreeze}"
+                                            AutomationProperties.AutomationId="Coins.ToggleFreeze" AutomationProperties.Name="{Binding FreezeLabel}"
+                                            ToolTip.Tip="A frozen coin is never spent (Send max skips it as well) until you unfreeze it"
+                                            Command="{Binding $parent[w:CoinsTab].((vm:WalletViewModel)DataContext)?.ToggleFreezeCommand}" CommandParameter="{Binding}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:Icon Data="{StaticResource IconSnow}" Width="14" Height="14"/>
+                                            <TextBlock Text="{Binding FreezeLabel}"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Nothing to show -->
+            <!-- The filter hides every coin -->
+            <StackPanel Grid.Row="4" AutomationProperties.AutomationId="Coins.NoMatches" IsVisible="{Binding NoCoinsMatch}" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Spacing="8" Margin="0,30">
+                <c:Icon Data="{StaticResource IconSearch}" Width="22" Height="22" Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center"/>
+                <TextBlock Text="No coin matches" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Classes="muted" HorizontalAlignment="Center" Text="Pick a different filter."/>
+            </StackPanel>
+
+            <StackPanel Grid.Row="4" AutomationProperties.AutomationId="Coins.Empty" IsVisible="{Binding !HasCoins}" VerticalAlignment="Center"
+                        HorizontalAlignment="Center" Spacing="10" Margin="0,30">
+                <Border Width="52" Height="52" CornerRadius="16" Background="{DynamicResource SurfaceAlt}" HorizontalAlignment="Center">
+                    <c:Icon Data="{StaticResource IconCoins}" Width="22" Height="22" Foreground="{DynamicResource TextTertiary}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="No coins yet" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Classes="muted" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="380" TextWrapping="Wrap"
+                           Text="Payments this account received and has not spent show up here once the wallet has scanned them."/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

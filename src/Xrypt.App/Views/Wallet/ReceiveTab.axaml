@@ -1,0 +1,193 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             x:Class="Xrypt.App.Views.Wallet.ReceiveTab"
+             x:DataType="vm:WalletViewModel">
+    <UserControl.Styles>
+        <!-- The icon of the copy button turns into a check mark briefly once the address is on the clipboard. -->
+        <Style Selector="Panel.copySwap c|Icon.checkIcon">
+            <Setter Property="Opacity" Value="0"/>
+        </Style>
+        <Style Selector="Panel.copySwap.copied c|Icon.copyIcon">
+            <Setter Property="Opacity" Value="0"/>
+        </Style>
+        <Style Selector="Panel.copySwap.copied c|Icon.checkIcon">
+            <Setter Property="Opacity" Value="1"/>
+        </Style>
+        <Style Selector="Window.motion Panel.copySwap c|Icon">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.2" Easing="CubicEaseOut"/>
+                </Transitions>
+            </Setter>
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer Margin="0,14,0,0">
+        <StackPanel Spacing="12">
+            <!-- The shown address, centered under its QR code, with the payment request below it in one row -->
+            <Border Classes="card" Padding="28,8,28,10">
+                <StackPanel MaxWidth="780" HorizontalAlignment="Center" Spacing="0">
+                    <TextBlock Classes="eyebrow" HorizontalAlignment="Center" TextAlignment="Center"
+                               AutomationProperties.AutomationId="Receive.Title" Text="{Binding ReceiveTitle}"/>
+
+                    <!-- The code on a white plate (which scanners read best) set in a glass pane with a blue glow that
+                         brightens under the pointer (styles: WalletView, Border.qrPane) -->
+                    <Border Classes="qrPane" c:Spotlight.IsEnabled="True" HorizontalAlignment="Center" Margin="0,6,0,0">
+                        <Border Width="148" Height="148" CornerRadius="16" ClipToBounds="True" Background="White">
+                            <c:QrCodeView AutomationProperties.AutomationId="Receive.Qr" AutomationProperties.Name="QR code to receive" x:Name="ReceiveQr"
+                                          Text="{Binding ReceiveUri}" Width="148" Height="148"/>
+                        </Border>
+                    </Border>
+                    <TextBlock Classes="caption" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"
+                               AutomationProperties.AutomationId="Receive.RequestContents" Text="{Binding RequestContents}" IsVisible="{Binding HasRequest}"/>
+
+                    <!-- The address in its own well below the code: one line where it fits, otherwise evenly wrapped -->
+                    <Border Classes="inset" CornerRadius="14" Padding="16,5" Margin="0,8,0,0" HorizontalAlignment="Center"
+                            ToolTip.Tip="Compare the first and last characters when you share it">
+                        <SelectableTextBlock Classes="mono" FontSize="12.5" LineHeight="20" TextWrapping="Wrap" TextAlignment="Center"
+                                             AutomationProperties.AutomationId="Receive.Address" Text="{Binding ReceiveAddress}" Foreground="{DynamicResource TextPrimary}"/>
+                    </Border>
+
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0">
+                        <Button Classes="accent" MinWidth="168" Margin="4,0,4,4" HorizontalContentAlignment="Center"
+                                AutomationProperties.AutomationId="Receive.Copy" AutomationProperties.Name="Copy address"
+                                Command="{Binding CopyAddressCommand}" CommandParameter="{x:Null}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Panel Classes="copySwap" Classes.copied="{Binding AddressCopied}" Width="16" Height="16">
+                                    <c:Icon Classes="copyIcon" Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                    <c:Icon Classes="checkIcon" Data="{StaticResource IconCheck}" Width="16" Height="16" StrokeThickness="2.4"/>
+                                </Panel>
+                                <TextBlock Text="Copy address"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Margin="4,0,4,4" AutomationProperties.AutomationId="Receive.CopyLink" AutomationProperties.Name="Copy payment link"
+                                Command="{Binding CopyPaymentLinkCommand}" IsVisible="{Binding HasRequest}"
+                                ToolTip.Tip="A monero: link carrying the amount and description, for wallets that understand them">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:Icon Data="{StaticResource IconLink}" Width="16" Height="16"/>
+                                <TextBlock Text="Copy payment link"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+
+                    <TextBlock Classes="caption" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                               Text="Compare the first and last characters when you share it."/>
+                    <Border conv:CloseButtons.Enabled="True" HorizontalAlignment="Center" MaxWidth="560" AutomationProperties.AutomationId="Receive.ErrorCallout"
+                            IsVisible="{Binding ReceiveNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <TextBlock AutomationProperties.AutomationId="Receive.Error" AutomationProperties.LiveSetting="Assertive" Text="{Binding ReceiveNotice}" Classes="caption" TextWrapping="Wrap"
+                                   TextAlignment="Center" Foreground="{DynamicResource WarningBrush}"/>
+                    </Border>
+
+                    <!-- Payment request: the amount and description go into the QR code and the link -->
+                    <Border Classes="inset" Padding="14,8" Margin="0,6,0,0" MaxWidth="680">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="Auto,12,140,8,*,8,Auto">
+                                <TextBlock Grid.Column="0" Text="PAYMENT REQUEST (OPTIONAL)" Classes="eyebrow" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="2" Classes="mono" PlaceholderText="Amount" AutomationProperties.AutomationId="Receive.RequestAmount"
+                                         AutomationProperties.Name="Requested amount" Text="{Binding RequestAmountText}">
+                                    <TextBox.InnerRightContent>
+                                        <TextBlock Text="XMR" Classes="eyebrow" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    </TextBox.InnerRightContent>
+                                </TextBox>
+                                <TextBox Grid.Column="4" PlaceholderText="What it is for (the payer sees this)" MaxLength="100"
+                                         AutomationProperties.AutomationId="Receive.RequestDescription" AutomationProperties.Name="Payment description"
+                                         Text="{Binding RequestDescription}"/>
+                                <Button Grid.Column="6" Classes="link" Content="Clear" AutomationProperties.AutomationId="Receive.ClearRequest"
+                                        Command="{Binding ClearRequestCommand}" IsVisible="{Binding HasRequest}"/>
+                            </Grid>
+                            <TextBlock Classes="mono" FontSize="12" AutomationProperties.AutomationId="Receive.AmountPreview" Text="{Binding RequestAmountPreview}" TextWrapping="Wrap"
+                                       IsVisible="{Binding RequestAmountPreview, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                       Foreground="{Binding RequestAmountPreviewIsError, Converter={x:Static conv:BoolToBrushConverter.ErrorMuted}}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Every address of this account: label them, see which were paid, show the QR code of one -->
+            <Border Classes="card" Padding="14,14,14,12">
+                <StackPanel Spacing="8">
+                    <!-- The field and the button come first, so Tab reaches them before the "i" of the note -->
+                    <Grid ColumnDefinitions="*,Auto,8,Auto" Margin="10,2,4,4">
+                        <TextBox Grid.Column="1" Width="200" PlaceholderText="Label (optional)" MaxLength="40" VerticalAlignment="Center"
+                                 AutomationProperties.AutomationId="Receive.NewLabel" AutomationProperties.Name="Label for the new subaddress"
+                                 Text="{Binding NewAddressLabel}"/>
+                        <Button Grid.Column="3" VerticalAlignment="Center" AutomationProperties.AutomationId="Receive.NewSubaddress" AutomationProperties.Name="New subaddress"
+                                Command="{Binding NewAddressCommand}" ToolTip.Tip="A new address for the same wallet that cannot be linked to the others">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:Icon Data="{StaticResource IconPlus}" Width="16" Height="16"/>
+                                <TextBlock Text="New subaddress"/>
+                            </StackPanel>
+                        </Button>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,14,0">
+                            <TextBlock Text="ADDRESSES" Classes="eyebrow"/>
+                            <c:HelpNote InfoId="Receive.Addresses.Info" Title="Addresses" Summary="Use a separate subaddress for each payer."
+                                        Detail="Use a separate subaddress for each payer: all of them reach this wallet, but none can be linked to another.&#10;&#10;Labels live in your vault, never in the wallet file."/>
+                        </StackPanel>
+                    </Grid>
+                    <ItemsControl x:Name="AddressList" Classes="scrolling capped" c:LongList.Threshold="60" AutomationProperties.AutomationId="Receive.Addresses" AutomationProperties.Name="Addresses" ItemsSource="{Binding Addresses}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AddressRow">
+                                <Border Classes="txRow" Classes.open="{Binding IsShown}">
+                                    <Grid ColumnDefinitions="Auto,14,*,12,Auto">
+                                        <Border Grid.Column="0" Classes="txIcon" Background="{DynamicResource InfoSoft}">
+                                            <c:Icon Data="{StaticResource IconReceive}" Foreground="{DynamicResource InfoBrush}" Width="16" Height="16"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+
+                                        <!-- name and address, or the label editor -->
+                                        <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center" IsVisible="{Binding !IsEditing}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5"/>
+                                                <Border Classes="pill warning" Padding="7,1" IsVisible="{Binding Used}"
+                                                        ToolTip.Tip="A payment already arrived at this address. Use a new subaddress for a new payer.">
+                                                    <TextBlock Text="used" FontSize="10.5"/>
+                                                </Border>
+                                                <Border Classes="pill success" Padding="7,1" IsVisible="{Binding IsShown}"
+                                                        ToolTip.Tip="This is the address in the QR code.">
+                                                    <TextBlock Text="Active" FontSize="10.5"/>
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Classes="caption mono" Text="{Binding ShortAddress}"/>
+                                        </StackPanel>
+                                        <Grid Grid.Column="2" ColumnDefinitions="*,8,Auto,6,Auto" VerticalAlignment="Center" IsVisible="{Binding IsEditing}">
+                                            <TextBox Grid.Column="0" MaxLength="40" PlaceholderText="Label" AutomationProperties.AutomationId="Receive.LabelEditor"
+                                                     AutomationProperties.Name="Address label" Text="{Binding LabelDraft}"/>
+                                            <Button Grid.Column="2" Classes="accent" AutomationProperties.AutomationId="Receive.SaveLabel" AutomationProperties.Name="Save label"
+                                                    Command="{Binding $parent[w:ReceiveTab].((vm:WalletViewModel)DataContext)?.SaveLabelCommand}" CommandParameter="{Binding}">
+                                                <TextBlock Text="Save"/>
+                                            </Button>
+                                            <Button Grid.Column="4" Content="Cancel"
+                                                    Command="{Binding $parent[w:ReceiveTab].((vm:WalletViewModel)DataContext)?.CancelLabelCommand}" CommandParameter="{Binding}"/>
+                                        </Grid>
+
+                                        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" IsVisible="{Binding !IsEditing}">
+                                            <Button Classes="ghost icon" AutomationProperties.AutomationId="Receive.ShowAddress" AutomationProperties.Name="{Binding ShowQrName}"
+                                                    ToolTip.Tip="Show this address with its QR code"
+                                                    Command="{Binding $parent[w:ReceiveTab].((vm:WalletViewModel)DataContext)?.ShowAddressCommand}" CommandParameter="{Binding}">
+                                                <c:Icon Data="{StaticResource IconQr}" Width="16" Height="16"/>
+                                            </Button>
+                                            <Button Classes="ghost icon" AutomationProperties.AutomationId="Receive.CopyRow" AutomationProperties.Name="{Binding Index, StringFormat='Copy subaddress {0}'}"
+                                                    ToolTip.Tip="Copy this address"
+                                                    Command="{Binding $parent[w:ReceiveTab].((vm:WalletViewModel)DataContext)?.CopyAddressCommand}" CommandParameter="{Binding}">
+                                                <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                            </Button>
+                                            <Button Classes="ghost icon" AutomationProperties.AutomationId="Receive.EditLabel" AutomationProperties.Name="{Binding EditLabelName}"
+                                                    ToolTip.Tip="Give this address a name"
+                                                    Command="{Binding $parent[w:ReceiveTab].((vm:WalletViewModel)DataContext)?.EditLabelCommand}" CommandParameter="{Binding}">
+                                                <c:Icon Data="{StaticResource IconEdit}" Width="16" Height="16"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

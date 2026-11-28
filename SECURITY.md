@@ -1,0 +1,1182 @@
+# Xrypt security model
+
+This document describes what Xrypt protects, how it does so, and where each protection stops. A wallet
+exists to keep money safe, and money is most often lost when software is trusted for more than it
+guarantees. Read the limits as carefully as the protections. Xrypt is a beta, unaudited release.
+
+## Contents
+
+- [Summary](#summary)
+- [The vault](#the-vault)
+- [Duress password and deniability](#duress-password-and-deniability)
+- [Wrong passwords and auto-destroy](#wrong-passwords-and-auto-destroy)
+- [The programs a seed is handed to](#the-programs-a-seed-is-handed-to)
+- [The wallet backend](#the-wallet-backend)
+- [Memory](#memory)
+- [Files on disk](#files-on-disk)
+- [Locking](#locking)
+- [Downloads and releases](#downloads-and-releases)
+- [Network and Tor](#network-and-tor)
+- [Nodes](#nodes)
+- [Price rates](#price-rates)
+- [Swapped and lookalike addresses](#swapped-and-lookalike-addresses)
+- [Coin control](#coin-control)
+- [Remember sync progress](#remember-sync-progress)
+- [Secure wallet](#secure-wallet)
+- [Seeds, passwords and exports](#seeds-passwords-and-exports)
+- [Browser link](#browser-link)
+- [Enhanced Security](#enhanced-security)
+- [Before you trust it with real funds](#before-you-trust-it-with-real-funds)
+- [Reporting a vulnerability](#reporting-a-vulnerability)
+
+## Summary
+
+| Area | Protected | Not protected |
+|---|---|---|
+| A copied vault file | Sealed with AES-256-GCM under an Argon2id key. | A weak password, guessed offline at Argon2id's cost. |
+| Coercion | A duress password opens a decoy that looks like a real profile. | Copies of the vault taken at different times, a wipe flag read offline, and observation beyond the file. |
+| The local wallet RPC | Loopback only, per-session credentials, and a port-ownership check before every call. | On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
+| Memory | The vault key is sealed in RAM, and password fields avoid strings. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
+| Disk | Every write overwrites the version it replaces. | SSD wear leveling, copy-on-write file systems and snapshots. |
+| Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
+| Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
+
+## The vault
+
+### Encryption at rest
+
+The vault file is sealed with AES-256-GCM. The 256-bit key is derived from the password with Argon2id
+(by default 256 MiB of memory, 4 iterations, 4 lanes), a memory-hard function that resists GPU and ASIC
+guessing far better than PBKDF2 or bcrypt. Every slot has its own random 16-byte salt and 12-byte nonce.
+GCM is authenticated, so tampering with the file is detected at unlock instead of silently producing
+garbage.
+
+### File layout
+
+`wallets.dat` is always 524,396 bytes: a 20-byte header and two slots of equal size.
+
+- **Header.** Four magic bytes (`8F A7 5B 63`, random values that name nothing), the format number (1), the
+  slot count (2), a 16-bit check value over the rest of the header, and the Argon2id memory, iterations and lanes as
+  little-endian 32-bit numbers.
+- **Slots.** Each is a 16-byte salt, a 12-byte nonce, a 16-byte GCM tag and 256 KiB of ciphertext. The plaintext
+  is the payload length, the payload (JSON) and random padding up to 256 KiB, so every slot has the same size
+  whatever it holds. A slot nobody uses is random bytes of the same size.
+- **Associated data.** Each slot's tag also covers four bytes: two fixed random bytes (`BD 7B`), the format
+  number and the slot's index. A slot moved to the other position, or into a file of another format, no longer
+  opens.
+- **Refused files.** A file with any other magic, format number, slot count or size, or with nonzero reserved
+  bytes, is refused before any key is derived.
+
+`wallets.cache` (see [Remember sync progress](#remember-sync-progress)) has a 12-byte header of its own, which
+starts with four other random magic bytes (`6D 3B 97 C6`).
+
+The Argon2 parameters in the header are not covered by the slots' tags, so the header carries a 16-bit check
+value (a CRC, not a secret) that catches a bit changed by a failing disk. A header that fails it is refused as
+damaged before any password is tried and without counting an attempt, so a damaged file cannot use up the tries
+toward auto-destroy. The check does not stop someone who edits the header and recomputes it: that makes both
+passwords fail as if they were wrong, and putting the original numbers back restores both. An open wallet refuses to
+save into a vault whose header or parameters changed under it, so such a change is never made permanent. A vault
+whose Argon2 settings ask for more than 8 GiB of memory times passes is refused (eight times the default,
+and Xrypt only ever writes 256 MiB with 4 passes). Creating a vault
+never replaces a file that appeared while its keys were being derived.
+
+### Password handling
+
+Passwords are converted into a pinned buffer that can be zeroed, run through the key derivation, and the
+derived key is used directly. Whether a password is right is decided only by whether the GCM tag verifies.
+No stored password material is ever compared.
+
+A password is taken in Unicode normalization form C, so the same visible password typed through another
+input method (an accented letter typed as one character, or as a letter followed by a combining accent)
+derives the same key, and the two fields of a new password match either way. Every check tries the
+password exactly as typed first, so a vault whose key was derived from uncomposed text still opens. A
+password that is set or changed is stored in the composed form.
+
+### What a password opens
+
+Each password opens a profile. A profile holds one or more wallets (from a seed, from keys, or watch-only),
+an address book, and each wallet's subaddress labels, account names and transaction notes, with a record of
+every payment it sent (the transaction key that proves it, and who it paid). The wallet file that also holds
+these is shredded at lock, and a transaction key cannot be computed again from the seed. A wallet keeps its
+last 300 payments. Past that the oldest record is dropped, but never one whose broadcast was interrupted and
+that still waits to be checked.
+
+All of it is sealed together in that password's slot. Every slot is 256 KiB of encrypted data however much
+it holds, so the file has the same size for one wallet or twenty, with or without contacts. A profile that
+no longer fits is refused with a message, and nothing is written.
+
+## Duress password and deniability
+
+### What the file shows
+
+The file always holds two slots of equal size. Without a correct password nobody can tell whether the
+second slot is a decoy profile or random filler, which physical slot is the real one (the position is
+randomized at every write), or how many wallets exist. An unlock does the same work for every slot.
+
+### What the decoy shows
+
+In the duress scenario the adversary holds a password, the duress one, and the device. The decoy therefore
+has to be indistinguishable from the inside as well.
+
+- Every slot decrypts to the same JSON shape (payload version 1: a list of wallets and contacts, with no
+  real or decoy kind anywhere). Someone who decrypts the decoy with the duress password sees exactly what a
+  vault with a single password looks like.
+- Every operation is symmetric. Unlocking, adding, renaming or removing wallets, contacts, labels and
+  notes, changing a wallet's node, and changing the password work the same way for either profile, with
+  the same wording. An open profile re-seals only its own slot, with the key derived at unlock (no Argon2
+  run per change), and the other slot is copied back byte for byte. Changing the password from inside an
+  open wallet changes that profile's password only, whichever it is. A duress unlock does the same key
+  derivation work as a normal one.
+- Wipe-on-duress fires whenever the duress password opens the vault (an unlock, or a change of its
+  password), then clears its own flag by re-sealing with the key already derived, which takes no extra
+  time. The vault then holds a single profile. A check that only asks whether a password belongs to the
+  vault (in front of Settings, or to turn Enhanced Security off) opens nothing and writes nothing, in the
+  same way for both passwords, so a duress password typed there does not wipe.
+- The log records nothing that differs between the two profiles (no nodes, restore heights or send events).
+
+### Wipe-on-duress cannot be undone
+
+With wipe-on-duress on, any use of the duress password (an unlock, or a change of its password)
+permanently destroys the real slot on that device. It also destroys the vault copies kept beside it
+(Settings, Restore from backup), the version of the vault the wipe replaces (overwritten in place) and, at the next
+lock that keeps sync progress, the wiped profile's part of `wallets.cache`.
+
+Out of its reach are exported backups stored elsewhere, a hard link you made of the vault (which keeps the
+version it was made of), and earlier versions of the vault that copy-on-write file systems, SSDs or
+snapshots keep (see [Secure deletion on SSDs](#secure-deletion-on-ssds)) or that software which did not
+overwrite them left in free space. Only full-disk encryption covers those.
+
+The copies Restore keeps are named `wallets.dat.replaced-<date and time>`, each under a name no file had
+before, so a second restore in the same second, or one after a restore that was cut short, never replaces a
+copy already kept. The wipe overwrites every one of them except a name that is the live vault itself, which
+a cut-short restore can leave behind. That name is only removed.
+
+If the real seed is not backed up elsewhere, the funds are gone. This is a feature and also a hazard. Never
+use the duress password yourself.
+
+### Limits
+
+The design defeats inspection of the vault file, including by someone who holds the duress password. It
+does not defeat an adversary who can watch the node (a remote node sees the wallet's sync requests and
+broadcasts), correlate activity on the chain, capture RAM while the vault is unlocked, or find traces in the
+operating system (recent-file lists, swap, crash dumps, file-system journals).
+
+- **Copies of the vault taken at different times** show which slots changed. If both slots changed between
+  two copies (both passwords were changed, for example), both are profiles in use. Hidden volumes share this
+  limit. Many actions change a slot: adding or editing a wallet, contact, label or note, handing out a
+  subaddress, changing a wallet's node, and even switching wallets, since the vault remembers the one used
+  last. Every successful unlock also re-seals the opened slot (fresh nonce, no extra key derivation) and
+  rewrites the vault, so a duress unlock, which must write to wipe, and a normal unlock leave the same trace
+  on disk.
+- **What that rewrite leaves.** The write is silent and best-effort. When it fails (a locked file,
+  read-only media, a full disk) the unlock still succeeds and writes nothing, which differs from an unlock
+  of the other profile on the same computer. The file's modification time, a short-lived `wallets.dat.tmp`,
+  `wallets.dat.prev` (the version replaced, overwritten before it is deleted when that is its only name, and
+  only removed when the vault is hard-linked elsewhere), backup and sync-client activity, and file-system
+  journals show that an unlock happened, never with which password. A duress unlock also shreds the
+  `wallets.dat.replaced-*` copies. A copy of the vault taken before and after an unlock still shows which slot
+  changed, which is the opened one.
+- **A wipe flag read before it fires.** With wipe-on-duress on, someone who decrypts the decoy offline,
+  without the program ever opening it, can read `wipeOther: true` and infer that a second profile exists.
+  The instruction has to be readable with the duress password. Once the program opens the decoy, the flag
+  is consumed and gone. Without wipe-on-duress the decoy is indistinguishable.
+- **macOS.** The port-ownership check reads the system `netstat` (`/usr/sbin/netstat -anv -p tcp`) and the
+  account of a process from `/bin/ps`, both fixed paths of programs Apple protects. If either is missing,
+  fails, hangs for 5 s, or prints a layout the parser does not read, the answer is unknown and nothing is sent. A
+  future macOS that changes the layout therefore stops wallets from opening until a release follows it; it
+  never lets one through. The program is not signed or notarized, so Gatekeeper asks first (see
+  [RELEASE.md](RELEASE.md)).
+- **The ring database** lives only for the session. Monero keeps it so a wallet reuses the same rings across
+  a chain split, and losing it each session matters only during a contentious fork.
+- **Remember sync progress**, when turned on. A profile's part of `wallets.cache` shows how far its wallets had
+  synced, and so roughly when its password was last used (see [Remember sync progress](#remember-sync-progress)).
+- **The Browser link.** An address given to the browser carries its network (see
+  [Browser link](#browser-link)).
+
+Hidden-volume deniability in the manner of VeraCrypt is a much harder problem than this one. If your threat
+model includes a state-level adversary with physical access, do not rely on this alone.
+
+## Wrong passwords and auto-destroy
+
+The program counts wrong passwords typed on the lock screen and on the screen that opens Settings from it
+(one count for both), in `attempts.json` beside `settings.json`. The file holds no secret and no trace of
+what was typed. In Settings opened from the lock screen, the current password asked for a password change
+counts with the lock screen's wrong passwords.
+
+- **Counted before checking.** The count is written before the password is checked, so stopping the
+  program in the middle of a check still spends the try. If the count cannot be written, the password is
+  not checked at all and the screen says "The vault could not be opened.". An error that is not a wrong password
+  (a locked or damaged vault) neither counts nor waits. The same wrong password typed again counts once.
+  The program keeps keyed digests of refused passwords in memory only, never on disk, and forgets them on a
+  correct unlock, a restore, a password change, a lock and at exit.
+- **Slowdown.** Standard gives 3 free tries, then 5 s doubling up to 640 s, then 15 minutes each. Strict
+  gives 2 free tries, then 30 s doubling up to an hour. Off means no wait. A correct password, decoy or
+  real, does not clear the count. One wrong password is forgotten every 10 minutes after the wait it
+  started, so someone who holds the decoy password cannot buy fresh guesses by unlocking in between.
+- **Turning protection down waits 24 hours.** A milder slowdown, auto-destroy turned off, or a higher count
+  is kept as a pending change that applies a day later and can be canceled. Turning protection up applies
+  at once. A decoy holder therefore cannot simply switch it off first.
+- **The lock screen says nothing about it.** It shows "Wrong password." and, during a wait, a grayed-out
+  password box. There is no countdown, no count of tries left and no mention of a destroy.
+- **Inside an open wallet**, a password asked again (seed, wallet info, removing a wallet, Settings) is
+  slowed down the same way, counted in memory only, reset at lock, and never destroys anything.
+- **Auto-destroy** is off by default. After 5 to 100 wrong passwords (20 is suggested) the program destroys
+  the vault. Turning it on takes your password and a confirmation. It fires only on a wrong password that
+  reaches the count, never on its own at start from a stored count. It overwrites and then deletes
+  `wallets.dat`, the versions a write replaces, every Restore copy (`wallets.dat.replaced-*`), and `wallets.cache`
+  with its temporary and previous files. A file under another name (a hard link you made) is only unlinked
+  and keeps its bytes. Settings, `attempts.json`, logs and exports kept elsewhere are untouched, and the
+  limits under [Secure deletion on SSDs](#secure-deletion-on-ssds) apply. The program cannot tell which slot
+  is the real one and cannot open the decoy without its password, so it destroys the whole vault and both
+  profiles go. It is silent. The last guess looks like any other wrong password, and the program then shows
+  Set up your vault, with auto-destroy off again for the new vault. A destroy cut short by a crash, or by a
+  file another program holds open, is finished at the next start, and until then the lock screen stays
+  grayed out and Settings cannot be opened. Funds can be recovered only from the seeds or an exported
+  backup.
+- **It is a hazard.** Anyone who can type at the lock screen (a child, a coworker, a script driving the
+  window) can set it off. Keep the seeds on paper.
+
+The count is a file beside the vault. Anyone with access to the data folder can edit or delete it, or
+restore an older `attempts.json`, and a clock moved forward ends a wait and the 24-hour period early. Above
+all, none of this slows down guessing at a copy of `wallets.dat` taken elsewhere (a backup, a cloud sync, a
+removed drive, old blocks on an SSD). The program never runs there, and only the strength of the password
+and the cost of Argon2id protect the copy. `attempts.json` moves with `wallets.dat`: when moving the vault
+to another folder or computer, copy both, otherwise Slow down returns to Standard and auto-destroy to off.
+
+## The programs a seed is handed to
+
+### Who may choose them
+
+Settings choose the monero-wallet-rpc each wallet's seed is handed to and the tor the wallet's traffic goes
+through, so changing them takes a password once a vault exists. From the lock screen, Settings open only
+after one of the vault's passwords (either one, with the same wording for both), and the check writes
+nothing, so a duress password typed there does not wipe. While a wallet is open, choosing another
+monero-wallet-rpc or tor takes the password that opened it. When monero-wallet-rpc is missing at startup
+and a vault exists, *Browse for my copy in Settings* goes to Settings in the same way. Installing the verified release needs
+no password.
+
+Without this, anyone at the keyboard could open Settings from the lock screen, point monero-wallet-rpc at a
+program of their own, and have the next unlock hand it the seed. The password stops a person using the
+program. It does not stop a program running as you, which can edit `settings.json` directly (see
+[Files on disk](#files-on-disk)).
+
+### How they are started
+
+The wallet backend is only ever started from a fully qualified path. A bare name in Settings
+(`monero-wallet-rpc`) is looked up on `PATH`, and a relative path is refused. Handing a relative name to the
+operating system would make it search the program's folder and then the current directory, so a file
+planted wherever the program was started from could be run and handed the seed.
+
+### A program you brought is held to the file you chose
+
+The in-app installers keep a hash list beside what they install (`install.json`). It covers every file in
+the folder, so a file planted beside the program makes the check fail, and reinstalling removes it. That
+list counts only for a program under the two folders the installers write to (`monero-cli` and `tor` in the
+program's local data folder), and a link there that leads out of the folder does not count either. An
+`install.json` anywhere else is ignored, because it is not signed and whoever can write the folder could
+have put it there.
+
+A copy of monero-wallet-rpc or tor that you brought is held to the file you chose instead. The program
+records its SHA-256 when you save its path in Settings (or, for one found on `PATH` or saved without a hash,
+the first time it is used), and starts it only while the file still has that hash. After updating it
+yourself, enter its full path in Settings again and save with your password.
+
+Such a copy is also refused from a folder, or from below a folder, that another account could change, and
+from a network share. On Windows that means write, delete or take-ownership rights. A folder created directly
+under `C:\` is writable by every account, so keep the Monero tools in a folder of your own such as
+`%LOCALAPPDATA%\monero`. A copy in such a folder (`C:\monero`, for example) is refused until you move it and
+choose it again. On Linux and macOS every folder from the one holding the file up to the root must belong to
+root or to you and must not be open to others. A sticky folder that root owns, such as `/tmp`, is accepted
+above it but not as the folder holding the file, and group write counts only on something another account
+owns.
+
+A folder on the way that is a link (a symbolic link, or a junction on Windows) is checked where it leads,
+together with every folder above that place, as well as along the path you typed. The link itself counts as
+well. On Linux and macOS it must belong to root or to you, because whoever owns a link in a sticky folder such
+as `/tmp` can remove it and create it again pointing anywhere. On Windows the access list of the junction or
+link itself is read without following it. When the owner of a file or folder cannot be read (no `stat` in
+`/usr/bin` or `/bin`), the location is refused instead of being taken as safe. The Settings *Test* and *Save*
+buttons make the same location check before anything runs the file you typed. A system tor found on `PATH` is
+held to the same rules.
+
+This stops another account on the computer from swapping the file. A program running as you can still edit
+`settings.json`.
+
+## The wallet backend
+
+monero-wallet-rpc listens on `127.0.0.1` only, only while a wallet is open, and requires random HTTP Digest
+credentials made for each session. They are passed through a private configuration file (`0600`, inside a
+`0700` session folder) rather than on the command line, which other local users can read. The file is
+shredded once the server is up, and its line is written from bytes made for it and then cleared, never built
+as text in a buffer the runtime shares and reuses without clearing. This keeps web pages (cross-site POSTs,
+DNS rebinding) and other local users from driving the open wallet.
+
+Digest authentication cannot authenticate the server, because monero sends no `rspauth`. Before any seed is
+sent, before each call after that (including the calls that restore a wallet's subaddresses and check its
+keys), and before and after a new seed is generated, the program checks that every listener that could answer
+on that port belongs to the process it started and that the process is still running (Linux, Windows, macOS).
+
+- A listener of another program on every address (`0.0.0.0`) beside the backend's own `127.0.0.1` listener
+  does not count, because a connection to `127.0.0.1` reaches the more specific listener, and on Windows
+  another account can bind the wildcard beside it.
+- IPv6 listeners do count. One on `::ffff:127.0.0.1`, or a dual-stack one on `::`, also takes a connection
+  to `127.0.0.1`.
+- While the program waits for the backend to come up (before that check), it reads at most 64 KiB of an
+  answer, and at most 256 MiB of any other answer, so whatever answers on the port cannot make the program
+  read until memory runs out.
+- The check is a snapshot of the listener tables. .NET sends a request body before its Digest answer, so a
+  program that takes the port between the check and a request would see that request. Seed requests are
+  checked right before they are sent.
+- The check fails closed. If ownership cannot be confirmed (a system other than these three, an unreadable
+  listener table, a program that is missing) nothing is sent.
+- On macOS every listener on the port counts, including one on all addresses beside the backend's own, so that
+  case refuses where Linux does not. It reads one list of all accounts' sockets, so a listener of another account
+  is seen.
+- A port found taken that way (another backend starting at the same moment, as happens when several wallets
+  open at unlock, or any other program) makes the launch try a new port, up to three in all. Whatever held
+  the port has been sent nothing.
+
+wallet-rpc's own log and ring database are kept in the same session folder, which is shredded at lock. The
+log is kept to errors, because at its default level wallet-rpc writes a plain-text line for every output
+received or spent (transaction id and amount), which would outlive a crash or a power cut until the next
+start sweeps the folder.
+
+On Windows the session folder gets an access list of its own (your account and SYSTEM only), so a temporary
+folder shared with other accounts (`TEMP=C:\Temp`) does not expose the credentials file or the wallet files,
+and the startup sweep shreds only a folder that is yours and that no other account can write to. With
+Enhanced Security on, the child process is protected before anything else is done with it, but Windows cannot
+protect a process from its very first instruction here, and a program that opens it in the few milliseconds
+after it starts keeps that access.
+
+## Memory
+
+The following describes what a capture of the program's memory (a dump, a hibernation file, a cold-boot
+image) can give. It was measured on Linux with the runtime's own dump of the program and a reader of each
+monero-wallet-rpc's memory, through unlock, lock, a wrong password and the duress profile, after forced
+garbage collections.
+
+- **Encrypted in RAM.** The open profile's vault key (the slot key every save re-seals with) is kept sealed
+  with AES-256-GCM under a key that is never stored. That key is the SHA-256 of a 1 MiB random pool, computed
+  for each use and zeroed right after, so a capture that misses or damages part of the pool cannot rebuild
+  it (VeraCrypt keeps its master keys the same way). On Windows the pool itself stays encrypted by the system
+  between uses (`CryptProtectMemory`, same process), and its pages are locked in RAM where the system allows.
+  Linux and macOS have no such call. There the pool lies in the clear in the program's memory, so a capture of
+  the whole process can rebuild the key, and the seal only stops a capture that misses or damages part of the
+  pool. The key is in the clear only during a save, a password change, or a read or write of `wallets.cache`
+  (and the sync cache's own keys only then). Every unlock makes a new pool, the lock zeroes it, and nothing
+  sealed under it opens again. Both profiles take the same path. The create screen keeps the two new passwords
+  sealed the same way, in a pool of their own, while you compare the addresses of imported seeds, and zeroes
+  that pool once they are used or the form is left.
+- **Kept out of strings.** What is typed into a vault password field (unlock, create, Settings, the Settings
+  gate, Manage) goes into pinned memory that is zeroed when the field is cleared, once the password is used,
+  and at every lock. The field's own text holds only as many mask characters. No string of the password is
+  made for each key, Avalonia's editing buffer never holds it, and password fields keep no undo history. A
+  string of it exists only while it is shown (Show password), when it is pasted (the clipboard's own copy)
+  and when it is set through UI Automation. On the create, add-wallet and Manage screens every masked field
+  (a password, a passphrase, a key) has its own Show password eye, and a shown field is masked again when the
+  focus leaves it and its eye, or when it goes out of sight (a closed sheet, another section or screen). Shown
+  or not, it is never copied or cut out of the field, neither by a key nor by the field's menu, which offers
+  only Paste. Measured on Linux, with a UI check that reads the process's own memory, a password typed into
+  the unlock screen is in memory once, in the field's characters, and after the lock nowhere.
+- **Wiped.** At lock the program wipes the vault key's pool, the password fields' characters, and the
+  text-editing buffer behind the other fields that take a secret (a seed passphrase, a key). That buffer is
+  also zeroed when such a field is cleared or leaves the screen. Requests to monero-wallet-rpc (the seed and
+  the wallet file's password go to it at every unlock), its answers, and the JSON sealed in a slot are built
+  and read in pinned buffers that the program owns and zeroes after use, never in the shared pools that the
+  runtime hands back uncleared. That covers text JSON must escape (a seed passphrase with an accent or a `+`,
+  a label, a note), which is escaped in those buffers rather than in the runtime's pooled one, and the sync
+  cache's fingerprint of each wallet, which is not built as one string. An answer from wallet-rpc is turned
+  into text only for an error. Password bytes, and a slot's padded JSON, are pinned and zeroed as soon as
+  they are used. No copy of the password inside the Argon2 library was found in any capture.
+- **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
+  wallets' file passwords) are ordinary strings in the program while it is unlocked, and the seed or keys are
+  shown as text on Show seed and on Wallet info. Those are the same fields, so there is no second copy.
+  Wallet info is behind the same password check and has the same rows for a decoy as for a real wallet.
+  monero-wallet-rpc, a separate process, holds the open wallet's seed and private keys in its own memory for
+  as long as the wallet is open, and nothing in the program can protect that. A capture of the unlocked
+  program, or of wallet-rpc, gives the open profile's wallets.
+- **Left in freed memory.** Text typed into an ordinary field exists as strings (the field's text, a new one
+  per keystroke) that .NET cannot wipe. They stay in freed memory until it is reused, and a collection does
+  not clear them. That applies to a seed, a seed passphrase or a key typed or pasted while creating or adding
+  a wallet (they become strings in the wallet anyway), to a password while it is shown, to the HTTP
+  connection's own buffers to wallet-rpc (dropped, not zeroed, when the backend stops at lock), and to the
+  wallet-rpc login of the session, a string while it runs. The Argon2 library does not clear its working
+  memory either (256 MiB for each key it derives). The key it derived is in that memory, with the last blocks
+  it could be computed again from, and an ordinary collection, even a compacting one, leaves that memory as
+  it is. Left alone, that memory kept copies of the decoy's slot key after a vault was created, still present
+  on the unlock screen, and the key of every unlock for the whole session beside the sealed copy. For that
+  reason every key derivation (an unlock, a password check or change, a new vault) ends with the runtime
+  returning to the system all the memory it can (a full, compacting collection that releases what is free),
+  and so does every lock. The program's own buffers for keys and passwords live where they do not keep that
+  collection from compacting the memory around them. A unit test reads its own process's memory after a
+  derivation and finds no copy of the key. Freed memory that lies between memory still in use can stay.
+- **What it does not stop.** Code running inside the program's process can unseal whatever the program can.
+  Memory paged to disk (swap, the page file, hibernation) holds whatever was in it, apart from the locked
+  pool, and only full-disk encryption covers that.
+
+Locking is the defense for what the program holds. It stops the backends (their memory goes with them),
+zeroes the vault key's pool, the password fields and the editing buffer, releases what memory it can, and
+leaves only what remains of the freed memory described above, which ending the process releases. An
+unlocked wallet on a compromised computer is compromised.
+
+**A compromised operating system.** Keyloggers, malicious kernels, screen capture and attackers at the
+hypervisor level defeat any user-space wallet. No program can protect a password typed into a computer that
+is already owned. Other programs in your desktop session can also read what the program shows, through
+screen capture or through accessibility interfaces for visible text such as seed words while they are
+displayed. Masked password boxes are the exception. They accept input from assistive tools but never hand
+their text out.
+
+## Files on disk
+
+### What is stored, and what is in plain text
+
+Besides the encrypted vault, Xrypt writes two plaintext items under `%APPDATA%\Xrypt\` (`~/.config/Xrypt/` on
+Linux, `~/Library/Application Support/Xrypt/` on macOS). `settings.json` holds the monero-wallet-rpc and tor
+paths and the hashes they were chosen with, the default node and network, refresh and auto-lock intervals,
+the Tor or proxy choice, whether amounts are hidden, and the window size. `logs/` holds high-level events and
+error types. Neither contains a secret (no seeds, passwords, keys or RPC credentials) or anything that tells
+one profile from the other, so they are not encrypted.
+
+While a wallet is open, a private `xrypt_*` folder in the temporary directory holds wallet-rpc's restored
+wallet, its log and its ring database. It is shredded at lock and swept at the next start after a crash. The
+sweep ends a backend left behind and shreds the folder only when the program that made it is gone. Each
+folder records that program's process and its start time, so another program using the same folder at the
+same time (a copy in a second user session, another tool built on the library) is never mistaken for a
+crash.
+
+A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk.
+
+### When settings.json cannot be read
+
+A file that is missing beside a vault, that holds no valid JSON or the literal `null`, or that another program
+holds open for longer than a few tries, is not read as "no choices", because the program cannot know whether
+Tor or a proxy was chosen. It starts with defaults for what it could not read, sends nothing to a node (the
+wallets stay waiting), and keeps the choices that decide where traffic goes and what runs (Tor, the proxy, the
+node, the programs and their hashes) as the file has them until you open Settings, check the choices and save.
+One value of the wrong type (a quoted `"false"`) loses that value only. The notice and Settings name what was
+lost, and a damaged file is kept next to the original as `settings.json.bad`.
+
+Meanwhile the program still saves what says nothing about routes or programs: the way back from Enhanced
+Security (`--no-enhanced-security`), the browsers connected to the Browser link and the ones allowed or refused,
+the window's size and position, and hidden balances. It writes them into what the file already says (a
+missing or damaged file starts from nothing) and adds a `ReviewPending` line that keeps the next start closed
+as well, until a save from Settings removes it. A file that still cannot be read when the program wants to
+save is not written over at all, and the log says the change was not saved. If the program is updated
+while a vault has no `settings.json` beside it (the program was never closed cleanly), remote nodes stay blocked
+until Settings are opened and saved once.
+
+### File permissions on Linux and macOS
+
+The data folder is `0700`, and everything the program writes in it (vault, settings, logs, kept vault copies)
+is `0600`, whatever the umask. An existing data folder is tightened at startup. A link is never followed to
+change a mode, so a data folder that is a link to a folder of your own keeps the mode you gave that folder.
+Vault exports, seed backups and history exports are also written `0600` when the save dialog returns a local
+path. Without this, a umask of `022` (the common default) would leave the vault and any seed backup readable
+by every account on the computer. On Windows the per-user profile access lists on `%APPDATA%` give the same
+protection, and the program changes nothing there.
+
+### Secure deletion on SSDs
+
+The temporary-file shredder overwrites bytes before deleting, and every write of `wallets.dat` and `wallets.cache`
+overwrites the version it replaces. On Linux and macOS that takes a file system with hard links. On a FAT or
+exFAT drive, or a network share without them, the version replaced is left in free space.
+
+The overwrite happens only when the replaced version has no other name. A copy of the vault made as a hard
+link (`ln`, `cp -al`, `mklink /H`) is the same blocks under a second name, so it is left as it was and only
+the program's own name for the replaced version is removed. Such a copy therefore still holds the version it
+was made of after a save and after a duress wipe, like a backup exported elsewhere. Keep backups as real
+copies (Settings, Export backup), and keep none you would not want found. Where the number of names cannot be
+read (Linux or macOS with no `stat` in `/usr/bin` or `/bin`), the replaced version is overwritten through its
+name, hard-linked copy included, because the duress wipe depends on that overwrite.
+
+On SSDs with wear leveling, on copy-on-write or journaling file systems, and in volume snapshots (Windows
+shadow copies, backups), the original blocks may physically remain. Treat shredding as best-effort, not a
+guarantee, and use full-disk encryption underneath the program for strong guarantees.
+
+Every successful unlock rewrites the whole of `wallets.dat`, because a duress unlock must write, so a normal
+one writes too and the two look alike on disk. On an SSD each unlock can therefore leave one more old copy of
+the file in flash. Those copies hold the same two password-protected slots, so a guesser gains nothing from
+having many, but the real slot's old ciphertext can survive a duress wipe there even though the file itself
+then holds noise. What survives is exactly what a stolen copy of the file is, protected by Argon2id and the
+password and by nothing else.
+
+## Locking
+
+By default the wallet locks when Windows locks the session (Win+L, a screen saver that locks, switching user)
+or goes to sleep, as well as after the idle time set in Settings. A sleeping laptop keeps its memory powered,
+and locking stops the backends and zeroes the vault's key first.
+
+Windows does not wait for work a handler leaves for later once the computer is told to sleep. On sleep (and
+hibernation) the program therefore ends every backend process it has running (the open wallets, wallets still
+opening, and the short-lived ones that the add-wallet, create and restore screens start, which can hold a
+seed, even with no vault open), writes the profile to the vault once more so that nothing done just before
+sleep is lost (a subaddress handed out, a label), and zeroes the vault's key, all before it answers Windows.
+Only then does it shred the session files. The last write gets about a second. If it has not finished by then,
+Windows is answered anyway. The key is zeroed the moment the write ends, and the vault file is replaced whole
+or not at all, so a change that missed the write is lost rather than half written. A subaddress handed out in
+that last second could be handed out again after the next unlock, if its record was the one that missed.
+
+A password being checked or changed does not hold that write up, because its key derivation runs outside the
+vault's lock. The exception is the last step of a password change made with *Remember sync progress* on, which
+seals the kept sync progress again under the new key (up to 128 MiB) while it holds the lock. A sleep that
+comes during that step waits for it, and Windows can be answered before the key is zeroed.
+
+A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
+30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
+and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock. Sleep
+does not wait, and the backends are ended first. The sync progress that *Remember sync progress* would have kept is
+not saved for such a lock, and those wallets scan again from their restore height at the next unlock. A session
+lock (Win+L) keeps the computer running, so it takes the full lock, sync progress included.
+
+Sleep is detected in two ways, the window's power message and a suspend and resume registration with Windows
+(a computer in Modern Standby may not send the first). Whether every kind of Modern Standby hardware delivers
+either one has not been measured, and the idle lock still applies if neither arrives. If Windows refuses a
+registration, the program tries once more, then says so with a notice and in Settings, naming which one is
+missing (the session lock or the sleep). The setting still works for the other one, and it is unavailable only
+when Windows refuses both. It can be turned off in Settings, Security. On other systems only the idle time
+applies.
+
+## Downloads and releases
+
+### The monero-wallet-rpc installer
+
+Bringing your own monero-wallet-rpc, downloaded and verified yourself, remains the recommendation, because then
+you, not this program, decide what to trust. For everyone else, *Download & install* (on the startup screen and
+in Settings) does what a careful person does by hand, and installs nothing unless every step succeeds.
+
+1. It fetches `https://www.getmonero.org/downloads/hashes.txt` and checks its OpenPGP signature against
+   binaryFate's key, which ships inside the program (Monero's own `utils/gpg_keys/binaryfate.asc`) and is
+   accepted only for the pinned fingerprints `81AC 591F E9C4 B65C 5806 AFC3 F0AF 4D46 2A0B DF92` (primary
+   key) and `AD56 4CDA 8F16 65AC E78B 5DFD 2593 838E ABB1 F655` (signing subkey). The verifier is
+   deliberately narrow (version 4 RSA, canonical-text signatures, SHA-256 and SHA-512) and refuses anything
+   else, including text outside the signed block.
+2. It downloads the official CLI archive for this computer from `downloads.getmonero.org` and requires its
+   SHA-256 to be the signed one.
+3. It extracts only `monero-wallet-rpc`, runs it once with `--version` (after the checks, never before), and
+   installs it in your user profile (`%LOCALAPPDATA%\Xrypt\monero-cli` on Windows,
+   `~/.local/share/Xrypt/monero-cli` on Linux). It replaces an older copy, but never a newer one already on
+   disk, and never installs a release older than the built-in minimum (`WalletRpcInstaller.MinimumVersion`).
+   The signature must carry a creation time. One dated more than a day ahead of this computer's clock, before
+   its key was made, or past its own or its key's expiry is refused. An older list that is validly signed is
+   still accepted; the minimum version above keeps that from installing an old release.
+
+This trusts the copy of binaryFate's key in the Xrypt release you are running (check that release against its
+`SHA256SUMS`) and that key itself. A build signed with it is accepted, and one that is not signed with it is
+refused. getmonero.org sees your IP address unless the built-in Tor is on or your own SOCKS proxy is set in
+Settings, in which case the download goes through it.
+
+When the pinned key's signature checks out but this computer's clock puts it outside its validity, the message
+says what the clock says and what to do. A co-signature in a format Xrypt does not read is passed over when the
+pinned key's signature verifies. An install in a folder another account can change is refused with what to do:
+make that folder changeable by you alone, or reinstall from Settings.
+
+### The Tor installer
+
+*Download & install* in the Tor panel (Settings, Network & privacy, with "Built-in Tor" chosen) works like the
+monero-wallet-rpc installer and installs nothing unless every step succeeds.
+
+1. It asks Tor Project's update channel (`aus1.torproject.org`) which Tor Browser release is current. That
+   answer is not signed, so it is used only to pick a folder. It must be a plain version number (no letters,
+   no slashes), not older than the built-in minimum (`TorInstaller.MinimumVersion`, 15.0), and not older than
+   a Tor already installed.
+2. It fetches that release's `sha256sums-signed-build.txt` and its detached signature from
+   `dist.torproject.org`, and checks the signature against the Tor Browser Developers key, which ships inside
+   the program (exported unchanged from Tor Project's own WKD). Only the current signing subkey
+   `022D A248 432D 2A0E 0F54 E65E 316C 1FAC D62D 07D9` is trusted, not the primary key
+   `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` (certification only) and not older subkeys. The unit
+   tests verify a real published list and signature with this key. When Tor Project rotates to a new subkey
+   (this one expires on 2028-11-28), installs fail with "no valid signature" until an update of Xrypt pins the
+   new one. Refusing is the safe failure.
+3. It downloads the Tor Expert Bundle for this computer and requires its SHA-256 to be the signed one. The file
+   names in the signed list carry the version, so a list from another release cannot vouch for this download.
+4. It unpacks only what tor needs (the binary, its libraries on Linux and macOS, and the GeoIP files), never
+   using a path from inside the archive to decide where to write, runs it once with `--version`, and installs
+   it in your user profile (`%LOCALAPPDATA%\Xrypt\tor` on Windows, `~/.local/share/Xrypt/tor` on Linux).
+
+Tor cannot download itself, so this download goes directly to torproject.org (or through your own SOCKS proxy,
+if one is set instead). Tor Project and anyone watching the connection can see that this computer downloaded
+Tor. Settings can also point at a tor you installed yourself.
+
+### Where a release comes from
+
+The release workflow builds only from a commit on the default branch, with the one .NET SDK that `global.json`
+names, and holds the runtime and apphost packs it embeds to the hashes committed in
+`tools/runtime-packs.sha512`, which no lock file can describe. The pack check hashes each downloaded package
+itself, and NuGet's checksum beside it must agree. The files a release carries have a build attestation:
+`gh attestation verify <file> --repo <owner>/<repo>` says which workflow, commit and run made a file, which a
+`SHA256SUMS` made in the same run cannot. The binaries and installers are unsigned. The Linux and macOS
+archives are packed with root as the owner, so extracting them with `sudo` gives no local account the program.
+
+## Network and Tor
+
+### Built-in Tor
+
+With "Built-in Tor" chosen, Xrypt runs its own `tor` as a child process. It is a client only (no relay, no
+control port), listening as a SOCKS proxy on a random loopback port, with its own data directory
+(`%LOCALAPPDATA%\Xrypt\tor-data` on Windows, `~/.local/share/Xrypt/tor-data` on Linux, kept between runs so it
+does not fetch the whole consensus at every start), and every system torrc is ignored. It starts with the
+program, is tied to the program's lifetime (a kill-on-close job object on Windows, and Tor's own
+`__OwningControllerProcess` everywhere), and stops when the program exits.
+
+A new install (no settings file and no vault) starts with "Built-in Tor" chosen. The first-run screens offer
+Direct as the other choice and save the choice at once. An existing settings file is never changed, and one
+that does not state a route reads as Direct. The route is offered only while there is no vault. After that it
+changes in Settings, behind the password. On a new install the startup setup card and Set up your vault also
+offer the Tor installer, and say that this one download goes directly to torproject.org, since Tor cannot
+download itself.
+
+What goes through it is each wallet backend's node traffic (`monero-wallet-rpc --proxy`), the program's own
+node checks (sync height, node tests) and the monero-wallet-rpc download. It fails closed. While Tor is chosen
+but not connected, wallets wait ("Tor is connecting"), node checks are skipped, and nothing falls back to a
+direct connection. A wallet started through Tor keeps that route until it is opened again, and if Tor stops,
+its traffic stops with it.
+
+Between Tor's runs (stopped, switched off, restarting, crashed) the program listens on Tor's ports itself and
+closes every connection at once, so no other program on this computer can take a port and receive a wallet's
+node traffic, and the program's own node checks wait for Tor as the backend does. Two moments remain: right
+after tor exits, before the program holds its ports, and the hand-over of the ports to a new tor during a
+restart, where a program that binds a port first also makes Tor fail to start. If the program then finds a
+program of another account on this computer listening on one of the ports, it locks the open profile when a
+wallet sends through Tor. Its backend stops, and the next unlock starts the wallets through Tor again once Tor
+runs.
+
+The wallet screen says which route a wallet uses (TOR, PROXY, DIRECT or LOCAL NODE). Changing a wallet's node
+(Manage) keeps that true. A node reached the other way (a remote node for a wallet opened on a node on this
+computer, which has no proxy, or the reverse) restarts the wallet's backend for it instead of switching it
+live, where monero-wallet-rpc would reach the remote node directly and the program's own node checks would too.
+
+### What never goes through Tor
+
+The seed, the private keys and the wallet file's password reach monero-wallet-rpc over `127.0.0.1` only. The
+node gets what any Monero wallet asks a node for: blocks, outputs to mix with, and the transactions the wallet
+sends. The integration tests check this byte for byte. A stand-in proxy keeps everything that crosses it while
+a seed is made, a wallet restored and synced, and a payment sent, and the test fails if any three seed words in
+a row, either private key (as text or as bytes) or the wallet file's password appear in it, or if any
+connection goes anywhere but the wallet's node. A node given by name (an `.onion` address, for example) is
+handed to Tor to resolve and never resolved on this computer, so the local DNS server does not learn which
+node is used. The same tests check that monero-wallet-rpc and the program's own node checks both pass the name
+on.
+
+Two exceptions are deliberate. A node on this computer (`127.0.0.1`, `localhost`) is reached directly, because
+Tor refuses loopback destinations and that traffic never leaves the computer. The same holds with your own
+SOCKS proxy. The Tor download itself is the other exception, as described above. The node *Test* button in
+Settings takes the route of the choices on screen by the same rule, and tests nothing while your own proxy is
+chosen and none is typed.
+
+### Each wallet on circuits of its own
+
+The built-in Tor listens on eight more SOCKS ports, and each wallet that opens takes the next one in turn, for
+its backend and for the program's checks of its node. Tor never puts streams that arrived on different ports on
+one circuit, so up to eight wallets open at once reach their nodes from different Tor exits (or different paths
+to an `.onion` node), and a wallet opened again (after a lock, or under the other password) takes another port
+and new circuits. The program's own checks of each node come at intervals that vary by up to a quarter either
+way, so wallets opened together do not ask in step. Your own SOCKS proxy is one port, so wallets behind it can
+share circuits.
+
+### What Tor does not hide
+
+The node still sees which blocks the wallet asks for and the transactions it broadcasts, though not the IP
+address. monero-wallet-rpc's own sync runs every 20 seconds, as in every Monero wallet, so wallets unlocked
+together on one node can still be linked by when they start. Tor's presence (the install and its data folder)
+is visible on this computer.
+
+### Several wallets on one remote node
+
+Each open wallet runs its own monero-wallet-rpc and syncs on its own (the one on screen every few seconds, the
+others once a minute). A node you do not run sees all of them asking from the same IP address at the same
+times and can reasonably guess that they belong to one person. If your wallets must not be linked, use your own
+node, or route the connection over Tor (the built-in Tor, or your own SOCKS proxy, in Settings). The built-in
+Tor gives each wallet circuits of its own. Wallets start syncing only once they are opened after an unlock.
+
+## Nodes
+
+### Choosing a node
+
+A remote or public node can see which blocks the wallet asks about and the timing and origin of its broadcast
+transactions. For the most privacy, run your own `monerod`, or route the node connection over Tor (the built-in
+Tor or your own SOCKS proxy). Otherwise Xrypt passes the node address straight to `monero-wallet-rpc`.
+
+### Whose node a node on this computer is
+
+A node on this computer counts as your own only when every program listening on its port (on a loopback address
+or on all addresses) runs under your account (Linux, Windows, macOS). Only your own node is wallet-rpc's trusted node, at launch and after a node switch, is offered
+*Check spent outputs again* (which hands the node every key image of the wallet), and is taken as your private test
+chain when it says it is one (a Regtest label, and wallet-rpc's fork check off). Another account on this
+computer can listen on a node's port while your monerod is not running and answer in its place, and without
+this check such a listener would get all three. Left to itself, wallet-rpc trusts any node on a loopback
+address, so it is started with `--untrusted-daemon` for every node that is not your own. A node another account runs (a monerod system service, for example) is still
+reached directly, and is treated like a remote node for these purposes.
+
+### One reading of a node address
+
+The address goes to monero-wallet-rpc as typed, and its parser takes as the host whatever follows `://` up to
+the first `:` or `/`, while the program decides by the URI rules whether a node is on this computer (direct,
+trusted, offered *Check spent outputs again*). Without a shared reading,
+`http://node.example:18081@127.0.0.1:18081` would be a local node to the program and `node.example` to
+wallet-rpc, which means no Tor and a remote node trusted with every key image. An address is therefore refused
+unless both read the same host. It may hold no user name or `@`, backslash, query, fragment, `%` escape, white
+space, control or non-ASCII character, and brackets only around one IPv6 host right after `://` (wallet-rpc
+first tries an IPv6 reading that takes a later `://[`, and the host up to the last `]`). A stored address that
+breaks the rule stops the wallet from opening until its node is changed (Manage). The program's own node checks
+follow no redirect and read at most 64 KiB, and what a node says in an error is cleaned before it is shown.
+
+### Encryption to the node
+
+An `http://` node address is unencrypted, so anyone on the network path sees, and can alter, the wallet's
+traffic with that node. The built-in presets are all `http://`. For an `https://` address the program starts
+monero-wallet-rpc with `--daemon-ssl enabled --daemon-ssl-allow-any-cert` (and asks for the same when a
+wallet's node is switched), so the connection must be TLS and never plain HTTP. Without that, wallet-rpc's
+default would fall back to plain HTTP if the TLS handshake failed, and an attacker on the path could quietly
+remove the encryption. The node's certificate is not verified. monero-wallet-rpc (v0.18.4) refuses
+`--daemon-ssl enabled` with only system certificate authorities, and its CA-file option does not check the
+host name, so it cannot verify an `https://` node the way a browser does (its default accepts an unverified
+certificate too, with a log warning). This keeps the traffic encrypted against someone listening, but someone
+who can intercept the connection can still impersonate the node. Pinning the node's certificate fingerprint
+would close that and is not offered yet. A `.onion` node reached through Tor (the built-in Tor, or your own
+SOCKS proxy) is encrypted and authenticated by Tor itself.
+
+Through Tor or a proxy, monero-wallet-rpc refuses to open or create a wallet for any node it cannot verify
+(anything but an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`. The
+program passes that flag with `--proxy`, so for a clearnet node the certificate is not checked there either (as
+in wallet-rpc's default). Tor hides the IP address from the node, but an `http://` node's traffic is readable
+between the exit relay and the node, and nothing proves that a clearnet node is the one you meant. Use an
+`.onion` node, or your own, for that.
+
+### The height a new seed starts from
+
+A node also supplies the chain height a new seed starts scanning from. A height above the block that holds a
+payment would hide that payment until the wallet is restored with an earlier height, so the program never
+accepts more than the clock-based estimate that monero's own wallet uses
+(`wallet2::get_approximate_blockchain_height`), minus a one-day margin. A node can still lie in many other ways
+(balances, history, fees), and a node you do not run is trusted for all of them.
+
+### Backup nodes
+
+Each wallet can keep up to four backup nodes. They are chosen by you (nothing is fetched from anywhere), tested
+through the wallet's route before they are added, and refused when the node says it is on another network.
+When the program's checks of the wallet's node fail for about a minute (at least twice), the wallet asks its
+backups in order and moves to the first one that answers on its network, is not still syncing and is not far
+behind, by the same path as *Switch to this node*, so a node reached another way restarts the backend.
+
+- It never moves while a payment is being confirmed, sent or relayed.
+- A route that is down (Tor not connected) does not count against the node.
+- A wallet on your own local node is never moved automatically.
+- When no backup answers, the wallet keeps its node and tries the backups again after about five minutes.
+- The list goes round in its own order, so a node that failed is tried again only after the others.
+
+A move re-seals that profile's slot like any change of node. The list is sealed with the wallet and written in
+every slot (empty when there are none), and the log records nothing about it.
+
+## Price rates
+
+Price rates are off by default. With *Price rates* on (Settings, Network & privacy) and a service chosen, Xrypt
+asks that one service for the price of XMR about every 5 minutes (a wait of 225 to 375 seconds, measured on a
+clock that changing the computer's clock cannot move), only while a wallet is open and on screen, so a locked
+program asks nothing. The request is a `GET` over https to a fixed host and path, with no key and no way to
+enter another address: CoinGecko `api.coingecko.com/api/v3/simple/price` (asked once for USD, CAD, EUR and
+GBP), Coinpaprika `api.coinpaprika.com/v1/tickers/xmr-monero`, or Kraken `api.kraken.com/0/public/Ticker`. The
+last two are asked for the chosen currency (Kraken quotes USD and EUR only). The request takes the same route as
+the wallet's other traffic (the built-in Tor or your own SOCKS proxy), and with the Direct route it is not sent
+at all. It uses the same client as the node checks (the system proxy is ignored), follows no redirect, is cut off after 10 seconds and 32 KiB, and
+anything that is not exactly the documented answer is ignored.
+
+The service learns the route's exit address, the 5-minute rhythm and, for Coinpaprika and Kraken, which currency
+was chosen. It does not learn the wallet, the balance or any address, and the same holds for a decoy, which is
+shown and asked exactly like a real wallet. The figure is an estimate, is shown for Mainnet wallets only, is
+hidden with the balance, and is never used for a payment. A failed request keeps the last good figure with its
+age, and a figure older than an hour is not shown.
+
+## Swapped and lookalike addresses
+
+Some malware and scams go after the address rather than the wallet.
+
+### Clipboard swapping
+
+A clipper watches the clipboard and, the moment an address is copied, puts its own in place, so the address
+pasted into a chat or a payer's wallet is the attacker's. For four seconds after an address (or a payment link)
+is copied from Xrypt, the program reads the clipboard ten times a second. A different address in its place is
+cleared away, and a warning stays on screen until it is dismissed. The "copied, the clipboard clears in 30 s"
+message that was showing goes at once, so it cannot contradict the warning.
+
+- Copied addresses are kept out of the Windows clipboard history and cloud clipboard, and cleared after 30
+  seconds if they are still there.
+- The Browser link's *Copy* button asks the program to do the copy (only for an address the program gave
+  that browser since the unlock), so it gets the same protection. The extension does not write the clipboard
+  itself.
+- The watch keeps looking for the whole four seconds. A clipboard read that fails, or an empty clipboard, does
+  not end it, so a clipper that empties the clipboard first is still caught when it writes its address.
+- A clear that failed is remembered and tried again at the next lock, exit or timer.
+- The seed, its offset, the view and spend keys and a decoy's seed are shown as plain text that cannot be
+  selected, since a selection copy would bypass all of this. The view key has its own copy button.
+
+What happens to an address copied from another program (a web page, an email) before it is pasted into Send is
+out of Xrypt's sight. The next check covers that case.
+
+### Lookalike addresses
+
+Address poisoning, and clippers that grind addresses to resemble yours, rely on people checking only the first
+and last few characters. The Send form and the confirmation call out an address that begins and ends with the
+same three characters as a contact's, one of this wallet's addresses, or one paid before, without being it.
+
+- "This wallet's addresses" and "paid before" cover every account of the wallet, not only the one on screen,
+  and are kept across a switch of account (the other accounts are read again every couple of minutes).
+- A payment cannot be reviewed until the account's addresses have been read once after an unlock or a switch.
+- Every recipient that looks like a known address is named on the confirmation, and *Send now* looks once more,
+  so a lookalike that only became known after the review stops the click once (and holds the button again).
+- Two unrelated addresses share both ends by chance about once in a hundred million.
+- Paying a lookalike once does not make it trusted. Only contacts and this wallet's own addresses count as known.
+- On the Send form and in the review, the warning sets the address beside the known one (a recipient's at its
+  own row, or under its own heading), with the characters that differ in bold and underlined (not by color
+  alone), and the first and last six characters of every recipient are set apart in the form and in the review.
+
+Neither check stops malware that changes what Xrypt itself shows, or a lookalike of an address Xrypt has never
+seen. Compare the whole address when it matters.
+
+## Coin control
+
+### Frozen coins
+
+The Coins tab lists the selected account's unspent outputs (each payment received is one), with the label of
+the address each arrived at. Freezing a coin (monero-wallet-rpc's `freeze`) makes the wallet leave it out of
+every transaction, Send max included, until it is unfrozen. This matters even with Monero's ring signatures,
+because a transaction that spends several of your coins together tells its recipient, and anyone they share it
+with, that those coins belong to one person. Freezing a coin received from an exchange, for example, keeps it
+out of an everyday payment.
+
+The wallet file that holds wallet-rpc's own frozen flags is restored from the seed at every unlock and shredded
+at lock, so the frozen list lives in the vault (`"frozen"`, key images only). Every slot carries that field,
+empty or not, so it does not tell a real profile from a decoy. After an unlock, a coin is frozen again as soon
+as the scan finds it, and every send applies the list again right before the transaction is built.
+
+A coin the scan has not found yet cannot be frozen, because wallet-rpc does not know it. While any listed coin is
+not frozen in the running wallet and the scan has not caught up, a payment waits with a message instead of being
+built. The freeze and the build run under the refresh gate with wallet-rpc's own timed refresh off for those
+moments (turned on again straight after), so the scan cannot find a coin between them. A coin the wallet never
+finds (spent, or not this wallet's) does not hold payments up once the scan has caught up. A watch-only wallet
+cannot freeze, because computing a key image needs the spend key.
+
+### Choosing coins
+
+In a send you can tick the coins a payment may spend. Every other coin of the account is frozen in wallet-rpc
+for the build and thawed straight after, under the coin-control gate with the wallet's own refresh paused, and
+the vault's frozen list is never touched. What wallet-rpc built is checked against your choice by the key images
+it says it spends, so a payment that strays is thrown away before the review. A freeze left by a crash or a lock
+is undone by the reconcile that handles kept files. The review names each coin by the label of the address it
+came in at and says, as a guess (Monero's rings hide the real inputs), when coins from addresses with different
+labels would be spent together. The coins are read the same way for every wallet and profile.
+
+### Restore height
+
+Lowering the restore height scans again from the seed. Raising it first says what it hides, and is capped at
+what Xrypt can confirm the chain has reached. The new height is sealed with a new password for the wallet's own
+files, so files kept from the old scan never resume it. A change is refused while a payment waits to be checked
+or while the wallet is starting.
+
+## Remember sync progress
+
+Settings, Security, *Remember sync progress between unlocks* is off by default. Without it nothing of a wallet but
+its seed (or keys) and restore height outlives a lock, so every unlock scans again from that height. With it on,
+each open wallet's monero-wallet-rpc files are taken as the vault locks: its keys file (encrypted by wallet-rpc
+under the wallet's own random password) and its wallet file (the scan, the coins, the history). They are kept in
+`wallets.cache` beside the vault, and the next unlock opens them, so the wallet continues where it stopped.
+
+- **Built like the vault.** `wallets.cache` is always 128 MiB, in two parts of 64 MiB, one per vault slot, whatever
+  they hold. A password's part is sealed with AES-256-GCM under keys derived (HKDF-SHA256) from that slot's key,
+  so only that password reads it. A part nobody wrote is random bytes, which a sealed part cannot be told from.
+  Every lock with the setting on (also one that opened no wallet, which carries on what was kept before)
+  rewrites the whole file through a temporary copy, with its own part sealed afresh and the other copied byte
+  for byte. To someone with no password, the file shows neither whether there is a second password nor how many
+  wallets each holds.
+- **What it shows.** Whoever opens a wallet with its password, the duress one included, can see how far that
+  wallet had synced when its password was last used, and so roughly when that was. A decoy kept months behind
+  shows it. Whoever holds a password can also tell whether its own part opens. A `wallets.cache` whose part does not
+  open for the duress password was written by the other password (the setting was turned on while the main
+  profile was open, and the decoy has not been opened with it on since), and one written after the decoy's last
+  scan shows that another profile locked later. A profile opened once with the setting on leaves a part its
+  password reads. If you rely on the duress password, open the decoy now and then, or leave this off. As with the
+  vault, copies of `wallets.cache` taken at different times show which part changed.
+- **Wipe-on-duress** makes the wiped profile's part unreadable, because its keys came from the slot that was
+  wiped. Its bytes stay until the file is next written (the decoy's next lock with the setting on), which
+  replaces them with fresh random bytes instead of copying them on, and overwrites the version it replaces. Until
+  then they look as random as before.
+- **Checks.** Kept files are used only for the wallet they were taken from. Each is bound to the wallet's
+  secrets (an HMAC under the part's own key), and the wallet that opens must have the main address recorded with
+  them, as well as the wallet's own. Otherwise, or when files from another wallet-rpc version do not open, the
+  wallet is restored and scans again.
+- **Removing a wallet** seals its profile's part again without it at once, so its kept history does not stay
+  readable with that password.
+- **Room.** A synced mainnet wallet file is about 15 to 30 MB (wallet-rpc keeps every block hash since its newest
+  built-in checkpoint), so a part holds two to five mainnet wallets. The wallet on screen at the lock goes first,
+  and one that does not fit is left out and scans again.
+- **Lock and password.** A lock waits up to 20 s for a scan step in progress before it takes a wallet's files,
+  and after that the wallet is not kept this time. Changing a password, from an open wallet or from the
+  unlock screen, seals its part again under the new key. Turning the setting off
+  overwrites the file and then deletes it (see [Secure deletion on SSDs](#secure-deletion-on-ssds)).
+
+## Secure wallet
+
+A secure wallet (Add wallet, or Manage, Accounts) is a separate wallet made from the open wallet's seed and a
+passphrase typed at each open. It is meant for funds the vault password alone must not open, so a stolen vault,
+or a stolen seed, does not reach it without the passphrase.
+
+- **The passphrase is never stored.** It is typed into memory that can be zeroed, sent to wallet-rpc, and zeroed
+  after the first open. The vault, the sync cache, the settings and the log record nothing of the wallet, and the
+  Browser link cannot reach it. A typo opens another, empty wallet, and money sent there is lost.
+- **Nothing is kept by default.** Every open scans again from the height you type. Labels, accounts, frozen coins
+  and proofs last only for the session, and new addresses start again from the first subaddress.
+- **Its files can optionally be kept** in a folder you choose, under a name you type. The wallet files' password
+  is derived from the passphrase with Argon2id (at vault strength, salted with the seed words and the network), so
+  the passphrase must be at least 12 characters. Network folders and Xrypt's own folders are refused. The files
+  are written back at close or lock. A failed write at close keeps the wallet open and offers *Close and
+  do not keep its files*, and a failure at a lock is reported only at the next unlock with the same password. Closing
+  is refused while a payment is being confirmed or sent, and asks once more when a payment may be unchecked.
+- **Copies Xrypt cannot wipe** are the HTTP write buffer, wallet-rpc's own memory, strings made while the
+  passphrase is shown, and a passphrase pasted or set through UI Automation.
+- **Restore height.** It cannot be changed while a secure wallet is open. Close the wallet and open it again with
+  the new height.
+
+## Seeds, passwords and exports
+
+**A stolen seed.** The 25 words are the wallet. Whoever reads them (from a photo, a backup file an information
+stealer finds, a paper copy) can spend from it anywhere, and nothing on this computer can stop that. A new wallet
+can be given a seed passphrase (Monero's seed offset) when it is created. The words then open it only together
+with the passphrase, and alone they open a different, empty wallet. The vault keeps both, so unlocking works as
+before. The backup file says that a passphrase is needed but does not contain it, and Manage, Show seed shows it
+beside the words. It protects the words, not the vault, since whoever unlocks the vault can see both. It cannot be
+recovered, so forgetting it loses the funds. A key tied to this computer (its TPM, Windows Hello) would do the
+same against a stolen seed but would also lose the funds with the computer, and Xrypt does not do that.
+
+**Weak passwords.** Argon2id raises the cost of each guess, but a short or common password can still be guessed
+offline by anyone with a copy of the vault. Use a long passphrase with high entropy. The program refuses the
+weakest passwords (common words, sequences, keyboard runs, repeats), but its estimator is a heuristic, not a full
+dictionary model (`zxcvbn` would be better).
+
+**What you export or share.** History CSV exports include transaction notes in plain text. A payment proof (a
+transaction key) proves one payment and nothing else. A reserve proof tells whoever checks it how much was proven
+(at least the amount given, or everything the wallet holds when no amount was given). A signed message proves
+control of the address. A watch-only wallet's private view key is sealed in the vault like a seed, and anyone
+holding it sees every payment the wallet receives.
+
+## Browser link
+
+The Chrome and Firefox extension ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md)) can ask the running
+program for its state, put a payment request in the Send tab and get a new receive address. It never holds a key,
+a seed, a password or a balance, and it stores nothing, so an information stealer that copies the browser profile
+gets nothing of the wallet. Payments are confirmed in the program, never in the browser.
+
+### The channel
+
+The Browser link is off until a browser is connected in Settings, and until then the program answers no browser
+request (`not-connected`). Its local channel is open whenever the program runs, because a second launch hands a
+clicked `monero:` link (or a request to show the window) to the running copy through it. Such a hand-off can only
+open a payment request for review or bring the window forward. It never reads the state or gets an address. The
+sender names itself ("chrome", "firefox" or "link"), and a program running as you can claim any of these, so this
+limits what an install that never used the Browser link exposes but does not authenticate anyone.
+
+The first time a connected browser's extension reaches the program, the program asks *A browser extension asks
+to connect*, naming the browser and the extension id, with Allow and Deny (Allow is held for a moment, like
+*Send now*). It remembers the answer until that browser is disconnected. This makes a first contact visible,
+including an unpacked copy carrying the same key (it has the same id, so the question looks the same, and if you
+did not just use the Browser link, deny it). It is not a secret that a program running as you could not get around,
+by talking to the channel as "link" (which can only open a payment request) or by pressing Allow for you while
+Enhanced Security is off.
+
+The extension reaches the program through the browser's native messaging (Xrypt's own executable, started by the
+browser only for the extension the host manifest names) and a local channel only your user account can open (a
+named pipe that also refuses connections from the network, or a Unix socket in a private folder). The browser
+starts the host only for the extension ids in its manifest (`allowed_origins`). The Chrome id comes from the
+public key in the extension's manifest, so it is not a secret. An extension loaded unpacked with that key copied
+gets the same id and can talk to the program, as can anything running as you, which can use the channel directly
+anyway. The check keeps other installed extensions out, not a deliberate copy. Once the Browser link is in the Chrome
+Web Store, a release will allow only the store's id.
+
+### What the browser gets
+
+The native host passes back only the fields each kind of reply has, after checking them. Replies carry the state
+(locked, unlocked, not set up, and whether an unlocked wallet is ready) and, when asked for and allowed, one new
+subaddress with its network. They never carry a wallet's name, balance or history, the program's version, or the
+network or kind of the wallet on screen. At most 6 payment requests, 5 new addresses, 10 *show*, 10 *copy*,
+3 pairing questions and 60 *status* requests a minute are accepted from each sender (Chrome, Firefox, a link).
+Links, which any program can send, do not use up a browser's allowance. A pairing question asked again while it
+shows changes nothing, so it neither raises the window nor restarts the hold on *Allow*. A `monero:` link
+hand-off gets one reply, `{"ok":true}`, whatever became of it (locked, a payment being confirmed, a watch-only
+wallet). The program tells the user the rest, so a program sending links cannot read which state the program is in
+or which kind of wallet is open. A browser gets the same refusal (*busy*) for a payment being confirmed and for a
+watch-only wallet.
+
+### Requests in the program
+
+A request's own words (a description, a recipient name) are cleaned of anything that changes how text reads (line
+breaks, right-to-left overrides, invisible characters) and shown in quotes after where the request came from. A
+quotation mark inside the words becomes a plain apostrophe, so it cannot close the program's quote. A request never
+replaces a payment being confirmed. One that would replace a form you filled, or a payment that may have gone out
+and needs checking, waits behind *Open it* instead. *Open it* also ignores clicks for a moment after it appears, or
+after another request replaces the held one, and takes no keyboard focus.
+
+*Review* and *Send now* ignore clicks for a moment after a request lands or the confirmation appears, and again
+whenever the window is activated (brought forward by a program, or clicked into). A click timed with another
+program raising the window therefore cannot land on *Send now*, *Review* (while an outside request fills the form),
+*Open it*, *Share address* or *Allow*. A second launch's activation signal brings the window forward at most every
+two seconds. The click that activates the window is ignored when it lands on one of these buttons. This is by
+design, because an activation starts the hold and the click that caused it is the one a program would time, so the
+first click into a window that was behind another may need repeating.
+
+Two things are not done. A guarded button does not require the pointer to rest on it before its click counts, and
+the hold does not start when a window that covers Xrypt without taking focus is removed (that removal raises no
+activation event, so only your own click into the window, or a program that raises it, starts the holds again). A
+same-user program that can raise the window and see your clicks can still try to steer them.
+
+A new receive address is made only after you press *Share address* in the program for that site. A request only
+asks. Like *Send now*, *Share address* ignores clicks for a moment after it appears, because the window comes
+forward with it, it takes a click and no key presses it, and with Enhanced Security on, input from another program
+is dropped. A program on the channel therefore cannot quietly add subaddresses to your vault. The address is
+announced across the top of the window with its start and end, at once (in place of the *Let in* notice, where
+only a warning already showing stays first, with the address next), and only while the wallet is on screen. The
+allowance is for one site (scheme, host and port, so an approval for https://shop.example does not serve
+http://shop.example:8443) and one address. It is labeled *Browser* unless *Name browser addresses after the site*
+is turned on in Settings, and with that off the vault does not record which sites got addresses.
+
+While the program is locked, the lock screen says only that a request waits, not where it came from, and a request
+waits at most 10 minutes. Notices built from the open profile (an address given to a site, a request that was not
+opened) are removed when it locks and again when the next profile opens, so neither the lock screen nor the next
+profile shows them. Notices about the program itself (its setup, the integrity check, the clipboard) stay.
+
+### Which profile is open
+
+Status does not say the network of the wallet on screen or whether it is watch-only. A new address still carries
+its network, so once an address has been given to the browser, a decoy on another network than the real wallet
+can be told apart. Keep them on the same network if that matters. The Browser link itself is visible: the installed
+extension, the native-host manifests (and, on Windows, their registry keys) and a registered `monero:` handler show
+that Xrypt is installed and used with a browser. None of them says whether a vault holds a hidden profile. They
+reveal the program, not the decoy.
+
+### Integrity check
+
+At every start, and when the window comes back to the front, the program checks that each browser connection it
+set up still leads to it, comparing the exact path it wrote, and that the program file there is still, byte for
+byte (SHA-256), the one that was running when the program started. A file replaced at the same path is reported
+too, so restart the program after an update. The file is read in full at every check, and a size and modification
+time that look unchanged are never taken for the same bytes. A connection that leads elsewhere says whether that
+program is an identical copy of Xrypt. Release builds are not Authenticode-signed, so there is no signature to
+compare, and a file that cannot be read is not reported (the check warns and never blocks). A connection repointed
+to another program (to stand in for Xrypt, for example to hand the browser its own "receive" address) brings up a
+warning naming that program, and one that was removed is reported once and then forgotten. On Windows the program
+also notices when another program created its channel before Xrypt started, and the native host passes the right
+to take the foreground only to a server that runs its own program file.
+
+A program running as you can still rewrite those registrations, talk to the channel itself (proposing payments you
+must still confirm, or asking for subaddresses you must still allow), or simply read your files and keystrokes. The
+Browser link adds nothing such a program could steal, but it can make the browser show an address of its own, by
+repointing a registration (the integrity check warns about that), by answering on the channel in Xrypt's place, or by
+editing an extension loaded unpacked. Xrypt announces every address it gives the browser with its first and last
+characters, so check that, or the Receive tab, before relying on an address the browser shows.
+
+### Which browser, which program
+
+What is allowed for Chrome does not serve Firefox, and the question names the browser that asked. Disconnecting a
+browser in Settings ends its questions on screen, and Allow on a question left over for a browser that is no longer
+connected records nothing. A connection whose manifest was changed beyond the program it names (another extension
+let in, another name or type) is reported as changed, never as a copy of Xrypt. A manifest that gives a key twice
+counts as changed, and a program file on a network share or a mapped network drive is never read for comparison. A
+connection that still leads to this Xrypt but was changed outside it is reported as such, and connecting the browser
+again in Settings restores it.
+
+### What the popup reads
+
+A link pasted into the popup is sent without a site. Only a link found on the page carries that page's address, and
+findings are shown only for the page that was actually read. Plain http pages count as being on this computer only
+for localhost, names under .localhost, 127.x.x.x and [::1], in the program and the popup alike. The popup leaves out
+text it cannot be sure a person sees: hidden or transparent elements, elements faded or filtered to almost nothing,
+clipped by any clip-path, cut off by their box, or fixed outside the window. It does not compare text color with the
+background, so text the same color as what is behind it is still offered. Check what the popup lists against the
+page.
+
+## Enhanced Security
+
+Settings, *Enhanced Security* (Windows, off by default). While it is on, the following applies.
+
+- **Screen capture.** The window is left out of screenshots, screen recordings, Windows Recall, and the screen
+  sharing and remote-viewing tools that capture the screen (`SetWindowDisplayAffinity` with
+  `WDA_EXCLUDEFROMCAPTURE`, the protection VeraCrypt uses; Windows before 10 2004 shows it black instead). When
+  Enhanced Security is on as Xrypt starts, menus and lists are drawn inside the window so they share its
+  protection. After turning it on in Settings, restart Xrypt for them to be covered. Windows' own file dialogs
+  (where to save a backup, for example) are separate windows and are not covered. A camera pointed at the screen
+  still sees it, and Microsoft documents this as content protection, not a security boundary.
+- **Input.** Only key presses and clicks that Windows reports as coming from a device (or from the system, or from
+  an accessibility program Windows trusts with UIAccess, such as its on-screen keyboard) act in Xrypt
+  (`GetCurrentInputMessageSource`). Input injected with `SendInput`, and fake window messages posted or sent by
+  another program (the way hidden-VNC malware drives a window), are dropped and logged once. Windows documents how
+  it labels sent messages but not posted ones, and Xrypt's tests check that injected ones are dropped. Text put into
+  a field without a key press (typed characters, pasted text sent as a window message) is refused too, unless
+  Windows says it came from a device or it follows a key press from a device within two seconds. A program cannot
+  press Enter or click. Mouse moves are not checked, but only moves from a device keep the wallet from locking
+  itself when you are away (pen hover counts as a move, so injected hover does not keep it open either).
+- **Accessibility.** The window answers no UI Automation or MSAA requests, so other programs can neither read its
+  text (addresses, balances, a seed being shown) nor press its buttons that way.
+- **Memory.** Xrypt and the monero-wallet-rpc it starts get an access list that stops other programs of your account
+  from opening them to read or write their memory or to start a thread in them, and from changing that list back
+  (an "OWNER RIGHTS" entry takes away the owner's implicit right to do so). It closes the common way in, not every
+  way. A program running as you can still get code into Xrypt without opening it (a window hook, or through one of
+  its threads), a program that opened Xrypt before the list was applied keeps its access, and programs running as an
+  administrator or with the debug privilege are not stopped at all. The published program also ignores
+  `DOTNET_STARTUP_HOOKS`, which any program can set for your account. The access list does not cover the .NET
+  runtime's own doors: the diagnostics port every .NET program opens (a named pipe through which any program of your
+  account may ask for a full dump of the process, or have a profiler DLL loaded into it) and the `DOTNET_` and
+  `CORECLR_` profiler variables a program can set for your account. Neither passes through the access list, and
+  `DOTNET_EnableDiagnostics=0` cannot be set from inside the program (it has to be in the environment before the
+  runtime starts). You can set it yourself, for your account, before starting Xrypt. The program does not set it.
+- **Hidden desktops.** Xrypt refuses to start (exit code 4, a line in the log) on a desktop other than the one you see
+  (`WinSta0\Default`), because hidden-VNC malware starts its programs on a desktop of its own.
+
+### Costs and the way back
+
+Screen readers, voice control, password-manager auto-type and remote-control tools cannot operate Xrypt while
+Enhanced Security is on. Turning it on asks for one click within the next 20 seconds. If the click does not get
+through (an input device Windows does not report as one), Enhanced Security turns itself off again, and it is kept
+on only once *Leave it on* is clicked. If Xrypt closes first, it starts without the setting and says so. If it stops
+accepting your input later (a remote-control tool, a software KVM or a key remapper, for example), Xrypt says so
+after a few ignored presses. Close Xrypt from the taskbar and start it once with `Xrypt.exe --no-enhanced-security`,
+or set `"EnhancedSecurity": false` in `settings.json` in Xrypt's data folder while it is closed. Uninstalling keeps
+the settings, so reinstalling does not turn it off. Turning it off applies at once to the window, while the memory
+protection stays until the program restarts. Turning it on reports which parts Windows refused, if any. A green
+border around the window shows that it is on.
+
+Turning it off in Settings takes a password of the vault: with a wallet open, the password that opened it, and from
+the lock screen, the one Settings took before they opened (either password, with the same wording for both). That
+check writes nothing, so a duress password typed there does not fire its wipe (unlocking with it still does). The
+ways back when your own input does not get through take no password: the automatic turn-off after 20 seconds
+without your click, `--no-enhanced-security`, and `settings.json`. With no vault yet, there is no password to ask
+for.
+
+### What it is not
+
+The setting lives in `settings.json`, which a program running as you can change before the program starts, so the
+password stops someone at the keyboard and not such a program. That program can also replace Xrypt's files
+(including the libraries .NET unpacks into the temporary folder when Xrypt starts), make Windows load its own code
+into Xrypt, read the vault file and log your password. A temporary folder that other accounts can write, such as
+`TEMP=C:\Temp`, lets one of them plant those libraries too, so keep the temporary folder in your profile. Such a
+program can also use the Browser link's channel to put a payment in the Send form, which is why every payment
+waits for your click on *Send now*. Enhanced Security takes away the easy ways common malware watches and drives a
+wallet. It cannot make an infected computer safe.
+
+## Before you trust it with real funds
+
+1. Have the cryptographic core and the duress logic audited independently.
+2. Test the full send and receive flow on stagenet first.
+3. Keep an offline backup of every 25-word seed. The vault is a convenience layer, and the seed is the source of
+   truth.
+4. Run the program on full-disk encryption.
+
+## Reporting a vulnerability
+
+Do not open a public issue for a security bug, because public disclosure before a fix puts every user at risk.
+
+Report it privately through a GitHub private security advisory on this repository (Security, Report a
+vulnerability). Include what you found, how to reproduce it, and the possible impact. There is no bug bounty, but
+credit is given, if you want it, once a fix is released. Allow a reasonable time for a fix before any public
+disclosure.
+
+The areas that matter most are the vault format and its use of Argon2id and AES-256-GCM, the two-slot duress design
+(whether the real slot can be told from the decoy, including by someone holding the duress password), the
+irreversible wipe-on-duress path, the local RPC authentication and port-ownership check, and how long seeds and
+passwords persist in process memory.

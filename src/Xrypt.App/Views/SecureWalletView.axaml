@@ -1,0 +1,230 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1080" d:DesignHeight="714"
+             x:Class="Xrypt.App.Views.SecureWalletView"
+             x:DataType="vm:SecureWalletViewModel">
+
+    <UserControl.Styles>
+        <!-- First use or later use, as selectable cards (the same cards as in Add a wallet) -->
+        <Style Selector="RadioButton.modeCard">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border x:Name="Card" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="12" Padding="14,12">
+                        <ContentPresenter Content="{TemplateBinding Content}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Setter Property="Background" Value="{DynamicResource InsetBg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="Margin" Value="5"/>
+        </Style>
+        <Style Selector="RadioButton.modeCard:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+        </Style>
+        <Style Selector="RadioButton.modeCard:checked">
+            <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <ScrollViewer>
+            <StackPanel MaxWidth="780" Margin="28,22,28,36" Spacing="16" HorizontalAlignment="Center">
+
+                <Grid ColumnDefinitions="Auto,14,*" app:Entrance.Rise="0">
+                    <Button Classes="ghost icon" VerticalAlignment="Center" AutomationProperties.AutomationId="Secure.Back" AutomationProperties.Name="Back"
+                            ToolTip.Tip="Return to the wallet" Command="{Binding CancelCommand}">
+                        <c:Icon Data="{StaticResource IconArrowUp}" RenderTransform="rotate(-90deg)"/>
+                    </Button>
+                    <StackPanel Grid.Column="2" Spacing="4">
+                        <TextBlock Text="Secure wallet" Classes="h1" TextWrapping="Wrap"/>
+                        <c:HelpNote AutomationProperties.AutomationId="Secure.Intro" Title="Secure wallet" Summary="A separate wallet. Xrypt stores nothing of it."
+                                    Detail="{Binding IntroText}"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- A wallet without seed words: stated plainly, and nothing more -->
+                <Border Classes="callout warning" app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Secure.NoSeed" IsVisible="{Binding CantMake}">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <c:Icon Data="{StaticResource IconKey}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                        <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" Text="{Binding NoSeedText}"/>
+                    </Grid>
+                </Border>
+
+                <StackPanel Spacing="16" IsVisible="{Binding CanMake}">
+                    <UniformGrid Columns="2" Margin="-5,0" app:Entrance.Rise="60" IsEnabled="{Binding !Busy}">
+                        <RadioButton Classes="modeCard" GroupName="SecureMode" AutomationProperties.AutomationId="Secure.FirstTime" AutomationProperties.Name="First use: pick its passphrase now and type it twice"
+                                     IsChecked="{Binding IsFirstTime}">
+                            <StackPanel Spacing="6">
+                                <c:Icon Data="{StaticResource IconPlus}" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="First use" FontWeight="SemiBold"/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Pick its passphrase now and type it twice"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Classes="modeCard" GroupName="SecureMode" AutomationProperties.AutomationId="Secure.Again" AutomationProperties.Name="Opened before: type its passphrase once, then compare its address with your note"
+                                     IsChecked="{Binding IsAgain}">
+                            <StackPanel Spacing="6">
+                                <c:Icon Data="{StaticResource IconKey}" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="Opened before" FontWeight="SemiBold"/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Type its passphrase once, then compare its address with your note"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </UniformGrid>
+
+                    <!-- Before anything opens: a typo means another, empty wallet -->
+                    <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Secure.TypoWarning">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                            <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
+                                       Text="Nothing is stored, so Xrypt cannot spot a typo: a passphrase typed another way opens a different, empty wallet, and funds sent to its addresses are lost unless the same typo is typed again. Without the exact passphrase nothing opens it again."/>
+                        </Grid>
+                    </Border>
+
+                    <!-- ============ Name and passphrase ============ -->
+                    <Border Classes="section" app:Entrance.Rise="120" IsEnabled="{Binding !Busy}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Spacing="7">
+                                <TextBlock Text="NAME" Classes="eyebrow"/>
+                                <TextBox MaxLength="40" AutomationProperties.AutomationId="Secure.Name" AutomationProperties.Name="Name for this session only" Text="{Binding Name}"/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Secure.Network" Text="{Binding NetworkText}"/>
+                            </StackPanel>
+                            <StackPanel Spacing="7">
+                                <TextBlock Text="PASSPHRASE" Classes="eyebrow"/>
+                                <Grid ColumnDefinitions="*,10,*">
+                                    <c:SecretTextBox Grid.Column="0" Classes="mono" PlaceholderText="Passphrase" PasswordChar="&#x25CF;"
+                                                     AutomationProperties.AutomationId="Secure.Passphrase" AutomationProperties.Name="Passphrase" Secret="{Binding Passphrase}">
+                                        <TextBox.InnerRightContent>
+                                            <c:RevealButton What="passphrase" AutomationProperties.AutomationId="Secure.Passphrase.Reveal"/>
+                                        </TextBox.InnerRightContent>
+                                    </c:SecretTextBox>
+                                    <c:SecretTextBox Grid.Column="2" Classes="mono" PlaceholderText="Repeat the passphrase" PasswordChar="&#x25CF;" IsVisible="{Binding IsFirstTime}"
+                                                     AutomationProperties.AutomationId="Secure.PassphraseConfirm" AutomationProperties.Name="Repeat the passphrase" Secret="{Binding PassphraseConfirm}">
+                                        <TextBox.InnerRightContent>
+                                            <c:RevealButton What="passphrase" AutomationProperties.AutomationId="Secure.PassphraseConfirm.Reveal"/>
+                                        </TextBox.InnerRightContent>
+                                    </c:SecretTextBox>
+                                </Grid>
+                                <c:HelpNote InfoId="Secure.Passphrase.Info" Title="the passphrase" Summary="Every character counts. Keep it apart from the seed words."
+                                            Detail="Each character matters, including spaces and capitals. Write it down separately from the seed words: whoever has both can open this wallet in any Monero wallet that accepts a seed passphrase."/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ============ Scan start ============ -->
+                    <Border Classes="section" IsEnabled="{Binding !Busy}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="SCAN FROM" Classes="eyebrow"/>
+                            <ComboBox AutomationProperties.AutomationId="Secure.RestoreMode" AutomationProperties.Name="Scan from" SelectedIndex="{Binding RestoreMode}" HorizontalAlignment="Stretch">
+                                <ComboBoxItem>Full history: finds every payment (safest, slowest)</ComboBoxItem>
+                                <ComboBoxItem>From a block height</ComboBoxItem>
+                                <ComboBoxItem IsVisible="{Binding IsFirstTime}">From now: a new wallet has no earlier payments</ComboBoxItem>
+                            </ComboBox>
+                            <TextBox Classes="mono" PlaceholderText="Height, for example 3150000" AutomationProperties.AutomationId="Secure.RestoreHeight" AutomationProperties.Name="Restore height"
+                                     Text="{Binding RestoreHeightText}" IsVisible="{Binding IsSpecificHeight}" HorizontalAlignment="Left" Width="280"/>
+                            <c:HelpNote InfoId="Secure.RestoreMode.Info" Title="Scan from" Summary="Not stored, so type it every time. Nothing earlier is found."
+                                        Detail="Xrypt does not store the height, so type it every time. Nothing before it is ever found, so choose one from before the first payment of the wallet."/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ============ Keep its files (off by default) ============ -->
+                    <Border Classes="section" IsEnabled="{Binding !Busy}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Keep the files of this wallet in a folder of your choice" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="When this is off, they are shredded when it closes, and it scans again every time."/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="Secure.KeepFiles"
+                                              AutomationProperties.Name="Keep the files of this wallet in a folder of your choice" IsChecked="{Binding KeepFiles}"/>
+                            </Grid>
+                            <StackPanel Spacing="10" IsVisible="{Binding KeepFiles}">
+                                <Grid ColumnDefinitions="*,10,Auto">
+                                    <TextBox Classes="mono" FontSize="12.5" PlaceholderText="Full path of the folder" AutomationProperties.AutomationId="Secure.Folder"
+                                             AutomationProperties.Name="Folder for its files" Text="{Binding KeepFolder}"/>
+                                    <Button Grid.Column="2" x:Name="ChooseFolderButton" AutomationProperties.AutomationId="Secure.ChooseFolder" AutomationProperties.Name="Pick a folder" Click="OnChooseFolder">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <c:Icon Data="{StaticResource IconFolder}" Width="16" Height="16"/>
+                                            <TextBlock Text="Pick a folder"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <c:HelpNote InfoId="Secure.Folder.Info" Title="the folder dialog" Summary="Typing the path leaves no trace. The folder dialog may."
+                                            Detail="The folder dialog of the system may remember a folder picked in it. Typing the path here leaves no such trace."/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Secure.KeptStatus" Foreground="{DynamicResource InfoBrush}"
+                                           Text="{Binding KeptStatus}" IsVisible="{Binding HasKeptStatus}"/>
+                                <Border Classes="callout warning" app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Secure.KeepWarning">
+                                    <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
+                                               Text="Its two files are stored there under the name above, so it resumes where it stopped. They open only with the passphrase, which remains the only way in. Anyone who finds the folder learns that a secure wallet exists, and with the seed of this vault could guess passphrases against it, so here the passphrase needs at least 12 characters, and longer is better. Losing the folder costs a rescan and the payment proofs stored in it, never the funds. Xrypt does not remember the folder, so pick it again every time."/>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="SecureErrorCallout" app:CloseButtons.Enabled="True" Classes="callout danger" AutomationProperties.AutomationId="Secure.ErrorCallout" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource DangerBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                            <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Secure.Error" AutomationProperties.LiveSetting="Assertive" Text="{Binding Error}" Foreground="{DynamicResource TextOnDanger}" TextWrapping="Wrap"/>
+                        </Grid>
+                    </Border>
+
+                    <Grid ColumnDefinitions="Auto,10,*">
+                        <Button Content="Cancel" MinHeight="48" Padding="22,0" VerticalContentAlignment="Center" AutomationProperties.AutomationId="Secure.Cancel" Command="{Binding CancelCommand}"/>
+                        <Button Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="48"
+                                AutomationProperties.AutomationId="Secure.Open" AutomationProperties.Name="Open secure wallet" Command="{Binding OpenCommand}" IsEnabled="{Binding !Busy}">
+                            <StackPanel Orientation="Horizontal" Spacing="9">
+                                <c:Icon Data="{StaticResource IconShield}" Width="17" Height="17"/>
+                                <TextBlock Text="Open secure wallet" FontSize="15"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Height="3" AutomationProperties.AutomationId="Secure.Busy" AutomationProperties.Name="Opening the secure wallet"/>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ===== Address confirmation (before it opens; Tab cycles through the sheet and never reaches the form under the scrim) ===== -->
+        <Border x:Name="ConfirmScrim" IsVisible="{Binding ShowConfirm}" Background="{DynamicResource Scrim}">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Border x:Name="ConfirmSheet" Classes="card solid" Width="560" Padding="28,26" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.AutomationId="Secure.ConfirmSheet" AutomationProperties.Name="Is this the right wallet?">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Is this the right wallet?" Classes="h2"/>
+                        <!-- Announced when the sheet opens: the beginning and end of the address, then what to do with them -->
+                        <TextBlock Classes="muted" TextWrapping="Wrap" AutomationProperties.AutomationId="Secure.ConfirmText" Text="{Binding ConfirmText}"
+                                   AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="{Binding ConfirmAnnouncement}"/>
+                    </StackPanel>
+                    <Border Classes="inset" Padding="14,12">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="ITS ADDRESS BEGINS AND ENDS WITH" Classes="eyebrow"/>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <SelectableTextBlock Classes="mono" FontSize="17" AutomationProperties.AutomationId="Secure.AddressStart" AutomationProperties.Name="Address begins with" Text="{Binding AddressStart}"/>
+                                <TextBlock Classes="mono" FontSize="17" Foreground="{DynamicResource TextTertiary}" Text="&#x2026;"/>
+                                <SelectableTextBlock Classes="mono" FontSize="17" AutomationProperties.AutomationId="Secure.AddressEnd" AutomationProperties.Name="Address ends with" Text="{Binding AddressEnd}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Secure.HeightNote" Text="{Binding HeightNote}" IsVisible="{Binding HasHeightNote}"/>
+                    <Grid ColumnDefinitions="*,10,*">
+                        <Button x:Name="ConfirmNo" Content="No, back" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" AutomationProperties.AutomationId="Secure.ConfirmNo"
+                                Command="{Binding CancelConfirmCommand}"/>
+                        <Button Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                AutomationProperties.AutomationId="Secure.ConfirmYes" AutomationProperties.Name="Yes, open it" Command="{Binding ConfirmOpenCommand}">
+                            <TextBlock Text="Yes, open it"/>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
+          </ScrollViewer>
+        </Border>
+    </Grid>
+</UserControl>

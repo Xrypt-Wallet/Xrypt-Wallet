@@ -1,0 +1,1133 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.WalletApp"
+             RequestedThemeVariant="Dark">
+
+    <Application.DataTemplates>
+        <local:ViewLocator />
+    </Application.DataTemplates>
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <!-- ================= Design tokens ================= A dark ground with blue light, clear glass panes with
+                 thin pale edges, and pill buttons that glow cyan on hover. Every view takes its colors, corners and
+                 type from here; add a token to both theme dictionaries instead of a literal in a view. -->
+            <!-- Colors come in two themes (Settings, Appearance). Dark is the look above; Light carries the bright
+                 startup field through the app, with the blue darkened and the status colors deepened until text on the
+                 light ground meets WCAG AA. Views use DynamicResource, so a switch reaches every screen at once. -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <Color x:Key="AppBgColor">#03070F</Color>
+                    <SolidColorBrush x:Key="AppBg" Color="#03070F" />
+                    <SolidColorBrush x:Key="TitleBarBg" Color="#B303070F" />
+                    <!-- Glass panes: a 5% pale layer over the backdrop (no backdrop blur; the contrast check measures
+                         every pane over the wisps as drawn). -->
+                    <SolidColorBrush x:Key="Surface" Color="#0DA0D2FF" />
+                    <!-- Glass buttons, chips and a hovered row: 3% glass on the pane -->
+                    <SolidColorBrush x:Key="SurfaceAlt" Color="#08A0D2FF" />
+                    <SolidColorBrush x:Key="SurfaceHover" Color="#293DA9FF" />
+                    <SolidColorBrush x:Key="SurfaceSolid" Color="#0A1A33" />
+                    <!-- A box inside a pane (details, the confirmation figures): a nearly clear outline, never a dark well -->
+                    <SolidColorBrush x:Key="InsetBg" Color="#0803070F" />
+                    <!-- Fields: the dark ground at 40% -->
+                    <SolidColorBrush x:Key="FieldBg" Color="#6603070F" />
+                    <SolidColorBrush x:Key="BorderSubtle" Color="#248FD3FF" />
+                    <SolidColorBrush x:Key="BorderStrong" Color="#4A8FD3FF" />
+                    <SolidColorBrush x:Key="BorderGlow" Color="#996EF3FF" />
+                    <!-- The edge of the focused field (and of the password capsule around it) -->
+                    <SolidColorBrush x:Key="FieldFocusBrush" Color="#CC6EF3FF" />
+                    <!-- A field edge: stronger than the hairline of a pane, 3:1 on a pane, so an empty field still reads as a field -->
+                    <SolidColorBrush x:Key="FieldBorder" Color="#7A8FD3FF" />
+                    <!-- A disabled field or drop-down: the same glass, a fainter edge and muted text (the Fluent gray stood out on dark) -->
+                    <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#3303070F" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#338FD3FF" />
+                    <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundDisabled" Color="#3303070F" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushDisabled" Color="#338FD3FF" />
+                    <SolidColorBrush x:Key="ComboBoxForegroundDisabled" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForegroundDisabled" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundDisabled" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="TextPrimary" Color="#EAF4FF" />
+                    <SolidColorBrush x:Key="TextSecondary" Color="#A3B6CF" />
+                    <!-- muted text, lifted from #6A809E so small help text reaches 5:1 on a glass pane -->
+                    <SolidColorBrush x:Key="TextTertiary" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="AccentBrush" Color="#3DA9FF" />
+                    <SolidColorBrush x:Key="AccentHover" Color="#6EF3FF" />
+                    <SolidColorBrush x:Key="AccentPressed" Color="#2A8FE6" />
+                    <SolidColorBrush x:Key="AccentSoft" Color="#243DA9FF" />
+                    <SolidColorBrush x:Key="AccentText" Color="#03070F" />
+                    <SolidColorBrush x:Key="IonBrush" Color="#6EF3FF" />
+                    <SolidColorBrush x:Key="ArcBrightBrush" Color="#8FD3FF" />
+                    <SolidColorBrush x:Key="SuccessBrush" Color="#4BE3B0" />
+                    <SolidColorBrush x:Key="SuccessSoft" Color="#1F4BE3B0" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#FFC861" />
+                    <SolidColorBrush x:Key="WarningSoft" Color="#1FFFC861" />
+                    <SolidColorBrush x:Key="DangerBrush" Color="#FF7A8A" />
+                    <SolidColorBrush x:Key="DangerSoft" Color="#1FFF7A8A" />
+                    <SolidColorBrush x:Key="InfoBrush" Color="#8FD3FF" />
+                    <SolidColorBrush x:Key="InfoSoft" Color="#178FD3FF" />
+                    <!-- Body text on a warning or danger callout -->
+                    <SolidColorBrush x:Key="TextOnWarning" Color="#FFE6B8" />
+                    <SolidColorBrush x:Key="TextOnDanger" Color="#FFC9D0" />
+                    <SolidColorBrush x:Key="Scrim" Color="#DE03070F" />
+                    <SolidColorBrush x:Key="MarkBlade" Color="#EAF4FF" />
+                    <!-- Fluent brushes that would otherwise stay gray -->
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#7D94B3" />
+                    <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#593DA9FF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#0A1A33" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#4A8FD3FF" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#0A1A33" />
+                    <SolidColorBrush x:Key="ToolTipForeground" Color="#EAF4FF" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#4A8FD3FF" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundUnselectedPointerOver" Color="#6EF3FF" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundSelectedPointerOver" Color="#03070F" />
+                    <!-- The Fluent accent (checks, radios, focus, selection) tinted to the blue -->
+                    <Color x:Key="SystemAccentColor">#3DA9FF</Color>
+                    <Color x:Key="SystemAccentColorLight1">#64BBFF</Color>
+                    <Color x:Key="SystemAccentColorLight2">#8FD3FF</Color>
+                    <Color x:Key="SystemAccentColorLight3">#B8E4FF</Color>
+                    <Color x:Key="SystemAccentColorDark1">#2A8FE6</Color>
+                    <Color x:Key="SystemAccentColorDark2">#1E74C2</Color>
+                    <Color x:Key="SystemAccentColorDark3">#165A99</Color>
+                    <!-- Edges, badges and fills of pills, callouts, outcomes, buttons and tabs -->
+                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#404BE3B0" />
+                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#40FFC861" />
+                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#408FD3FF" />
+                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DFF7A8A" />
+                    <SolidColorBrush x:Key="CalloutEdge" Color="#388FD3FF" />
+                    <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#47FFC861" />
+                    <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59FF7A8A" />
+                    <SolidColorBrush x:Key="CalloutEdgeSuccess" Color="#474BE3B0" />
+                    <SolidColorBrush x:Key="BadgeSuccess" Color="#334BE3B0" />
+                    <SolidColorBrush x:Key="BadgeWarning" Color="#33FFC861" />
+                    <SolidColorBrush x:Key="BadgeDanger" Color="#33FF7A8A" />
+                    <SolidColorBrush x:Key="ToastBg" Color="#F50A1A33" />
+                    <SolidColorBrush x:Key="PressedBg" Color="#333DA9FF" />
+                    <SolidColorBrush x:Key="AccentEdge" Color="#808FD3FF" />
+                    <SolidColorBrush x:Key="AccentHoverEdge" Color="#CC6EF3FF" />
+                    <SolidColorBrush x:Key="GhostHoverBg" Color="#173DA9FF" />
+                    <SolidColorBrush x:Key="DangerHoverEdge" Color="#99FF7A8A" />
+                    <SolidColorBrush x:Key="StepEdge" Color="#593DA9FF" />
+                    <SolidColorBrush x:Key="TabHoverBg" Color="#143DA9FF" />
+                    <SolidColorBrush x:Key="LabelChipEdge" Color="#338FD3FF" />
+                    <SolidColorBrush x:Key="QrPaneHoverEdge" Color="#666EF3FF" />
+                    <SolidColorBrush x:Key="LoginErrorEdge" Color="#99FF7A8A" />
+                    <!-- Shadows and glows -->
+                    <!-- A pane: a 7% top highlight and a deep soft shadow -->
+                    <BoxShadows x:Key="ShadowCard">inset 0 1 0 0 #12FFFFFF, 0 22 40 -26 #E6000000</BoxShadows>
+                    <BoxShadows x:Key="ShadowToast">0 12 32 -10 #CC000000, 0 0 32 -14 #993DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowHover">0 0 30 -10 #886EF3FF</BoxShadows>
+                    <!-- Keyboard focus: a cyan ring at 3:1 or more on the ground and on a pane -->
+                    <BoxShadows x:Key="FocusRing">0 0 0 2 #CC6EF3FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccent">0 10 30 -10 #B33DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccentHover">0 14 40 -8 #BF6EF3FF</BoxShadows>
+                    <BoxShadows x:Key="FocusRingAccent">0 0 0 2 #03070F, 0 0 0 4 #E66EF3FF, 0 10 30 -10 #B33DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowDanger">0 0 30 -10 #88FF7A8A</BoxShadows>
+                    <BoxShadows x:Key="ShadowFieldFocus">0 0 28 -10 #A66EF3FF</BoxShadows>
+                    <BoxShadows x:Key="TabStripHighlight">inset 0 1 0 0 #12FFFFFF</BoxShadows>
+                    <BoxShadows x:Key="ShadowTabSelected">0 6 20 -6 #CC3DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowTabSelectedHover">0 8 26 -6 #CC6EF3FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowQrPane">inset 0 1 0 0 #14FFFFFF, 0 0 34 -12 #803DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowQrPaneHover">inset 0 1 0 0 #1FFFFFFF, 0 0 40 -8 #CC3DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowLoginFocus">0 0 0 4 #146EF3FF, 0 0 26 -8 #806EF3FF</BoxShadows>
+                    <RadialGradientBrush x:Key="MarkGlow">
+                        <GradientStop Color="#593DA9FF" Offset="0" />
+                        <GradientStop Color="#003DA9FF" Offset="1" />
+                    </RadialGradientBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <Color x:Key="AppBgColor">#F5F8FC</Color>
+                    <SolidColorBrush x:Key="AppBg" Color="#F5F8FC" />
+                    <SolidColorBrush x:Key="TitleBarBg" Color="#D9F5F8FC" />
+                    <!-- White glass: white at 60%, so the blooms and wisps of the light ground show through, with a
+                         dark hairline and the soft shadow -->
+                    <SolidColorBrush x:Key="Surface" Color="#99FFFFFF" />
+                    <!-- Glass buttons, chips and a hovered row: a 4% dark tint on the pane -->
+                    <SolidColorBrush x:Key="SurfaceAlt" Color="#0A0A1A33" />
+                    <SolidColorBrush x:Key="SurfaceHover" Color="#1A3DA9FF" />
+                    <SolidColorBrush x:Key="SurfaceSolid" Color="#FFFFFF" />
+                    <!-- A box inside a pane: a dark outline on the faintest tint, never a gray well -->
+                    <SolidColorBrush x:Key="InsetBg" Color="#050A1A33" />
+                    <!-- Fields: white glass at 50% -->
+                    <SolidColorBrush x:Key="FieldBg" Color="#80FFFFFF" />
+                    <SolidColorBrush x:Key="BorderSubtle" Color="#1A0A1A33" />
+                    <SolidColorBrush x:Key="BorderStrong" Color="#330A1A33" />
+                    <SolidColorBrush x:Key="BorderGlow" Color="#993DA9FF" />
+                    <!-- Opaque dark edge on the light ground: the focused field stands out at 3:1 or more -->
+                    <SolidColorBrush x:Key="FieldFocusBrush" Color="#1767C2" />
+                    <!-- 3:1 on a pane, so an empty field still reads as a field -->
+                    <SolidColorBrush x:Key="FieldBorder" Color="#7A0A1A33" />
+                    <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#0A0A1A33" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#330A1A33" />
+                    <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#4A5D78" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#4A5D78" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundDisabled" Color="#0A0A1A33" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushDisabled" Color="#330A1A33" />
+                    <SolidColorBrush x:Key="ComboBoxForegroundDisabled" Color="#4A5D78" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForegroundDisabled" Color="#4A5D78" />
+                    <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundDisabled" Color="#4A5D78" />
+                    <SolidColorBrush x:Key="TextPrimary" Color="#0A1A33" />
+                    <SolidColorBrush x:Key="TextSecondary" Color="#4A5D78" />
+                    <!-- Reaches 4.5:1 on the light ground and on a field -->
+                    <SolidColorBrush x:Key="TextTertiary" Color="#52647F" />
+                    <SolidColorBrush x:Key="AccentBrush" Color="#1A6FC9" />
+                    <SolidColorBrush x:Key="AccentHover" Color="#1564B8" />
+                    <SolidColorBrush x:Key="AccentPressed" Color="#11508F" />
+                    <SolidColorBrush x:Key="AccentSoft" Color="#1F1A6FC9" />
+                    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="IonBrush" Color="#1767C2" />
+                    <SolidColorBrush x:Key="ArcBrightBrush" Color="#1A6FC9" />
+                    <!-- Status colors deepened until text on the light ground reaches 4.5:1 -->
+                    <SolidColorBrush x:Key="SuccessBrush" Color="#096B4A" />
+                    <SolidColorBrush x:Key="SuccessSoft" Color="#1F0B7853" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#8A5700" />
+                    <SolidColorBrush x:Key="WarningSoft" Color="#24F0A020" />
+                    <SolidColorBrush x:Key="DangerBrush" Color="#C2334D" />
+                    <SolidColorBrush x:Key="DangerSoft" Color="#1FC2334D" />
+                    <!-- One shade deeper than the accent, because the text of an info pill on its tint over a pane fell short of 4.5:1 -->
+                    <SolidColorBrush x:Key="InfoBrush" Color="#1564B8" />
+                    <SolidColorBrush x:Key="InfoSoft" Color="#141A6FC9" />
+                    <SolidColorBrush x:Key="TextOnWarning" Color="#6B4300" />
+                    <SolidColorBrush x:Key="TextOnDanger" Color="#8E1F33" />
+                    <SolidColorBrush x:Key="Scrim" Color="#660A1A33" />
+                    <SolidColorBrush x:Key="MarkBlade" Color="#0A1A33" />
+                    <!-- Fluent brushes -->
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#4F6280" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#4F6280" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#4F6280" />
+                    <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#4D3DA9FF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#330A1A33" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#0A1A33" />
+                    <SolidColorBrush x:Key="ToolTipForeground" Color="#F5F8FC" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#4A8FD3FF" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundUnselectedPointerOver" Color="#1767C2" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundSelectedPointerOver" Color="#FFFFFF" />
+                    <!-- In a light theme Fluent fills checks, radios and switches with the Dark1 shade of the accent;
+                         that family runs deeper here, so a checked control reaches 3:1 on white -->
+                    <Color x:Key="SystemAccentColor">#1A6FC9</Color>
+                    <Color x:Key="SystemAccentColorLight1">#2A8FE6</Color>
+                    <Color x:Key="SystemAccentColorLight2">#3DA9FF</Color>
+                    <Color x:Key="SystemAccentColorLight3">#8FD3FF</Color>
+                    <Color x:Key="SystemAccentColorDark1">#1564B8</Color>
+                    <Color x:Key="SystemAccentColorDark2">#11508F</Color>
+                    <Color x:Key="SystemAccentColorDark3">#0D3D6E</Color>
+                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#4D0B7853" />
+                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#599A6200" />
+                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#4D1A6FC9" />
+                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DC2334D" />
+                    <SolidColorBrush x:Key="CalloutEdge" Color="#401A6FC9" />
+                    <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#599A6200" />
+                    <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59C2334D" />
+                    <SolidColorBrush x:Key="CalloutEdgeSuccess" Color="#4D0B7853" />
+                    <SolidColorBrush x:Key="BadgeSuccess" Color="#260B7853" />
+                    <SolidColorBrush x:Key="BadgeWarning" Color="#2E9A6200" />
+                    <SolidColorBrush x:Key="BadgeDanger" Color="#26C2334D" />
+                    <SolidColorBrush x:Key="ToastBg" Color="#FAFFFFFF" />
+                    <SolidColorBrush x:Key="PressedBg" Color="#293DA9FF" />
+                    <SolidColorBrush x:Key="AccentEdge" Color="#661564B8" />
+                    <SolidColorBrush x:Key="AccentHoverEdge" Color="#CC11508F" />
+                    <SolidColorBrush x:Key="GhostHoverBg" Color="#143DA9FF" />
+                    <SolidColorBrush x:Key="DangerHoverEdge" Color="#99C2334D" />
+                    <SolidColorBrush x:Key="StepEdge" Color="#591A6FC9" />
+                    <SolidColorBrush x:Key="TabHoverBg" Color="#143DA9FF" />
+                    <SolidColorBrush x:Key="LabelChipEdge" Color="#401A6FC9" />
+                    <SolidColorBrush x:Key="QrPaneHoverEdge" Color="#803DA9FF" />
+                    <SolidColorBrush x:Key="LoginErrorEdge" Color="#99C2334D" />
+                    <BoxShadows x:Key="ShadowCard">inset 0 1 0 0 #E6FFFFFF, 0 18 36 -24 #400A1A33</BoxShadows>
+                    <BoxShadows x:Key="ShadowToast">0 12 32 -12 #4D0A1A33, 0 0 28 -14 #663DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowHover">0 0 24 -10 #663DA9FF</BoxShadows>
+                    <!-- Keyboard focus: dark blue, 3:1 or more on the light ground and on a pane (the 50% blue reached only 1.6:1) -->
+                    <BoxShadows x:Key="FocusRing">0 0 0 2 #1767C2</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccent">0 10 26 -12 #8C1A6FC9</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccentHover">0 12 32 -10 #991A6FC9</BoxShadows>
+                    <BoxShadows x:Key="FocusRingAccent">0 0 0 2 #FFFFFF, 0 0 0 4 #0D3D6E, 0 10 26 -12 #8C1A6FC9</BoxShadows>
+                    <BoxShadows x:Key="ShadowDanger">0 0 24 -10 #66C2334D</BoxShadows>
+                    <BoxShadows x:Key="ShadowFieldFocus">0 0 0 2 #1767C2</BoxShadows>
+                    <BoxShadows x:Key="TabStripHighlight">inset 0 1 0 0 #E6FFFFFF</BoxShadows>
+                    <BoxShadows x:Key="ShadowTabSelected">0 6 18 -8 #991A6FC9</BoxShadows>
+                    <BoxShadows x:Key="ShadowTabSelectedHover">0 8 22 -8 #991564B8</BoxShadows>
+                    <BoxShadows x:Key="ShadowQrPane">inset 0 1 0 0 #E6FFFFFF, 0 0 30 -12 #4D3DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowQrPaneHover">inset 0 1 0 0 #FFFFFFFF, 0 0 36 -10 #803DA9FF</BoxShadows>
+                    <BoxShadows x:Key="ShadowLoginFocus">0 0 0 2 #1767C2</BoxShadows>
+                    <RadialGradientBrush x:Key="MarkGlow">
+                        <GradientStop Color="#403DA9FF" Offset="0" />
+                        <GradientStop Color="#003DA9FF" Offset="1" />
+                    </RadialGradientBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <!-- The QR plate stays white for scanners; dark modules as on the startup field -->
+            <SolidColorBrush x:Key="Paper" Color="#F5F8FC" />
+            <SolidColorBrush x:Key="Ink" Color="#0A1A33" />
+            <!-- Corners: panes, inner wells and fields, pills and buttons -->
+            <CornerRadius x:Key="RadiusCard">28</CornerRadius>
+            <CornerRadius x:Key="RadiusInset">16</CornerRadius>
+            <CornerRadius x:Key="RadiusField">14</CornerRadius>
+            <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+
+            <!-- Type: Sora for text and JetBrains Mono for amounts, addresses and keys (both bundled, SIL OFL). By
+                 family name alone Avalonia looks for an installed font and falls back to the system sans, so every
+                 platform would render differently; both therefore come from the app resources. Sora is the only text
+                 family, and no Medium weight is used anywhere: Sora has none, and Avalonia would otherwise take Medium
+                 from another listed family or resolve it inconsistently to Regular or SemiBold. Styles use the weights
+                 Sora has. The rare glyph Sora lacks (→) falls back to a system font. -->
+            <FontFamily x:Key="UiFont">avares://Xrypt/Assets/Fonts#Sora</FontFamily>
+            <FontFamily x:Key="MonoFont">avares://Xrypt/Assets/Fonts#JetBrains Mono</FontFamily>
+
+            <!-- ================= Line icons (24×24 grid, stroked by c:Icon) ================= -->
+            <StreamGeometry x:Key="IconReceive">M12 3 V14 M7.5 9.5 L12 14 L16.5 9.5 M4 15 V18 A3 3 0 0 0 7 21 H17 A3 3 0 0 0 20 18 V15</StreamGeometry>
+            <StreamGeometry x:Key="IconSend">M12 14 V3 M7.5 7.5 L12 3 L16.5 7.5 M4 15 V18 A3 3 0 0 0 7 21 H17 A3 3 0 0 0 20 18 V15</StreamGeometry>
+            <StreamGeometry x:Key="IconHistory">M3.5 12 A8.5 8.5 0 1 0 6 6 M3.5 3.5 V8 H8 M12 7.5 V12 L15 14</StreamGeometry>
+            <StreamGeometry x:Key="IconCopy">M15.5 8.5 V6 A2.5 2.5 0 0 0 13 3.5 H6 A2.5 2.5 0 0 0 3.5 6 V13 A2.5 2.5 0 0 0 6 15.5 H8.5 M11 8.5 H18 A2.5 2.5 0 0 1 20.5 11 V18 A2.5 2.5 0 0 1 18 20.5 H11 A2.5 2.5 0 0 1 8.5 18 V11 A2.5 2.5 0 0 1 11 8.5 Z</StreamGeometry>
+            <StreamGeometry x:Key="IconLock">M6.5 10.5 H17.5 A2 2 0 0 1 19.5 12.5 V19 A2 2 0 0 1 17.5 21 H6.5 A2 2 0 0 1 4.5 19 V12.5 A2 2 0 0 1 6.5 10.5 Z M8 10.5 V7.5 A4 4 0 0 1 16 7.5 V10.5 M12 14.5 V17</StreamGeometry>
+            <StreamGeometry x:Key="IconRefresh">M19.5 12 A7.5 7.5 0 1 1 16.4 5.9 M19.5 3.5 V8.5 H14.5</StreamGeometry>
+            <StreamGeometry x:Key="IconSettings">M4 6 H12 M16 6 H20 M12 6 A2 2 0 1 0 16 6 A2 2 0 1 0 12 6 M4 12 H6 M10 12 H20 M6 12 A2 2 0 1 0 10 12 A2 2 0 1 0 6 12 M4 18 H14 M18 18 H20 M14 18 A2 2 0 1 0 18 18 A2 2 0 1 0 14 18</StreamGeometry>
+            <StreamGeometry x:Key="IconEye">M2.5 12 C5 7 8.5 5 12 5 C15.5 5 19 7 21.5 12 C19 17 15.5 19 12 19 C8.5 19 5 17 2.5 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z</StreamGeometry>
+            <StreamGeometry x:Key="IconEyeOff">M2.5 12 C5 7 8.5 5 12 5 C15.5 5 19 7 21.5 12 C19 17 15.5 19 12 19 C8.5 19 5 17 2.5 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z M4 4 L20 20</StreamGeometry>
+            <StreamGeometry x:Key="IconCheck">M5 12.5 L10 17.5 L19 7</StreamGeometry>
+            <StreamGeometry x:Key="IconWarning">M12 4 L21.5 20 H2.5 Z M12 10 V14 M12 17 V17.2</StreamGeometry>
+            <StreamGeometry x:Key="IconPlus">M12 5 V19 M5 12 H19</StreamGeometry>
+            <StreamGeometry x:Key="IconDownload">M12 3.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 20.5 H19</StreamGeometry>
+            <StreamGeometry x:Key="IconShield">M12 3 L19.5 6 V11.5 C19.5 16 16.3 19.5 12 21 C7.7 19.5 4.5 16 4.5 11.5 V6 Z M9 12 L11.2 14.2 L15.5 9.8</StreamGeometry>
+            <StreamGeometry x:Key="IconClock">M12 3.5 A8.5 8.5 0 1 0 12 20.5 A8.5 8.5 0 1 0 12 3.5 Z M12 7.5 V12 L15 14</StreamGeometry>
+            <StreamGeometry x:Key="IconArrowDown">M12 5 V19 M6 13 L12 19 L18 13</StreamGeometry>
+            <StreamGeometry x:Key="IconArrowUp">M12 19 V5 M6 11 L12 5 L18 11</StreamGeometry>
+            <!-- Direction marks in History: money in points down and left, money out points up and right -->
+            <StreamGeometry x:Key="IconArrowDownLeft">M17 7 L7 17 M7 9 V17 H15</StreamGeometry>
+            <StreamGeometry x:Key="IconArrowUpRight">M7 17 L17 7 M9 7 H17 V15</StreamGeometry>
+            <StreamGeometry x:Key="IconNode">M5 4 H19 A1.5 1.5 0 0 1 20.5 5.5 V9.5 A1.5 1.5 0 0 1 19 11 H5 A1.5 1.5 0 0 1 3.5 9.5 V5.5 A1.5 1.5 0 0 1 5 4 Z M5 13 H19 A1.5 1.5 0 0 1 20.5 14.5 V18.5 A1.5 1.5 0 0 1 19 20 H5 A1.5 1.5 0 0 1 3.5 18.5 V14.5 A1.5 1.5 0 0 1 5 13 Z M7.5 7.5 H7.6 M7.5 16.5 H7.6</StreamGeometry>
+            <StreamGeometry x:Key="IconKey">M11.5 12 A4 4 0 1 1 3.5 12 A4 4 0 1 1 11.5 12 Z M11.5 12 H20.5 M17.5 12 V15.5 M20.5 12 V15</StreamGeometry>
+            <StreamGeometry x:Key="IconClose">M6 6 L18 18 M18 6 L6 18</StreamGeometry>
+            <StreamGeometry x:Key="IconFolder">M3.5 7 A2 2 0 0 1 5.5 5 H9.5 L11.5 7.5 H18.5 A2 2 0 0 1 20.5 9.5 V17 A2 2 0 0 1 18.5 19 H5.5 A2 2 0 0 1 3.5 17 Z</StreamGeometry>
+            <StreamGeometry x:Key="IconWallet">M4 7.5 A2.5 2.5 0 0 1 6.5 5 H16.5 A1.5 1.5 0 0 1 18 6.5 V9 M4 7.5 V17.5 A2.5 2.5 0 0 0 6.5 20 H18.5 A1.5 1.5 0 0 0 20 18.5 V10.5 A1.5 1.5 0 0 0 18.5 9 H6.5 A2.5 2.5 0 0 1 4 7.5 Z M15.5 14.5 H15.6</StreamGeometry>
+            <StreamGeometry x:Key="IconContacts">M12 4 A3.5 3.5 0 1 0 12 11 A3.5 3.5 0 1 0 12 4 Z M5 20 C5 16.5 8 14 12 14 C16 14 19 16.5 19 20</StreamGeometry>
+            <StreamGeometry x:Key="IconTools">M9.5 3.5 A4.5 4.5 0 0 0 13.6 10.4 L4.9 19.1 M13.6 10.4 A4.5 4.5 0 0 0 20.5 14.5 M9.5 3.5 L12 6 L11 9 L14 8 L16.5 10.5 M20.5 14.5 L16.5 10.5</StreamGeometry>
+            <StreamGeometry x:Key="IconEdit">M4 20 L5 15.5 L15.5 5 A2.1 2.1 0 0 1 19 8.5 L8.5 19 Z M13.5 7 L17 10.5</StreamGeometry>
+            <StreamGeometry x:Key="IconTrash">M4.5 7 H19.5 M9.5 7 V4.5 H14.5 V7 M6.5 7 L7.5 20 H16.5 L17.5 7 M10 11 V16 M14 11 V16</StreamGeometry>
+            <StreamGeometry x:Key="IconSearch">M10.5 4 A6.5 6.5 0 1 0 10.5 17 A6.5 6.5 0 1 0 10.5 4 Z M15.5 15.5 L20 20</StreamGeometry>
+            <StreamGeometry x:Key="IconBrowser">M3.5 6 A2 2 0 0 1 5.5 4 H18.5 A2 2 0 0 1 20.5 6 V18 A2 2 0 0 1 18.5 20 H5.5 A2 2 0 0 1 3.5 18 Z M3.5 9 H20.5 M6.5 6.5 H6.6 M9 6.5 H9.1</StreamGeometry>
+            <StreamGeometry x:Key="IconLink">M10 14 A4 4 0 0 0 15.7 14 L18.5 11.2 A4 4 0 0 0 12.8 5.5 L11.5 6.8 M14 10 A4 4 0 0 0 8.3 10 L5.5 12.8 A4 4 0 0 0 11.2 18.5 L12.5 17.2</StreamGeometry>
+            <StreamGeometry x:Key="IconChevronDown">M6 9.5 L12 15.5 L18 9.5</StreamGeometry>
+            <StreamGeometry x:Key="IconArrowRight">M4.5 12 H19 M13 6 L19 12 L13 18</StreamGeometry>
+            <StreamGeometry x:Key="IconQr">M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H16 V16 H14 Z M18 18 H20 V20 H18 Z M14 18 H15 M18 14 H20</StreamGeometry>
+            <StreamGeometry x:Key="IconCoins">M12 4 C16.4 4 20 5.3 20 7 C20 8.7 16.4 10 12 10 C7.6 10 4 8.7 4 7 C4 5.3 7.6 4 12 4 Z M4 7 V12 C4 13.7 7.6 15 12 15 C16.4 15 20 13.7 20 12 V7 M4 12 V17 C4 18.7 7.6 20 12 20 C16.4 20 20 18.7 20 17 V12</StreamGeometry>
+            <StreamGeometry x:Key="IconOnion">M12 3.5 C11 4.5 10.5 5.5 10.8 6.6 M12 6.5 C16 7.5 18.5 11 18.5 14 C18.5 18 15.6 20.5 12 20.5 C8.4 20.5 5.5 18 5.5 14 C5.5 11 8 7.5 12 6.5 Z M12 9.5 C14.2 10.5 15.5 12.3 15.5 14.5 C15.5 16.6 14 18 12 18 C10 18 8.5 16.6 8.5 14.5 C8.5 12.3 9.8 10.5 12 9.5 Z M12 12.5 C12.9 13 13.3 13.8 13.3 14.6 C13.3 15.4 12.7 15.9 12 15.9 C11.3 15.9 10.7 15.4 10.7 14.6 C10.7 13.8 11.1 13 12 12.5 Z</StreamGeometry>
+            <StreamGeometry x:Key="IconInfo">M12 3.5 A8.5 8.5 0 1 1 12 20.5 A8.5 8.5 0 1 1 12 3.5 Z M12 11 V16.5 M12 7.6 V7.7</StreamGeometry>
+            <StreamGeometry x:Key="IconSnow">M12 3 V21 M4.2 7.5 L19.8 16.5 M4.2 16.5 L19.8 7.5 M9.5 4.5 L12 6.5 L14.5 4.5 M9.5 19.5 L12 17.5 L14.5 19.5</StreamGeometry>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+
+        <!-- ================= Base ================= -->
+        <Style Selector="Window">
+            <Setter Property="Background" Value="{DynamicResource AppBg}" />
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+        <!-- Drop-downs, menus and tooltips open in their own popups, which the Window style does not reach, so they set
+             the same type here. -->
+        <Style Selector="PopupRoot">
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        </Style>
+
+        <Style Selector="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+        </Style>
+        <Style Selector="TextBlock.eyebrow">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="LetterSpacing" Value="0.8" />
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="LineHeight" Value="18" />
+        </Style>
+        <Style Selector="TextBlock.caption">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="LineHeight" Value="16" />
+        </Style>
+        <Style Selector="TextBlock.h1">
+            <Setter Property="FontSize" Value="26" />
+            <Setter Property="FontWeight" Value="Light" />
+            <Setter Property="LetterSpacing" Value="-0.4" />
+        </Style>
+        <Style Selector="TextBlock.h2">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <!-- Screen titles ("Open your vault", "Send Monero"): large and light -->
+        <Style Selector="TextBlock.display">
+            <Setter Property="FontSize" Value="30" />
+            <Setter Property="FontWeight" Value="Light" />
+            <Setter Property="LetterSpacing" Value="-0.6" />
+        </Style>
+        <!-- :is() so SelectableTextBlock (addresses, keys) also gets the mono face. Contextual alternates in Inter
+             render an "x" between digits as "×", and an address must never display differently from what it is. -->
+        <Style Selector=":is(TextBlock).mono">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+        </Style>
+        <Style Selector="TextBox.mono">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+        </Style>
+
+        <!-- The blade of the mark: pale on the dark theme, dark on the light one -->
+        <Style Selector="c|BrandMark">
+            <Setter Property="Blade" Value="{DynamicResource MarkBlade}" />
+        </Style>
+
+        <!-- ================= Surfaces ================= -->
+        <!-- A glass pane: a thin pale edge, a top highlight and a deep shadow -->
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusCard}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowCard}" />
+        </Style>
+        <!-- An opaque pane, for a sheet over a scrim or a pane on a bright field -->
+        <Style Selector="Border.card.solid">
+            <Setter Property="Background" Value="{DynamicResource SurfaceSolid}" />
+        </Style>
+        <Style Selector="Border.inset">
+            <Setter Property="Background" Value="{DynamicResource InsetBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusInset}" />
+        </Style>
+        <Style Selector="Border.section">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusCard}" />
+            <Setter Property="Padding" Value="20,18" />
+        </Style>
+
+        <!-- Pills (status chips): glass with a hairline edge and mono type, as in "Tor · built in" -->
+        <Style Selector="Border.pill">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.pill TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+        </Style>
+        <!-- An icon in a pill takes the pill color, as its text does (a route badge that turns amber while Tor
+             reconnects turns its icon amber too). A pill with two classes takes the later one: warning over success. -->
+        <Style Selector="Border.pill c|Icon"><Setter Property="Foreground" Value="{DynamicResource TextSecondary}" /></Style>
+        <Style Selector="Border.pill.success"><Setter Property="Background" Value="{DynamicResource SuccessSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeSuccess}" /></Style>
+        <Style Selector="Border.pill.success TextBlock"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" /></Style>
+        <Style Selector="Border.pill.success c|Icon"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" /></Style>
+        <Style Selector="Border.pill.warning"><Setter Property="Background" Value="{DynamicResource WarningSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeWarning}" /></Style>
+        <Style Selector="Border.pill.warning TextBlock"><Setter Property="Foreground" Value="{DynamicResource WarningBrush}" /></Style>
+        <Style Selector="Border.pill.warning c|Icon"><Setter Property="Foreground" Value="{DynamicResource WarningBrush}" /></Style>
+        <Style Selector="Border.pill.info"><Setter Property="Background" Value="{DynamicResource InfoSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeInfo}" /></Style>
+        <Style Selector="Border.pill.info TextBlock"><Setter Property="Foreground" Value="{DynamicResource InfoBrush}" /></Style>
+        <Style Selector="Border.pill.info c|Icon"><Setter Property="Foreground" Value="{DynamicResource InfoBrush}" /></Style>
+        <Style Selector="Border.pill.danger"><Setter Property="Background" Value="{DynamicResource DangerSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeDanger}" /></Style>
+        <Style Selector="Border.pill.danger TextBlock"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
+        <Style Selector="Border.pill.danger c|Icon"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
+
+        <!-- Callouts (inline notices) -->
+        <Style Selector="Border.callout">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusInset}" />
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource InfoSoft}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CalloutEdge}" />
+        </Style>
+        <Style Selector="Border.callout.warning">
+            <Setter Property="Background" Value="{DynamicResource WarningSoft}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CalloutEdgeWarning}" />
+        </Style>
+        <Style Selector="Border.callout.danger">
+            <Setter Property="Background" Value="{DynamicResource DangerSoft}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CalloutEdgeDanger}" />
+        </Style>
+        <Style Selector="Border.callout.success">
+            <Setter Property="Background" Value="{DynamicResource SuccessSoft}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CalloutEdgeSuccess}" />
+        </Style>
+        <Style Selector="Border.callout TextBlock">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="LineHeight" Value="18" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <!-- Outcome card (the result of a send): the badge and title take the outcome color -->
+        <Style Selector="Border.outcome">
+            <Setter Property="Padding" Value="14,13" />
+        </Style>
+        <Style Selector="Border.outcomeBadge">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+        </Style>
+        <Style Selector="Border.outcome TextBlock.outcomeTitle">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="LineHeight" Value="18" />
+            <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+        </Style>
+        <Style Selector="Border.outcome TextBlock.outcomeDetail">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+        </Style>
+        <!-- A payment that needs checking, or was not sent, is announced at once -->
+        <Style Selector="Border.outcome.warning TextBlock.outcomeTitle, Border.outcome.warning TextBlock.outcomeDetail, Border.outcome.danger TextBlock.outcomeTitle, Border.outcome.danger TextBlock.outcomeDetail">
+            <Setter Property="AutomationProperties.LiveSetting" Value="Assertive" />
+        </Style>
+        <Style Selector="Border.outcome.success Border.outcomeBadge"><Setter Property="Background" Value="{DynamicResource BadgeSuccess}" /></Style>
+        <Style Selector="Border.outcome.success c|Icon"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" /></Style>
+        <Style Selector="Border.outcome.success TextBlock.outcomeTitle">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="LineHeight" Value="20" />
+        </Style>
+        <Style Selector="Border.outcome.warning Border.outcomeBadge"><Setter Property="Background" Value="{DynamicResource BadgeWarning}" /></Style>
+        <Style Selector="Border.outcome.warning c|Icon"><Setter Property="Foreground" Value="{DynamicResource WarningBrush}" /></Style>
+        <Style Selector="Border.outcome.warning TextBlock.outcomeTitle"><Setter Property="Foreground" Value="{DynamicResource TextOnWarning}" /></Style>
+        <Style Selector="Border.outcome.danger Border.outcomeBadge"><Setter Property="Background" Value="{DynamicResource BadgeDanger}" /></Style>
+        <Style Selector="Border.outcome.danger c|Icon"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
+        <Style Selector="Border.outcome.danger TextBlock.outcomeTitle"><Setter Property="Foreground" Value="{DynamicResource TextOnDanger}" /></Style>
+
+        <!-- Toast (brief feedback floating over the bottom edge) -->
+        <Style Selector="Border.toast">
+            <Setter Property="Background" Value="{DynamicResource ToastBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="Padding" Value="18,10" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowToast}" />
+        </Style>
+
+        <!-- ================= Buttons ================= Pills: glass with a hairline edge at rest, with the edge and
+             glow turning cyan on hover. The primary accent is blue and shifts to cyan with a wider glow. -->
+        <!-- VerticalContentAlignment Center: a button taller than its content (a MinHeight, or taller neighbors) would
+             stretch the content, and a stretched label draws its text at the top of its box, below the line of its
+             icon. -->
+        <Style Selector="Button">
+            <!-- The focus ring of the theme (below) marks keyboard focus; the default Fluent outline, a white square,
+                 would draw over it around a button that takes focus when a sheet opens. -->
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="Padding" Value="18,9" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceHover}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderGlow}" />
+            <Setter Property="Foreground" Value="{DynamicResource IonBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowHover}" />
+        </Style>
+        <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PressedBg}" />
+        </Style>
+        <Style Selector="Button:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource IonBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}" />
+        </Style>
+        <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+
+        <!-- Primary -->
+        <Style Selector="Button.accent">
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+        </Style>
+        <Style Selector="Button.accent /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentEdge}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowAccent}" />
+        </Style>
+        <Style Selector="Button.accent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverEdge}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowAccentHover}" />
+        </Style>
+        <Style Selector="Button.accent:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentPressed}" />
+        </Style>
+        <Style Selector="Button.accent:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource IonBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRingAccent}" />
+        </Style>
+        <!-- A primary button that cannot be pressed yet (Save changes with nothing changed, Review & send on a
+             watch-only wallet) is a glass button with muted text at full opacity, because a 45% blue put dark text on
+             dim blue at about 2:1 and looked like a second primary. -->
+        <Style Selector="Button.accent:disabled">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+        </Style>
+        <Style Selector="Button.accent:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+        </Style>
+
+        <!-- Ghost or quiet (borderless, text colored) -->
+        <Style Selector="Button.ghost">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.ghost /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource GhostHoverBg}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+        </Style>
+
+        <!-- Round icon-only button (at least 36 px to hit) -->
+        <Style Selector="Button.icon">
+            <Setter Property="Padding" Value="9" />
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <!-- The small round "i" of a help note (c:HelpNote): a ghost button the size of a line of caption text, its ring
+             drawn by the icon in the caption color -->
+        <Style Selector="Button.helpInfo">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.helpInfo /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <!-- A help note whose visible line is a caution keeps the warning color -->
+        <Style Selector="c|HelpNote.caution &gt; TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+        </Style>
+        <!-- The mark lights up under the pointer and the keyboard focus, so it reads as something to open -->
+        <Style Selector="Button.helpInfo:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource ArcBrightBrush}" />
+        </Style>
+        <Style Selector="Button.helpInfo:focus-visible">
+            <Setter Property="Foreground" Value="{DynamicResource ArcBrightBrush}" />
+        </Style>
+        <Style Selector="Button.helpInfo:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource GhostHoverBg}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+        </Style>
+        <!-- The explanation of a help note, on hover in a tooltip and on a click in a flyout, both on the tooltip surface -->
+        <Style Selector="ToolTip.helpNote">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="Padding" Value="12,9" />
+        </Style>
+        <Style Selector="FlyoutPresenter.helpNote">
+            <Setter Property="Background" Value="{DynamicResource ToolTipBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ToolTipBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="MaxWidth" Value="404" />
+        </Style>
+        <Style Selector="TextBlock.helpDetail">
+            <Setter Property="Foreground" Value="{DynamicResource ToolTipForeground}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="LineHeight" Value="18" />
+        </Style>
+
+        <!-- Danger -->
+        <Style Selector="Button.danger">
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        </Style>
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerHoverEdge}" />
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowDanger}" />
+        </Style>
+
+        <!-- Window control (caption) buttons in the custom title bar -->
+        <Style Selector="Button.chrome">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="46" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.chrome /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="0" />
+        </Style>
+        <Style Selector="Button.chrome:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceHover}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+        </Style>
+        <Style Selector="Button.chrome:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+        </Style>
+        <Style Selector="Button.chromeClose:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#C42B1C" />
+        </Style>
+        <Style Selector="Button.chromeClose:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#E04434" />
+        </Style>
+        <!-- The close X: white on red in either theme -->
+        <Style Selector="Button.chromeClose Line">
+            <Setter Property="Stroke" Value="{DynamicResource TextSecondary}" />
+        </Style>
+        <Style Selector="Button.chromeClose:pointerover Line, Button.chromeClose:pressed Line">
+            <Setter Property="Stroke" Value="White" />
+        </Style>
+
+        <!-- Inline link-style button -->
+        <Style Selector="Button.link">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource ArcBrightBrush}" />
+            <Setter Property="FontWeight" Value="Normal" />
+        </Style>
+        <Style Selector="Button.link TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource ArcBrightBrush}" />
+        </Style>
+        <Style Selector="Button.link /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.link:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource IonBrush}" />
+        </Style>
+        <Style Selector="Button.link:pointerover TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource IonBrush}" />
+        </Style>
+        <Style Selector="Button.link:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+
+        <!-- ================= Inputs: dark wells that light up cyan when focused ================= -->
+        <!-- The resting fill and edge are set on the TextBox itself. The template binds its border to them, and a
+             template binding outranks a plain style without classes on the template part, so a setter on
+             PART_BorderElement alone would never apply. The states below carry pseudo-classes, which outrank it. -->
+        <Style Selector="TextBox">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="Padding" Value="14,11" />
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Background" Value="{DynamicResource FieldBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}" />
+        </Style>
+        <Style Selector="TextBox /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource FieldBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource FieldBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderGlow}" />
+        </Style>
+        <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource FieldBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldFocusBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowFieldFocus}" />
+        </Style>
+
+        <Style Selector="ComboBox">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="MinHeight" Value="40" />
+            <Setter Property="Background" Value="{DynamicResource FieldBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}" />
+        </Style>
+        <!-- A field hint at full strength. The theme template draws it at half opacity (2.4:1 on dark, 2:1 on light),
+             while its own color (muted, TextControlPlaceholderForeground) reaches 4.5:1. A value set in a template
+             outranks a plain style, so the selector carries an always-true condition, which turns it into a style
+             trigger that outranks the template. -->
+        <Style Selector="TextBox:not(.dimHint) /template/ TextBlock#PART_Placeholder">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <!-- A disabled field or drop-down (the Send tab of a watch-only wallet): the Fluent disabled brushes, tinted above -->
+        <Style Selector="TextBox:disabled /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource TextControlBackgroundDisabled}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushDisabled}" />
+        </Style>
+        <Style Selector="ComboBox:disabled /template/ Border#Background">
+            <Setter Property="Background" Value="{DynamicResource ComboBoxBackgroundDisabled}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ComboBoxBorderBrushDisabled}" />
+        </Style>
+        <!-- The edge and the focus ring of a list field ease in like those of a text field -->
+        <Style Selector="ComboBox /template/ Border#Background">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="ComboBox:focus-visible /template/ Border#Background">
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldFocusBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}" />
+        </Style>
+        <Style Selector="ComboBox:pointerover /template/ Border#Background">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderGlow}" />
+        </Style>
+
+        <Style Selector="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+        </Style>
+        <Style Selector="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+        </Style>
+
+        <!-- Sync tracker and progress: a thin blue line -->
+        <Style Selector="ProgressBar">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Background" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="MinHeight" Value="3" />
+            <Setter Property="CornerRadius" Value="2" />
+        </Style>
+        <Style Selector="ProgressBar.synced">
+            <Setter Property="Foreground" Value="{DynamicResource IonBrush}" />
+        </Style>
+
+        <!-- Password strength meter -->
+        <Style Selector="ProgressBar.meter">
+            <Setter Property="MinHeight" Value="5" />
+            <Setter Property="Height" Value="5" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        </Style>
+        <Style Selector="ProgressBar.meter.fair">
+            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+        </Style>
+        <Style Selector="ProgressBar.meter.strong">
+            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+        </Style>
+
+        <!-- Numbered step marker for multi-section forms -->
+        <Style Selector="Border.step">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="CornerRadius" Value="13" />
+            <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource StepEdge}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Border.step > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource ArcBrightBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style Selector="Separator">
+            <Setter Property="Background" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+
+        <!-- ================= Segmented tabs (wallet navigation) ================= One glass capsule holding the tabs,
+             with the chosen tab filled blue and glowing. The template is the Fluent TabControl template with the strip
+             wrapped in that capsule (same parts, so selection and page transitions keep working). -->
+        <Style Selector="TabControl.segmented">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Background="{TemplateBinding Background}"
+                            HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalAlignment}">
+                        <DockPanel>
+                            <Border Name="PART_TabStrip" DockPanel.Dock="Top" HorizontalAlignment="Center"
+                                    Background="{DynamicResource Surface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                    BorderThickness="1" CornerRadius="{StaticResource RadiusPill}" Padding="4"
+                                    BoxShadow="{DynamicResource TabStripHighlight}">
+                                <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                            </Border>
+                            <Panel ClipToBounds="True">
+                                <ContentPresenter Name="PART_SelectedContentHost2"
+                                                  Margin="{TemplateBinding Padding}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  IsVisible="False" />
+                                <ContentPresenter Name="PART_SelectedContentHost"
+                                                  Margin="{TemplateBinding Padding}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Panel>
+                        </DockPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="TabControl.segmented /template/ ItemsPresenter#PART_ItemsPresenter">
+            <Setter Property="Margin" Value="0" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem /template/ Border#PART_SelectedPipe">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem /template/ Border#PART_LayoutRoot">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:pointerover /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource TabHoverBg}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:selected /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowTabSelected}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:selected:pointerover /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowTabSelectedHover}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem TextBlock.tabLabel">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:pointerover TextBlock.tabLabel">
+            <Setter Property="Foreground" Value="{DynamicResource IonBrush}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:selected TextBlock.tabLabel">
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem c|Icon.tabIcon">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:pointerover c|Icon.tabIcon">
+            <Setter Property="Foreground" Value="{DynamicResource IonBrush}" />
+        </Style>
+        <Style Selector="TabControl.segmented TabItem:selected c|Icon.tabIcon">
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+        </Style>
+
+        <!-- Expander for secondary panels -->
+        <Style Selector="Expander">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusInset}" />
+        </Style>
+        <Style Selector="Expander /template/ ToggleButton#ExpanderHeader">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
+            <Setter Property="MinHeight" Value="52" />
+        </Style>
+        <Style Selector="Expander /template/ ToggleButton#ExpanderHeader:pointerover /template/ Border#ToggleButtonBackground">
+            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+        </Style>
+
+        <!-- ================= Motion: only under Window.motion (MainWindow adds it unless the user reduced motion; see
+             Motion.cs). Opacity and RenderTransform only, never layout. ===== -->
+
+        <!-- Entrances are not style animations here; see app:Entrance in Motion.cs. -->
+
+        <!-- Press: buttons sink slightly under the pointer (not the title bar controls or links) -->
+        <Style Selector="Window.motion Button:not(.chrome):not(.link)">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.1" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.motion Button:not(.chrome):not(.link):pressed">
+            <Setter Property="RenderTransform" Value="scale(0.97)" />
+        </Style>
+
+        <!-- Progress moves smoothly instead of jumping (node sync, password strength) -->
+        <Style Selector="Window.motion ProgressBar">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Value" Duration="0:0:0.5" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+
+        <!-- Live state: a pulsing dot while syncing, a turning icon while refreshing -->
+        <Style Selector="Window.motion Ellipse.pulse">
+            <Style.Animations>
+                <Animation Duration="0:0:1.6" IterationCount="INFINITE" Easing="SineEaseInOut">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+                    <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Window.motion c|Icon.spin">
+            <Style.Animations>
+                <Animation Duration="0:0:0.9" IterationCount="INFINITE">
+                    <KeyFrame Cue="0%"><Setter Property="RenderTransform" Value="rotate(0deg)" /></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="RenderTransform" Value="rotate(360deg)" /></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+
+        <!-- ================= Accessible names for template parts ================= Screen readers land on these parts,
+             not on the control that carries the name. -->
+        <Style Selector="Expander /template/ ToggleButton#ExpanderHeader">
+            <Setter Property="AutomationProperties.Name" Value="{Binding $parent[Expander].(AutomationProperties.Name)}" />
+        </Style>
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
+            <Setter Property="AutomationProperties.Name" Value="{Binding $parent[NumericUpDown].(AutomationProperties.Name)}" />
+        </Style>
+        <Style Selector="ButtonSpinner /template/ RepeatButton#PART_IncreaseButton">
+            <Setter Property="AutomationProperties.Name" Value="Increase" />
+        </Style>
+        <Style Selector="ButtonSpinner /template/ RepeatButton#PART_DecreaseButton">
+            <Setter Property="AutomationProperties.Name" Value="Decrease" />
+        </Style>
+
+        <!-- ================= Wallet tabs ================= -->
+        <!-- The icon and label of a primary button take its ink color (AccentText) directly. Both inherit the presenter
+             foreground, which stays the white of the theme, so an icon would sit white on blue next to a dark label, as
+             would a label given as a plain string (an AccessText, not a TextBlock). -->
+        <Style Selector="Button.accent c|Icon">
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+        </Style>
+        <Style Selector="Button.accent :is(TextBlock)">
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+        </Style>
+        <!-- and muted while it cannot be pressed (after the two above, because the later style wins) -->
+        <Style Selector="Button.accent:disabled c|Icon">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+        </Style>
+        <Style Selector="Button.accent:disabled :is(TextBlock)">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+        </Style>
+
+        <!-- A list that scrolls by itself (history, coins, addresses): a plain list while short, with virtualized rows
+             once long (c:LongList.Threshold adds the "long" class). "capped" lists also stop at a height of their own
+             once long and scroll inside it. -->
+        <Style Selector="ItemsControl.scrolling">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ItemsControl.scrolling.long">
+            <Setter Property="ItemsPanel">
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ItemsControl.scrolling.long.capped">
+            <Setter Property="MaxHeight" Value="440" />
+        </Style>
+        <!-- ================= Number fields (Settings: idle lock, refresh): styled like the text boxes ================= -->
+        <!-- The template passes the padding and the content alignment of the field to its inner value box, and those
+             template values outrank a style on the box itself, so they are set here on the field. The digits sit in
+             the middle of the value box both ways. -->
+        <Style Selector="NumericUpDown">
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusField}" />
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Background" Value="{DynamicResource FieldBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+        </Style>
+        <Style Selector="NumericUpDown:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderGlow}" />
+        </Style>
+        <!-- The inner value box takes the field height without the minimum of the text boxes (44 px is meant for a
+             standalone field) -->
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="NumericUpDown:focus-within">
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldFocusBrush}" />
+        </Style>
+        <!-- The spin buttons stay inside the rounded edge, and the inner value box (a TextBox) draws no edge or glow of
+             its own; the field edge above is the one that lights up -->
+        <Style Selector="NumericUpDown /template/ ButtonSpinner#PART_Spinner /template/ Border">
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+        </Style>
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+        </Style>
+    </Application.Styles>
+</Application>

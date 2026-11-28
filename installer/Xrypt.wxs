@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WiX Toolset 3.14 source for the Xrypt Windows Installer package (.msi). The release workflow builds it
+  from the published single-file Xrypt.exe. The package is unsigned, as are the zip and the setup program.
+
+  The package installs per user and needs no administrator rights. It writes %LOCALAPPDATA%\Programs\Xrypt
+  and a Start menu entry, and it is listed in Apps and features for the current user. The vault and the
+  settings in %APPDATA%\Xrypt are never written, moved or deleted by the package.
+
+  To build locally from the repository root, publish win-x64 into .\out with the docs copied next to it, then run:
+    candle -arch x64 -ext WixUtilExtension -dVersion=1.0.0.0 -dSourceDir=%CD%\out -dRepoDir=%CD% -out obj\Xrypt.wixobj installer\Xrypt.wxs
+    light -ext WixUIExtension -ext WixUtilExtension -out dist\Xrypt.msi obj\Xrypt.wixobj
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <!-- UpgradeCode stays fixed for good, because a later package uses it to find and replace this one. -->
+  <Product Id="*" Name="Xrypt" Language="1033" Version="$(var.Version)" Manufacturer="Xrypt contributors"
+           UpgradeCode="{74D052D9-9836-4734-BFCC-E5C837AB4186}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+             Manufacturer="Xrypt contributors" Description="Xrypt, a Monero wallet with a duress password"
+             Comments="Unsigned. Check it against SHA256SUMS." />
+
+    <!-- Windows Installer compares the first three version fields only. A package with the same three fields
+         replaces the installed one instead of being refused. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Xrypt is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon" SourceFile="$(var.RepoDir)\src\Xrypt.App\Assets\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPCOMMENTS" Value="Monero wallet with a duress password" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.RepoDir)\installer\License.rtf" />
+    <!-- WixUI draws black text over these images, so the dialog image is white to the right of its 164 px panel
+         and the banner is white where its titles run. -->
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.RepoDir)\installer\art\msi-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.RepoDir)\installer\art\msi-dialog.bmp" />
+
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+    </UI>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserProgramsFolder" Name="Programs">
+          <Directory Id="InstallFolder" Name="Xrypt" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <!-- A per-user file needs a per-user key path (ICE38), so a value under HKCU stands in for each component. -->
+    <DirectoryRef Id="InstallFolder">
+      <Component Id="Program" Guid="{9A428103-2BC2-4E6C-AF6A-118536807FA9}">
+        <RegistryValue Root="HKCU" Key="Software\Xrypt\Setup" Name="Program" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="AppExe" Source="$(var.SourceDir)\Xrypt.exe" />
+        <File Id="ReadmeMd" Source="$(var.SourceDir)\README.md" />
+        <File Id="SecurityMd" Source="$(var.SourceDir)\SECURITY.md" />
+        <File Id="ChangelogMd" Source="$(var.SourceDir)\CHANGELOG.md" />
+        <File Id="LicenseTxt" Source="$(var.SourceDir)\LICENSE" />
+        <File Id="NoticesMd" Source="$(var.SourceDir)\THIRD-PARTY-NOTICES.md" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="InstallFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveUserProgramsFolder" Directory="UserProgramsFolder" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="{5266D3D9-907B-4B91-AFAC-58E69531F34D}">
+        <Shortcut Id="AppShortcut" Name="Xrypt" Description="Monero wallet with a duress password"
+                  Target="[InstallFolder]Xrypt.exe" WorkingDirectory="InstallFolder" Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Xrypt\Setup" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Browser connections and the monero: link handler created in Settings name this program. On a real
+         uninstall (not the removal step of an upgrade) the program removes the ones that point here before
+         its file is deleted. A failure here never blocks the uninstall. -->
+    <CustomAction Id="RemoveRegistrations" FileKey="AppExe" ExeCommand="--remove-registrations"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveRegistrations" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+
+    <!-- A running copy keeps its file open and could be stopped in the middle of a save. It is asked to close
+         through its own shutdown, which locks the vault and stops its wallets, and gets up to 30 seconds. If it
+         still runs, the user is asked to close it and choose Retry. It is never killed and no reboot is asked.
+         This is the custom action of WixUtilExtension (candle and light both take -ext WixUtilExtension), so the
+         package adds no code of its own. The match is by file name, which also covers the windowless process a
+         connected browser keeps open and a copy started from another folder. -->
+    <util:CloseApplication Id="CloseRunningApp" Target="Xrypt.exe" CloseMessage="yes" Timeout="30"
+                           RebootPrompt="no" PromptToContinue="yes"
+                           Description="Xrypt, or a browser connected to it, is still open. Close Xrypt and that browser, then choose Retry." />
+
+    <Feature Id="Main" Title="Xrypt" Level="1">
+      <ComponentRef Id="Program" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>

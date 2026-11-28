@@ -1,0 +1,280 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Xrypt.Engine.Memory;
+
+namespace Xrypt.Engine.Vault;
+
+/// <summary>
+/// Converts the JSON sealed inside a vault slot.
+///
+/// The payload holds a whole <see cref="WalletProfile"/> (every wallet the password opens, its address book and
+/// the wallet open last):
+/// <code>{"v":1,"wipeOther":false,"active":"...","wallets":[{"id":...,"name":...,"type":0,"network":...,"mnemonic":...,...}],"contacts":[...]}</code>
+/// It has no real or decoy marker, so every slot has the same shape.
+/// </summary>
+internal static class SlotContent
+{
+    public const int CurrentVersion = 1;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary><see cref="Json"/> with every string value escaped and unescaped in memory this class owns (see
+    /// <see cref="SensitiveJson"/>), so no pooled buffer ever holds a seed or passphrase.</summary>
+    private static readonly JsonSerializerOptions SecretStringJson = new(Json)
+    {
+        Converters = { new SensitiveJson.StringConverter() },
+    };
+
+    /// <summary>Serializes a profile to the current schema. The returned bytes are pinned, so no moved copy is
+    /// left, and the caller owns and zeroes them. The JSON is built in memory this class owns and clears, because
+    /// the serializer's own buffer is pooled and returned with the seeds still inside.</summary>
+    public static byte[] Serialize(WalletProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        using var buffer = new SensitiveWriter(16 * 1024);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            JsonSerializer.Serialize(writer, ToDto(profile), SecretStringJson);
+        }
+
+        byte[] json = GC.AllocateUninitializedArray<byte>(buffer.WrittenCount, pinned: true);
+        buffer.WrittenSpan.CopyTo(json);
+        return json;
+    }
+
+    /// <summary>
+    /// Parses a slot payload. <paramref name="version"/> receives the version it was written in, which is always
+    /// <see cref="CurrentVersion"/>: any other version is refused.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The payload is unreadable, empty, of an unknown version or from a
+    /// newer release.</exception>
+    public static WalletProfile Deserialize(ReadOnlySpan<byte> data, out int version)
+    {
+        ReadDto? dto;
+        try
+        {
+            dto = JsonSerializer.Deserialize<ReadDto>(data, SecretStringJson);
+        }
+        catch (JsonException ex)
+        {
+            // The GCM tag verified, so the password was right, yet the payload is not readable.
+            throw new InvalidDataException("This vault comes from another version of Xrypt and cannot be read.", ex);
+        }
+
+        if (dto is null)
+        {
+            throw new InvalidDataException("The vault contents are damaged.");
+        }
+
+        if (dto.Version is > CurrentVersion)
+        {
+            throw new InvalidDataException("This vault comes from a newer version of Xrypt. Update the app to open it.");
+        }
+
+        if (dto.Version != CurrentVersion)
+        {
+            throw new InvalidDataException("This vault comes from another version of Xrypt and cannot be read.");
+        }
+
+        version = CurrentVersion;
+        return FromProfilePayload(dto);
+    }
+
+    /// <summary>Returns true for a key image in the form wallet-rpc prints, 64 lower-case hex digits. Any other
+    /// entry in the frozen list is dropped instead of being sent to the backend.</summary>
+    internal static bool IsKeyImage(string? s) =>
+        s is { Length: 64 } && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
+
+    private static ProfileDto ToDto(WalletProfile profile) =>
+        new ProfileDto
+        {
+            Version = CurrentVersion,
+            WipeOther = profile.WipeOtherSlotOnUnlock,
+            Active = profile.ActiveWalletId,
+            Wallets = profile.Wallets.Select(w => new WalletDto
+            {
+                Id = w.Id,
+                Name = w.Name,
+                Kind = w.Kind,
+                Network = w.Network,
+                Mnemonic = w.Mnemonic,
+                SeedOffset = w.SeedOffset,
+                Address = w.Address,
+                ViewKey = w.ViewKey,
+                SpendKey = w.SpendKey,
+                RestoreHeight = w.RestoreHeight,
+                DaemonAddress = w.DaemonAddress,
+                BackupNodes = w.BackupNodes,
+                EphemeralWalletPassword = w.EphemeralWalletPassword,
+                SubaddressCounts = w.SubaddressCounts,
+                Labels = w.Labels,
+                AccountLabels = w.AccountLabels,
+                TxNotes = w.TxNotes,
+                Frozen = w.FrozenKeyImages,
+                Payments = w.Payments.ToDictionary(p => p.Key, p => new PaymentDto
+                {
+                    TxKey = p.Value.TxKey,
+                    Destinations = p.Value.Destinations.Select(d => new DestinationDto { Address = d.Address, Amount = d.Amount }).ToList(),
+                    NeedsCheck = p.Value.NeedsCheck,
+                }, StringComparer.Ordinal),
+            }).ToList(),
+            Contacts = profile.Contacts.Select(c => new ContactDto { Id = c.Id, Name = c.Name, Address = c.Address, Note = c.Note }).ToList(),
+        };
+
+    private static WalletProfile FromProfilePayload(ReadDto dto)
+    {
+        var profile = new WalletProfile
+        {
+            ActiveWalletId = dto.Active ?? string.Empty,
+            WipeOtherSlotOnUnlock = dto.WipeOther,
+        };
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (WalletDto w in dto.Wallets ?? [])
+        {
+            string id = string.IsNullOrEmpty(w.Id) || !seen.Add(w.Id) ? WalletCredentials.NewId() : w.Id;
+            seen.Add(id);
+            profile.Wallets.Add(new WalletCredentials
+            {
+                Id = id,
+                Name = string.IsNullOrWhiteSpace(w.Name) ? WalletCredentials.DefaultName : w.Name,
+                Kind = w.Kind,
+                Network = w.Network,
+                Mnemonic = w.Mnemonic ?? string.Empty,
+                SeedOffset = w.SeedOffset ?? string.Empty,
+                Address = w.Address ?? string.Empty,
+                ViewKey = w.ViewKey ?? string.Empty,
+                SpendKey = w.SpendKey ?? string.Empty,
+                RestoreHeight = w.RestoreHeight,
+                DaemonAddress = w.DaemonAddress ?? string.Empty,
+                BackupNodes = WalletCredentials.CleanBackupNodes(w.BackupNodes, w.DaemonAddress),
+                EphemeralWalletPassword = w.EphemeralWalletPassword ?? string.Empty,
+                SubaddressCounts = w.SubaddressCounts ?? new(),
+                Labels = w.Labels ?? new(),
+                AccountLabels = w.AccountLabels ?? new(),
+                TxNotes = w.TxNotes ?? new(),
+                FrozenKeyImages = (w.Frozen ?? []).Where(IsKeyImage).Distinct(StringComparer.Ordinal).ToList(),
+                Payments = ReadPayments(w.Payments),
+            });
+        }
+
+        if (profile.Wallets.Count == 0)
+        {
+            throw new InvalidDataException("This vault contains no wallet.");
+        }
+
+        foreach (ContactDto c in dto.Contacts ?? [])
+        {
+            profile.Contacts.Add(new Contact
+            {
+                Id = string.IsNullOrEmpty(c.Id) ? WalletCredentials.NewId() : c.Id,
+                Name = c.Name ?? string.Empty,
+                Address = c.Address ?? string.Empty,
+                Note = c.Note ?? string.Empty,
+            });
+        }
+
+        return profile;
+    }
+
+    /// <summary>Reads the sent payments of a slot in their written order. A payment whose id or key does not have
+    /// the wallet-rpc form is dropped, and so is a destination beyond the most one transaction pays or with an
+    /// implausible address. A slot without the field has no payments.</summary>
+    private static Dictionary<string, SentPayment> ReadPayments(Dictionary<string, PaymentDto>? stored)
+    {
+        var payments = new Dictionary<string, SentPayment>(StringComparer.Ordinal);
+        foreach ((string txId, PaymentDto? p) in stored ?? new Dictionary<string, PaymentDto>())
+        {
+            if (p is null || !SentPayment.IsTxId(txId) || !SentPayment.IsTxKey(p.TxKey))
+            {
+                continue;
+            }
+
+            payments.TryAdd(txId.ToLowerInvariant(), new SentPayment
+            {
+                TxKey = p.TxKey!.ToLowerInvariant(),
+                Destinations = SentPayment.CleanDestinations(
+                    (p.Destinations ?? []).Select(d => d is null ? null : new SentDestination { Address = d.Address ?? string.Empty, Amount = d.Amount })),
+                NeedsCheck = p.NeedsCheck,
+            });
+        }
+
+        return payments;
+    }
+
+    /// <summary>The shape as written.</summary>
+    private sealed class ProfileDto
+    {
+        [JsonPropertyName("v")] public int Version { get; set; }
+        [JsonPropertyName("wipeOther")] public bool WipeOther { get; set; }
+        [JsonPropertyName("active")] public string? Active { get; set; }
+        [JsonPropertyName("wallets")] public List<WalletDto>? Wallets { get; set; }
+        [JsonPropertyName("contacts")] public List<ContactDto>? Contacts { get; set; }
+    }
+
+    /// <summary>The shape as read. A missing "v" reads as null and is refused.</summary>
+    private sealed class ReadDto
+    {
+        [JsonPropertyName("v")] public int? Version { get; set; }
+        [JsonPropertyName("wipeOther")] public bool WipeOther { get; set; }
+        [JsonPropertyName("active")] public string? Active { get; set; }
+        [JsonPropertyName("wallets")] public List<WalletDto>? Wallets { get; set; }
+        [JsonPropertyName("contacts")] public List<ContactDto>? Contacts { get; set; }
+    }
+
+    private sealed class WalletDto
+    {
+        [JsonPropertyName("id")] public string? Id { get; set; }
+        [JsonPropertyName("name")] public string? Name { get; set; }
+        // Named "type" rather than "kind", so nothing in the payload reads like a real/decoy marker.
+        [JsonPropertyName("type")] public WalletKind Kind { get; set; }
+        [JsonPropertyName("network")] public MoneroNetwork Network { get; set; }
+        [JsonPropertyName("mnemonic")] public string? Mnemonic { get; set; }
+        [JsonPropertyName("seedOffset")] public string? SeedOffset { get; set; }
+        [JsonPropertyName("address")] public string? Address { get; set; }
+        [JsonPropertyName("viewKey")] public string? ViewKey { get; set; }
+        [JsonPropertyName("spendKey")] public string? SpendKey { get; set; }
+        [JsonPropertyName("restoreHeight")] public ulong RestoreHeight { get; set; }
+        [JsonPropertyName("daemonAddress")] public string? DaemonAddress { get; set; }
+
+        // Written in every slot, as [] when empty, in the same way as "frozen". A reader that does not know the
+        // field skips it, and a slot without it reads as the current node alone.
+        [JsonPropertyName("nodes")] public List<string>? BackupNodes { get; set; }
+        [JsonPropertyName("ephemeralWalletPassword")] public string? EphemeralWalletPassword { get; set; }
+        [JsonPropertyName("subaddresses")] public Dictionary<uint, uint>? SubaddressCounts { get; set; }
+        [JsonPropertyName("labels")] public Dictionary<string, string>? Labels { get; set; }
+        [JsonPropertyName("accountLabels")] public Dictionary<uint, string>? AccountLabels { get; set; }
+        [JsonPropertyName("notes")] public Dictionary<string, string>? TxNotes { get; set; }
+
+        // Written in every slot, as [] when empty, whatever its wallets hold.
+        [JsonPropertyName("frozen")] public List<string>? Frozen { get; set; }
+
+        // Written in every slot, as {} when empty, for the same reason. Keyed by transaction id.
+        [JsonPropertyName("payments")] public Dictionary<string, PaymentDto>? Payments { get; set; }
+    }
+
+    private sealed class PaymentDto
+    {
+        [JsonPropertyName("txKey")] public string? TxKey { get; set; }
+        [JsonPropertyName("destinations")] public List<DestinationDto>? Destinations { get; set; }
+        [JsonPropertyName("needsCheck")] public bool NeedsCheck { get; set; }
+    }
+
+    private sealed class DestinationDto
+    {
+        [JsonPropertyName("address")] public string? Address { get; set; }
+        [JsonPropertyName("amount")] public ulong Amount { get; set; }
+    }
+
+    private sealed class ContactDto
+    {
+        [JsonPropertyName("id")] public string? Id { get; set; }
+        [JsonPropertyName("name")] public string? Name { get; set; }
+        [JsonPropertyName("address")] public string? Address { get; set; }
+        [JsonPropertyName("note")] public string? Note { get; set; }
+    }
+}

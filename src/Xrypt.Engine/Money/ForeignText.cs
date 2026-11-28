@@ -1,0 +1,91 @@
+using System.Buffers;
+using System.Globalization;
+using System.Text;
+
+namespace Xrypt.Engine.Money;
+
+/// <summary>
+/// Prepares text that comes from outside the program (a payment link note, or a label or path sent by the browser)
+/// for display, so that nothing in it can alter how the surrounding text reads. A character counts as hidden when it
+/// is a control or format character (line breaks, bidirectional overrides, invisible joiners, tag characters), a line
+/// or paragraph separator, a private-use or unassigned code point, or part of malformed UTF-16 (a lone surrogate).
+/// </summary>
+public static class ForeignText
+{
+    /// <summary>Returns true when <paramref name="text"/> contains a hidden character as defined on the class.</summary>
+    public static bool HasHiddenCharacters(string? text)
+    {
+        ReadOnlySpan<char> remaining = text;
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out Rune rune, out int consumed) != OperationStatus.Done || IsHidden(rune))
+            {
+                return true;
+            }
+
+            remaining = remaining[consumed..];
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns a displayable copy of <paramref name="text"/>. Hidden characters are removed, each run of whitespace
+    /// (tabs and line breaks included) becomes one space, and the ends are trimmed. A result longer than
+    /// <paramref name="maxLength"/> UTF-16 units is cut on a character boundary, never inside a surrogate pair, and
+    /// ends in "...".
+    /// </summary>
+    public static string Clean(string? text, int maxLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxLength, 4);
+        var output = new StringBuilder();
+        bool isSpacePending = false;
+        ReadOnlySpan<char> remaining = text;
+        while (!remaining.IsEmpty)
+        {
+            OperationStatus status = Rune.DecodeFromUtf16(remaining, out Rune rune, out int consumed);
+            remaining = remaining[consumed..];
+            if (status != OperationStatus.Done)
+            {
+                continue; // lone surrogate
+            }
+
+            if (Rune.IsWhiteSpace(rune))
+            {
+                isSpacePending = output.Length > 0;
+                continue;
+            }
+
+            if (IsHidden(rune))
+            {
+                continue;
+            }
+
+            if (isSpacePending)
+            {
+                output.Append(' ');
+                isSpacePending = false;
+            }
+
+            output.Append(rune.ToString());
+        }
+
+        if (output.Length <= maxLength)
+        {
+            return output.ToString();
+        }
+
+        int cutAt = maxLength - 3;
+        if (char.IsLowSurrogate(output[cutAt]))
+        {
+            cutAt--; // the pair stays together
+        }
+
+        return output.ToString(0, cutAt).TrimEnd() + "...";
+    }
+
+    private static bool IsHidden(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+            or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+            or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Surrogate;
+}

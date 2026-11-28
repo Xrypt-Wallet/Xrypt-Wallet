@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:            # every branch, so the Windows-only code gets its unit tests (e2e-windows.yml runs the real exe)
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  AVALONIA_TELEMETRY_OPTOUT: 1 # Avalonia.BuildServices: no build-time usage report
+
+jobs:
+  build-and-test:
+    name: Build + unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows runs the GetExtendedTcpTable port-ownership check and the kill-on-close job object.
+        # macOS covers the fail-closed path where port ownership cannot be checked yet.
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json # the exact SDK, so the runtime packs it brings are fixed too
+      - run: dotnet restore Xrypt.sln
+      - name: Build (warnings are errors)
+        run: dotnet build Xrypt.sln -c Release --no-restore
+      - name: Unit tests (reflection runner; fails on zero discovered tests)
+        run: dotnet run -c Release --no-build --project tools/UnitRunner
+      - name: Unit tests (xUnit)
+        run: dotnet test tests/Xrypt.Engine.Tests -c Release --no-build
+      - name: Runtime packs match their pinned hashes (what a release would embed)
+        if: matrix.os == 'ubuntu-24.04'
+        run: bash tools/runtime-packs.sh check --restore
+
+  regtest-integration:
+    name: Integration + end-to-end vs real monero-wallet-rpc (private regtest chain)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json # the exact SDK, so the runtime packs it brings are fixed too
+      - name: Install Monero from the Ubuntu archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends monero
+          monero-wallet-rpc --version
+      - name: Start a private regtest node (no network, instant mining)
+        run: |
+          monerod --regtest --offline --fixed-difficulty 1 --data-dir "$RUNNER_TEMP/regtest" \
+                  --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18081 --no-igd --hide-my-port \
+                  --non-interactive --detach
+          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:18081/get_height && exit 0; sleep 1; done
+          echo "monerod did not come up" >&2; exit 1
+      - name: Integration tests (RPC auth, artifact containment, funds flow, duress)
+        env:
+          XRYPT_WALLET_RPC: /usr/bin/monero-wallet-rpc
+          XRYPT_DAEMON: http://127.0.0.1:18081
+          XRYPT_NETWORK: regtest
+        run: dotnet test tests/Xrypt.Chain.Tests -c Release --logger "console;verbosity=normal"
+      - name: End-to-end through the real UI (create, verify seed, duress, unlock, receive, send, history)
+        env:
+          XRYPT_UI_DAEMON: http://127.0.0.1:18081
+        run: dotnet run -c Release --project tests/Xrypt.Ui.Headless -- e2e-screens
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()   # the screenshots matter most when a step failed
+        with:
+          name: e2e-screens-linux
+          path: e2e-screens/
+          if-no-files-found: warn
+
+  regtest-integration-macos:
+    name: Integration vs real monero-wallet-rpc on macOS (private regtest chain)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Install Monero
+        run: |
+          brew install monero
+          "$(brew --prefix)/bin/monero-wallet-rpc" --version
+      - name: Start a private regtest node (no network, instant mining)
+        run: |
+          "$(brew --prefix)/bin/monerod" --regtest --offline --fixed-difficulty 1 --data-dir "$RUNNER_TEMP/regtest"                   --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18081 --no-igd --hide-my-port                   --non-interactive --detach
+          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:18081/get_height && exit 0; sleep 1; done
+          echo "monerod did not come up" >&2; exit 1
+      - name: Integration tests (the port-ownership check on a Mac, RPC auth, funds flow)
+        env:
+          XRYPT_DAEMON: http://127.0.0.1:18081
+          XRYPT_NETWORK: regtest
+        run: |
+          export XRYPT_WALLET_RPC="$(brew --prefix)/bin/monero-wallet-rpc"
+          dotnet test tests/Xrypt.Chain.Tests -c Release --logger "console;verbosity=normal"
+
+  extension:
+    name: Browser link extension (unit tests + build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Unit tests (Node's own test runner; the extension has no dependencies)
+        run: node --test extension/test/*.test.mjs
+      - name: Build the Chrome and Firefox packages (fails if their ids are not the ones the program allows)
+        run: node extension/build.mjs --zip extension-dist --name Xrypt-dev-${GITHUB_SHA::7}-browser
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-extension
+          path: extension-dist/
+
+  ui-snapshots:
+    name: UI smoke test + screenshots
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json # the exact SDK, so the runtime packs it brings are fixed too
+      - name: A QR decoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zbar-tools
+      - name: Render every screen (fails on any binding error or a QR/address mismatch)
+        run: dotnet run -c Release --project tools/ScreenChecks -- ui-snapshots
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-snapshots
+          path: ui-snapshots/

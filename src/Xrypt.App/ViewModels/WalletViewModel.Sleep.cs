@@ -1,0 +1,16 @@
+namespace Xrypt.App.ViewModels;
+
+public sealed partial class WalletViewModel
+{
+    /// <summary>Stops the work of this wallet and ends its backend process at once, without waiting, because
+    /// the computer is about to sleep. The lock that follows stops it properly and shreds its files.</summary>
+    internal void KillBackendNow()
+    {
+        WipeRevealedSecrets();
+        RevealPassword.Clear();
+        RemovePassword.Clear();
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { } // a wallet still opening starts no backend after this
+        _secure?.Dispose(); // a secure wallet not started yet (waiting for Tor, for example) holds its typed keys, which are zeroed before the sleep
+        _wallet.KillBackendNow();
+    }
+}

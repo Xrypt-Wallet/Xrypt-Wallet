@@ -1,0 +1,207 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Views.Wallet.ToolsTab"
+             x:DataType="vm:WalletViewModel">
+    <ScrollViewer Margin="0,14,0,0">
+        <StackPanel Spacing="14">
+            <!-- One tool at a time, so each fits the first screen and its fields span the card width -->
+            <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,0,0,0">
+                <RadioButton Classes="chip" GroupName="ToolsSection" Content="Payment proof" AutomationProperties.AutomationId="Tools.SectionPayment"
+                             IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}"/>
+                <RadioButton Classes="chip" GroupName="ToolsSection" Content="Messages" AutomationProperties.AutomationId="Tools.SectionMessages"
+                             IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}"/>
+                <RadioButton Classes="chip" GroupName="ToolsSection" Content="Balance proof" AutomationProperties.AutomationId="Tools.SectionBalance"
+                             IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}"/>
+                <RadioButton Classes="chip" GroupName="ToolsSection" Content="Maintenance" AutomationProperties.AutomationId="Tools.SectionMaintenance"
+                             IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}"/>
+            </StackPanel>
+
+            <!-- ===== Prove or check a payment ===== -->
+            <Border Classes="card" Padding="22,20" IsVisible="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}">
+                <StackPanel Spacing="10">
+                    <StackPanel Classes="toolHeader">
+                        <c:Icon Data="{StaticResource IconShield}" Width="18" Height="18" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Prove a payment or check one" Classes="h2" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <c:HelpNote InfoId="Tools.PaymentProof.Info" Title="payment proofs" Summary="A transaction key proves one payment and cannot spend."
+                                Detail="A transaction key proves that a single payment reached an address and nothing else; it cannot spend. Look up the key of a payment this wallet sent, or check a payment that someone claims to have sent you."/>
+                    <!-- Labeled above as well as by placeholders, so a filled box still says what it holds. -->
+                    <StackPanel Spacing="10">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="TRANSACTION ID" Classes="eyebrow"/>
+                            <TextBox Classes="mono" FontSize="12" PlaceholderText="64 hex characters" AutomationProperties.AutomationId="Proof.TxId"
+                                     AutomationProperties.Name="Transaction ID" Text="{Binding VerifyTxId}"/>
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="TRANSACTION KEY" Classes="eyebrow"/>
+                            <TextBox Classes="mono" FontSize="12" PlaceholderText="From the sender, or press Fetch the key from this wallet" AutomationProperties.AutomationId="Proof.TxKey"
+                                     AutomationProperties.Name="Transaction key" Text="{Binding VerifyTxKey}"/>
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="ADDRESS THE PAYMENT WENT TO" Classes="eyebrow"/>
+                            <TextBox Classes="mono" FontSize="12" PlaceholderText="Address of the recipient" AutomationProperties.AutomationId="Proof.Address"
+                                     AutomationProperties.Name="Destination address" Text="{Binding VerifyAddress}"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <WrapPanel Orientation="Horizontal">
+                        <Button Classes="accent" Margin="0,0,8,6" AutomationProperties.AutomationId="Proof.Verify" AutomationProperties.Name="Check payment" Command="{Binding VerifyPaymentCommand}">
+                            <TextBlock Text="Check payment"/>
+                        </Button>
+                        <Button Content="Fetch the key from this wallet" Margin="0,0,8,6" AutomationProperties.AutomationId="Proof.FetchKey" Command="{Binding FetchTxKeyCommand}"
+                                ToolTip.Tip="Find the transaction key of a payment sent from this wallet"/>
+                        <Button Content="Use the most recent send" Margin="0,0,8,6" AutomationProperties.AutomationId="Proof.UseLast" Command="{Binding PrefillVerifyFromLastCommand}" IsVisible="{Binding HasLastTx}"/>
+                        <Button Margin="0,0,8,6" AutomationProperties.AutomationId="Proof.CopyKey" AutomationProperties.Name="Copy key" Command="{Binding CopyVerifyTxKeyCommand}"
+                                IsVisible="{Binding VerifyTxKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <c:Icon Data="{StaticResource IconCopy}" Width="15" Height="15"/>
+                                <TextBlock Text="Copy key"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                    <TextBlock AutomationProperties.AutomationId="Proof.Result" AutomationProperties.LiveSetting="Polite" Text="{Binding VerifyResult}" TextWrapping="Wrap" FontSize="12.5"
+                               IsVisible="{Binding VerifyResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               Foreground="{Binding VerifyOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== Messages: sign with this wallet, or check a signature ===== -->
+            <Grid ColumnDefinitions="*,14,*" IsVisible="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}">
+                <Border Grid.Column="0" Classes="card" Padding="22,20">
+                    <StackPanel Spacing="10">
+                        <StackPanel Classes="toolHeader">
+                            <c:Icon Data="{StaticResource IconEdit}" Width="18" Height="18" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Sign a message" Classes="h2" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <c:HelpNote InfoId="Tools.Sign.Info" Title="signing a message" Summary="Proves control of this wallet without moving funds."
+                                    Detail="Proves that you control the main address of this wallet, without moving funds."/>
+                        <TextBox AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="160" PlaceholderText="Message you want to sign"
+                                 AutomationProperties.AutomationId="Tools.SignMessage" AutomationProperties.Name="Message to sign" Text="{Binding SignMessage}"/>
+                        <Button HorizontalAlignment="Left" Classes="accent" AutomationProperties.AutomationId="Tools.Sign" AutomationProperties.Name="Sign" Command="{Binding SignCommand}" IsEnabled="{Binding CanSpend}">
+                            <TextBlock Text="Sign"/>
+                        </Button>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !CanSpend}" AutomationProperties.AutomationId="Tools.SignWatchOnlyNote"
+                                   Text="A watch-only wallet has no spend key, so it cannot sign."/>
+                        <Border Classes="inset" Padding="12,10" IsVisible="{Binding Signature, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <SelectableTextBlock Classes="mono" FontSize="11.5" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.Signature" Text="{Binding Signature}"/>
+                                <Button Grid.Column="1" Classes="ghost icon" VerticalAlignment="Top" Margin="8,0,0,0" AutomationProperties.AutomationId="Tools.CopySignature"
+                                        AutomationProperties.Name="Copy signature" ToolTip.Tip="Copy signature" Command="{Binding CopySignatureCommand}">
+                                    <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                </Button>
+                            </Grid>
+                        </Border>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.SignNotice" AutomationProperties.LiveSetting="Polite" Text="{Binding SignNotice}"
+                                   IsVisible="{Binding SignNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                        <Button Classes="link" HorizontalAlignment="Left" Content="Copy the main address" AutomationProperties.AutomationId="Tools.CopyMainAddress"
+                                Command="{Binding CopyPrimaryAddressCommand}" IsVisible="{Binding Signature, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Classes="card" Padding="22,20">
+                    <StackPanel Spacing="10">
+                        <StackPanel Classes="toolHeader">
+                            <c:Icon Data="{StaticResource IconCheck}" Width="18" Height="18" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Check a signed message" Classes="h2" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <c:HelpNote InfoId="Tools.CheckMessage.Info" Title="checking a signed message" Summary="Only a spend-key signature proves control of an address."
+                                    Detail="Only a signature made with the spend key proves control of the address. A view-key signature shows only that the signer can see its payments."/>
+                        <TextBox AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="140" PlaceholderText="The message, exactly as it was signed"
+                                 AutomationProperties.AutomationId="Tools.CheckMessage" AutomationProperties.Name="Signed message" Text="{Binding CheckMessage}"/>
+                        <TextBox Classes="mono" FontSize="12" PlaceholderText="Their address" AutomationProperties.AutomationId="Tools.CheckAddress"
+                                 AutomationProperties.Name="Address of the signer" Text="{Binding CheckMessageAddress}"/>
+                        <TextBox Classes="mono" FontSize="12" PlaceholderText="Signature (SigV2…)" AutomationProperties.AutomationId="Tools.CheckSignature"
+                                 AutomationProperties.Name="Signature" Text="{Binding CheckMessageSignature}"/>
+                        <Button HorizontalAlignment="Left" Content="Check signature" AutomationProperties.AutomationId="Tools.CheckMessageButton" Command="{Binding CheckMessageCommand}"/>
+                        <TextBlock FontSize="12.5" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.CheckMessageResult" AutomationProperties.LiveSetting="Polite" Text="{Binding CheckMessageResult}"
+                                   IsVisible="{Binding CheckMessageResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   Foreground="{Binding CheckMessageOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- ===== Reserve proofs: prove a balance, or check one ===== -->
+            <Grid ColumnDefinitions="*,14,*" IsVisible="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}">
+                <Border Grid.Column="0" Classes="card" Padding="22,20">
+                    <StackPanel Spacing="10">
+                        <StackPanel Classes="toolHeader">
+                            <c:Icon Data="{StaticResource IconWallet}" Width="18" Height="18" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Prove your balance" Classes="h2" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <c:HelpNote InfoId="Tools.Reserve.Info" Title="reserve proofs" Summary="Shows that this account holds at least some amount."
+                                    Detail="A reserve proof shows that this account holds at least some amount. Leave the amount empty to prove the whole account apart from frozen coins. The checker learns the total, not your history."/>
+                        <Grid ColumnDefinitions="150,10,*">
+                            <TextBox Grid.Column="0" Classes="mono" PlaceholderText="Amount (optional)" AutomationProperties.AutomationId="Tools.ReserveAmount"
+                                     AutomationProperties.Name="Amount to prove" Text="{Binding ReserveAmountText}"/>
+                            <TextBox Grid.Column="2" PlaceholderText="Message (for example who asked, and when)" AutomationProperties.AutomationId="Tools.ReserveMessage"
+                                     AutomationProperties.Name="Proof message" Text="{Binding ReserveMessage}"/>
+                        </Grid>
+                        <Button HorizontalAlignment="Left" Classes="accent" AutomationProperties.AutomationId="Tools.CreateReserve" AutomationProperties.Name="Create proof" Command="{Binding CreateReserveProofCommand}" IsEnabled="{Binding CanSpend}">
+                            <TextBlock Text="Create proof"/>
+                        </Button>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !CanSpend}" AutomationProperties.AutomationId="Tools.ReserveWatchOnlyNote"
+                                   Text="A watch-only wallet has no spend key, so it cannot create a reserve proof."/>
+                        <Border Classes="inset" Padding="12,10" IsVisible="{Binding ReserveProof, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <ScrollViewer MaxHeight="120">
+                                    <SelectableTextBlock Classes="mono" FontSize="11" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.ReserveProof" Text="{Binding ReserveProof}"/>
+                                </ScrollViewer>
+                                <Button Grid.Column="1" Classes="ghost icon" VerticalAlignment="Top" Margin="8,0,0,0" AutomationProperties.AutomationId="Tools.CopyReserve"
+                                        AutomationProperties.Name="Copy proof" ToolTip.Tip="Copy proof" Command="{Binding CopyReserveProofCommand}">
+                                    <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
+                                </Button>
+                            </Grid>
+                        </Border>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.ReserveNotice" AutomationProperties.LiveSetting="Polite" Text="{Binding ReserveNotice}"
+                                   IsVisible="{Binding ReserveNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Classes="card" Padding="22,20">
+                    <StackPanel Spacing="10">
+                        <StackPanel Classes="toolHeader">
+                            <c:Icon Data="{StaticResource IconSearch}" Width="18" Height="18" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Check a balance proof" Classes="h2" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBox Classes="mono" FontSize="12" PlaceholderText="Their main address" AutomationProperties.AutomationId="Tools.CheckReserveAddress"
+                                 AutomationProperties.Name="Address of the prover" Text="{Binding CheckReserveAddress}"/>
+                        <TextBox PlaceholderText="The message (when one was used)" AutomationProperties.AutomationId="Tools.CheckReserveMessage"
+                                 AutomationProperties.Name="Proof message" Text="{Binding CheckReserveMessage}"/>
+                        <TextBox Classes="mono" FontSize="11.5" AcceptsReturn="False" TextWrapping="Wrap" MaxHeight="120" PlaceholderText="The proof (ReserveProofV2…)"
+                                 AutomationProperties.AutomationId="Tools.CheckReserveProof" AutomationProperties.Name="Reserve proof" Text="{Binding CheckReserveProof}"/>
+                        <Button HorizontalAlignment="Left" Content="Check proof" AutomationProperties.AutomationId="Tools.CheckReserveButton" Command="{Binding CheckReserveProofCommand}"/>
+                        <TextBlock FontSize="12.5" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.CheckReserveResult" AutomationProperties.LiveSetting="Polite" Text="{Binding CheckReserveResult}"
+                                   IsVisible="{Binding CheckReserveResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   Foreground="{Binding CheckReserveOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- ===== Maintenance ===== -->
+            <Border Classes="card" Padding="22,18" IsVisible="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}">
+                <!-- The button comes first, so Tab reaches it before the "i" of its note -->
+                <Grid ColumnDefinitions="*,16,Auto">
+                    <Button Grid.Column="2" VerticalAlignment="Center" AutomationProperties.AutomationId="Tools.RescanSpent" AutomationProperties.Name="Check spent outputs again" Command="{Binding RescanSpentCommand}"
+                            IsEnabled="{Binding CanRescanSpent}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:Icon Data="{StaticResource IconRefresh}" Width="16" Height="16" Classes.spin="{Binding RescanSpentCommand.IsRunning}"/>
+                            <TextBlock Text="Check spent outputs again"/>
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="Is the balance wrong?" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                        <c:HelpNote InfoId="Tools.RescanSpent.Info" Title="checking spent outputs again" Summary="Asks the node again which outputs are spent."
+                                    Detail="Asks the node again which outputs of this wallet are spent. This repairs a balance a faulty node got wrong; it does not rescan the chain."/>
+                        <Border conv:CloseButtons.Enabled="True" IsVisible="{Binding !CanRescanSpent}" AutomationProperties.AutomationId="Tools.RescanNeedsLocalNodeCallout">
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}"
+                                       AutomationProperties.AutomationId="Tools.RescanNeedsLocalNode"
+                                       Text="Only with a node on this computer: the node receives every key image of this wallet, which would let a remote node spot your future spends."/>
+                        </Border>
+                        <TextBlock Classes="caption" AutomationProperties.AutomationId="Tools.RescanNotice" AutomationProperties.LiveSetting="Polite" Text="{Binding RescanNotice}" TextWrapping="Wrap"
+                                   IsVisible="{Binding RescanNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

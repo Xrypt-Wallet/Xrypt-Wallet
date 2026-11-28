@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Tests call internal helpers such as port ownership, stderr scrubbing and session layout.
+         UnitRunner compiles the unit-test sources into its own assembly and needs the same access. -->
+    <InternalsVisibleTo Include="Xrypt.Engine.Tests" />
+    <InternalsVisibleTo Include="Xrypt.Chain.Tests" />
+    <InternalsVisibleTo Include="UnitRunner" />
+    <InternalsVisibleTo Include="ScreenChecks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Argon2id for password hashing and key derivation. -->
+    <PackageReference Include="Konscious.Security.Cryptography.Argon2" Version="1.3.1" />
+    <!-- bzip2 for the official Monero CLI archives (.tar.bz2) on Linux and macOS. -->
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- binaryFate's public key as shipped in the Monero source tree (utils/gpg_keys). The installer
+         trusts it only for the fingerprints pinned in MoneroSigningKeys. -->
+    <EmbeddedResource Include="Provisioning\binaryfate.asc" LogicalName="Xrypt.Engine.Provisioning.binaryfate.asc" />
+    <!-- The Tor Browser Developers key as exported from Tor Project's WKD. The Tor installer trusts
+         only the signing subkey pinned in TorSigningKeys. -->
+    <EmbeddedResource Include="Provisioning\torbrowser.asc" LogicalName="Xrypt.Engine.Provisioning.torbrowser.asc" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1080" d:DesignHeight="714"
+             x:Class="Xrypt.App.Views.DestroyConfirmView"
+             x:DataType="vm:DestroyConfirmViewModel"
+             IsVisible="{Binding IsOpen}">
+
+    <!-- Switch on automatic destroy? Shown over a scrim; Tab cycles through the dialog and never reaches the screen under it -->
+    <Border x:Name="Scrim" Background="{DynamicResource Scrim}">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Border x:Name="Sheet" Classes="card solid" Width="560" Padding="28,26" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm" AutomationProperties.Name="{Binding Title}">
+            <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource DangerBrush}" Margin="0,3,12,0" VerticalAlignment="Top"/>
+                    <TextBlock Grid.Column="1" Classes="h2" TextWrapping="Wrap" Text="{Binding Title}"
+                               AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="{Binding Announcement}"/>
+                    <Button Grid.Column="2" Classes="ghost icon" VerticalAlignment="Top" Margin="10,-4,-6,0"
+                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.Close" AutomationProperties.Name="Close"
+                            ToolTip.Tip="Close" Command="{Binding CancelCommand}">
+                        <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
+                    </Button>
+                </Grid>
+                <StackPanel Spacing="10">
+                    <TextBlock TextWrapping="Wrap" Text="{Binding WhatGoes}"/>
+                    <TextBlock TextWrapping="Wrap" Text="{Binding Recovery}"/>
+                    <TextBlock TextWrapping="Wrap" Classes="muted" Text="{Binding NotReached}"/>
+                    <TextBlock TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" Text="{Binding Anyone}"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="*,10,*">
+                    <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.Cancel" Command="{Binding CancelCommand}"/>
+                    <Button Grid.Column="2" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.TurnOn" AutomationProperties.Name="Turn on automatic destroy" Command="{Binding TurnOnCommand}">
+                        <TextBlock Text="Turn on automatic destroy"/>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+      </ScrollViewer>
+    </Border>
+</UserControl>

@@ -1,0 +1,744 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Xrypt.Engine.Logging;
+using Xrypt.Engine.Memory;
+using Xrypt.Engine.Money;
+
+namespace Xrypt.Engine.Rpc;
+
+/// <summary>
+/// Talks JSON-RPC 2.0 to a running monero-wallet-rpc instance. The wallet-rpc child requires HTTP Digest
+/// authentication with random per-session credentials (see <see cref="MoneroProcessManager"/>); without it, anything
+/// that can reach loopback could send requests, including a web page through a cross-origin simple POST or DNS
+/// rebinding, and the latter can read responses such as the seed returned by query_key. Amounts are in atomic units,
+/// where 1 XMR equals 1e12 units.
+/// </summary>
+public sealed class MoneroRpcClient : IDisposable
+{
+    public const ulong AtomicUnitsPerXmr = 1_000_000_000_000;
+
+    private readonly HttpClient _http;
+    private int _id;
+
+    public MoneroRpcClient(Uri endpoint, string? rpcUser = null, string? rpcPassword = null)
+        : this(endpoint, string.IsNullOrEmpty(rpcUser) ? null : new NetworkCredential(rpcUser, rpcPassword))
+    {
+    }
+
+    public MoneroRpcClient(Uri endpoint, NetworkCredential? credential)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        var handler = new SocketsHttpHandler
+        {
+            // Loopback traffic that can carry a seed is never sent through a system or environment proxy.
+            UseProxy = false,
+            AllowAutoRedirect = false,
+        };
+
+        if (credential is not null)
+        {
+            // Only Digest is registered, so a server that issues a Basic challenge (which monero-wallet-rpc does not)
+            // never receives the password in clear text.
+            handler.Credentials = new CredentialCache { { endpoint, "Digest", credential } };
+            handler.PreAuthenticate = true;
+        }
+
+        _http = new HttpClient(handler)
+        {
+            BaseAddress = endpoint,
+            Timeout = TimeSpan.FromMinutes(5),
+        };
+    }
+
+    // The monero-wallet-rpc parser answers "params": null with -32600 Invalid Request, so the field is left out when
+    // there are no parameters, and null properties are dropped from params objects. String values are escaped in
+    // memory owned by this client, because a seed passphrase containing '+' or an accent would otherwise pass through
+    // a pooled buffer.
+    private static readonly JsonSerializerOptions RpcJson = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new SensitiveJson.StringConverter() },
+    };
+
+    private sealed class RpcResponse<T>
+    {
+        [JsonPropertyName("result")] public T? Result { get; set; }
+        [JsonPropertyName("error")] public RpcError? Error { get; set; }
+    }
+
+    /// <summary>Stands for a result the caller ignores. It keeps nothing, because restore_deterministic_wallet returns
+    /// the seed, which a JsonElement would otherwise hold on to.</summary>
+    private struct RpcAck
+    {
+    }
+
+    private sealed class RpcError
+    {
+        [JsonPropertyName("code")] public int Code { get; set; }
+        [JsonPropertyName("message")] public string Message { get; set; } = "";
+    }
+
+    /// <summary>Reports an error from monero-wallet-rpc or from the exchange with it. <see cref="Exception.Message"/>
+    /// names the method and gives the backend's error text, and may be shown and logged; <see cref="Diagnostics"/>
+    /// holds the redacted request and response for debugging.</summary>
+    public sealed class MoneroRpcException(int code, string message, string? diagnostics = null)
+        : Exception($"monero-wallet-rpc error {code}: {message}")
+    {
+        public int Code { get; } = code;
+
+        /// <summary>
+        /// Gets the method and a redacted excerpt of the response. <see cref="LogScrubber"/> has masked seeds,
+        /// passwords and keys, but destination addresses, amounts and restore heights can remain, which would be
+        /// enough to tie a persistent log line to one particular wallet in the vault. It is therefore kept out of
+        /// <see cref="Exception.Message"/> and never written to the program log.
+        /// </summary>
+        public string Diagnostics { get; } = diagnostics ?? string.Empty;
+    }
+
+    /// <summary>The response size limit in bytes. The largest responses (get_transfers and incoming_transfers) use
+    /// under a kilobyte per entry, so this allows a few hundred thousand entries while stopping an endless response
+    /// before it exhausts memory.</summary>
+    internal const int MaxResponseBytes = 256 * 1024 * 1024;
+
+    /// <summary>The response size limit for get_version, whose real answer is a few dozen bytes. It is called before
+    /// the port owner has been verified, so the responder may be another program.</summary>
+    internal const int MaxVersionResponseBytes = 64 * 1024;
+
+    public Task<T> CallAsync<T>(string method, object? @params = null, CancellationToken ct = default) =>
+        CallLimitedAsync<T>(method, @params, MaxResponseBytes, ct);
+
+    private async Task<T> CallLimitedAsync<T>(string method, object? @params, int maxResponseBytes, CancellationToken ct)
+    {
+        // The JSON-RPC envelope is written by hand so the bytes on the wire are exactly the ones wallet-rpc accepts.
+        // Requests carry seeds, keys and wallet passwords, and responses can carry a seed, so both live in memory
+        // that this client owns and zeroes after the call. They never become strings and never use a pooled buffer,
+        // which the runtime returns to the pool without clearing.
+        string id = Interlocked.Increment(ref _id).ToString(CultureInfo.InvariantCulture);
+        using var request = new SensitiveWriter();
+        WriteRequest(request, id, method, @params);
+
+        using var content = new ByteArrayContent(request.UnsafeArray, 0, request.WrittenCount);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/json_rpc") { Content = content };
+
+        // Only the headers are awaited here, and the body is read into this client's own buffer, since a buffered
+        // response would sit in a pooled one. The linked deadline keeps the client timeout over the whole call.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_http.Timeout);
+        using HttpResponseMessage reply = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+        using var response = new SensitiveWriter();
+        bool isComplete;
+        try
+        {
+            isComplete = reply.Content.Headers.ContentLength is not { } declared || declared <= maxResponseBytes;
+            isComplete = isComplete && await ReadBodyAsync(reply.Content, response, maxResponseBytes, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not HttpRequestException)
+        {
+            // reported as a connection-level failure, as a buffered read would report it
+            throw new HttpRequestException($"{method}: the response could not be read.", ex);
+        }
+
+        if (!isComplete)
+        {
+            throw new MoneroRpcException(-32603, $"{method}: the backend response is too large to read");
+        }
+
+        int bomLength = response.WrittenSpan.StartsWith(Utf8Bom) ? Utf8Bom.Length : 0;
+        ReadOnlySpan<byte> raw = response.WrittenSpan[bomLength..];
+
+        // Secrets in the request (seed, offset, passwords) or echoed in the response must not reach anything shown or
+        // logged, so the request is identified by its method alone and the response is redacted. The response is
+        // decoded to text only on the error path, because as a string a reply such as the one from
+        // restore_deterministic_wallet, which repeats the seed, would stay in memory that cannot be wiped.
+        string Diagnostics()
+        {
+            string rawText = string.Empty;
+            try { rawText = System.Text.Encoding.UTF8.GetString(response.WrittenSpan[bomLength..]); } catch { }
+            return $"Sent: {method} Got: {Trim(LogScrubber.Redact(rawText))}";
+        }
+
+        if (!reply.IsSuccessStatusCode)
+        {
+            throw new MoneroRpcException((int)reply.StatusCode,
+                $"{method}: HTTP {(int)reply.StatusCode} {reply.ReasonPhrase}", Diagnostics());
+        }
+
+        RpcResponse<T>? body;
+        try
+        {
+            body = JsonSerializer.Deserialize<RpcResponse<T>>(raw);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            throw new MoneroRpcException(-32700, $"{method}: the backend sent invalid JSON", Diagnostics());
+        }
+
+        if (body is null)
+        {
+            throw new MoneroRpcException(-32603, $"{method}: the response was empty", Diagnostics());
+        }
+
+        if (body.Error is { } error)
+        {
+            throw new MoneroRpcException(error.Code, $"{method}: {error.Message}", Diagnostics());
+        }
+
+        if (body.Result is null)
+        {
+            throw new MoneroRpcException(-32603, $"{method}: the response held no result", Diagnostics());
+        }
+
+        return body.Result;
+    }
+
+    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
+
+    /// <summary>Writes the JSON-RPC request <c>{"jsonrpc":"2.0","id":"N","method":"M","params":{...}}</c>, with null
+    /// properties left out of params.</summary>
+    internal static void WriteRequest(SensitiveWriter into, string id, string method, object? @params)
+    {
+        using var writer = new Utf8JsonWriter(into);
+        writer.WriteStartObject();
+        writer.WriteString("jsonrpc", "2.0");
+        writer.WriteString("id", id);
+        writer.WriteString("method", method);
+        if (@params is not null)
+        {
+            writer.WritePropertyName("params");
+            JsonSerializer.Serialize(writer, @params, @params.GetType(), RpcJson);
+        }
+
+        writer.WriteEndObject();
+        writer.Flush();
+    }
+
+    /// <summary>Copies the body into <paramref name="into"/>, up to <paramref name="limit"/> bytes. Returns false, and
+    /// stops reading, when the body is longer.</summary>
+    private static async Task<bool> ReadBodyAsync(HttpContent content, SensitiveWriter into, int limit, CancellationToken ct)
+    {
+        using Stream stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        while (true)
+        {
+            int room = limit - into.WrittenCount;
+            if (room == 0)
+            {
+                return await stream.ReadAsync(new byte[1], ct).ConfigureAwait(false) == 0; // at the limit, a single extra byte means too long
+            }
+
+            Memory<byte> free = into.GetMemory(Math.Min(16 * 1024, room));
+            int read = await stream.ReadAsync(free[..Math.Min(free.Length, room)], ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return true;
+            }
+
+            into.Advance(read);
+        }
+    }
+
+    private static string Trim(string s) => string.IsNullOrEmpty(s) ? "(empty)" : s.Substring(0, Math.Min(300, s.Length));
+
+    // Typed wrappers for the methods the program uses.
+
+    public Task<GetBalanceResult> GetBalanceAsync(uint accountIndex = 0, CancellationToken ct = default) =>
+        CallAsync<GetBalanceResult>("get_balance", new { account_index = accountIndex }, ct);
+
+    /// <summary>Returns every address created in an account, with index 0 as the account's main address, together
+    /// with labels and whether each has received funds.</summary>
+    public Task<GetAddressResult> GetAddressAsync(uint accountIndex = 0, CancellationToken ct = default) =>
+        CallAsync<GetAddressResult>("get_address", new { account_index = accountIndex }, ct);
+
+    public Task<CreateAddressResult> CreateSubaddressAsync(uint accountIndex = 0, string label = "", CancellationToken ct = default) =>
+        CallAsync<CreateAddressResult>("create_address", new { account_index = accountIndex, label }, ct);
+
+    /// <summary>Creates <paramref name="count"/> subaddresses in one call, which restores the number a wallet had
+    /// issued before it was locked.</summary>
+    public Task<CreateAddressResult> CreateSubaddressesAsync(uint accountIndex, uint count, CancellationToken ct = default) =>
+        CallAsync<CreateAddressResult>("create_address", new { account_index = accountIndex, count, label = "" }, ct);
+
+    public Task LabelAddressAsync(uint accountIndex, uint addressIndex, string label, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("label_address", new { index = new { major = accountIndex, minor = addressIndex }, label }, ct);
+
+    /// <summary>Returns the accounts with their balances and labels.</summary>
+    public Task<GetAccountsResult> GetAccountsAsync(CancellationToken ct = default) =>
+        CallAsync<GetAccountsResult>("get_accounts", new { }, ct);
+
+    public Task<CreateAccountResult> CreateAccountAsync(string label = "", CancellationToken ct = default) =>
+        CallAsync<CreateAccountResult>("create_account", new { label }, ct);
+
+    public Task LabelAccountAsync(uint accountIndex, string label, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("label_account", new { account_index = accountIndex, label }, ct);
+
+    /// <summary>Signs a message with the spend key, which proves control of the address, or with the view key when
+    /// <paramref name="signatureType"/> is "view".</summary>
+    public Task<SignResult> SignAsync(string data, uint accountIndex = 0, uint addressIndex = 0, string signatureType = "spend", CancellationToken ct = default) =>
+        CallAsync<SignResult>("sign", new { data, account_index = accountIndex, address_index = addressIndex, signature_type = signatureType }, ct);
+
+    public Task<VerifyResult> VerifyAsync(string data, string address, string signature, CancellationToken ct = default) =>
+        CallAsync<VerifyResult>("verify", new { data, address, signature }, ct);
+
+    /// <summary>Creates a proof that the wallet holds at least <paramref name="amount"/> in
+    /// <paramref name="accountIndex"/>, or, when <paramref name="amount"/> is null, a proof of the full balance of
+    /// every account (<c>all = true</c>).</summary>
+    public Task<SignResult> GetReserveProofAsync(ulong? amount, uint accountIndex, string message, CancellationToken ct = default) =>
+        CallAsync<SignResult>("get_reserve_proof", amount is { } a
+            ? new { all = false, account_index = accountIndex, amount = a, message }
+            : (object)new { all = true, message }, ct);
+
+    public Task<CheckReserveProofResult> CheckReserveProofAsync(string address, string message, string signature, CancellationToken ct = default) =>
+        CallAsync<CheckReserveProofResult>("check_reserve_proof", new { address, message, signature }, ct);
+
+    /// <summary>Returns one transaction of this wallet by id, across all accounts.</summary>
+    public Task<GetTransferByTxidResult> GetTransferByTxidAsync(string txid, CancellationToken ct = default) =>
+        CallAsync<GetTransferByTxidResult>("get_transfer_by_txid", new { txid }, ct);
+
+    /// <summary>Checks again which outputs are spent, which repairs a balance that a bad node confused.</summary>
+    public Task RescanSpentAsync(CancellationToken ct = default) =>
+        CallAsync<JsonElement>("rescan_spent", null, ct);
+
+    /// <summary>Moves the open wallet to another node without closing it. <paramref name="trusted"/> allows commands
+    /// that tell the node more than it would otherwise learn (rescan_spent sends every key image).</summary>
+    // An https:// node gets ssl_support "enabled" with ssl_allow_any_cert, matching the launch flags (see
+    // MoneroProcessManager.DaemonSslMode). An http:// node gets "autodetect" with ssl_allow_any_cert false, including
+    // behind a proxy: the launch flag --daemon-ssl-allow-any-cert under --proxy only satisfies wallet2's make_basic
+    // check, wallet-rpc accepts this set_daemon under --proxy and reopens the wallet afterwards, and with autodetect an
+    // unverified certificate is only logged. Only "enabled" combined with false is refused (-38).
+    public Task SetDaemonAsync(string address, bool trusted, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("set_daemon", new
+        {
+            address,
+            trusted,
+            ssl_support = MoneroProcessManager.DaemonSslMode(address),
+            ssl_allow_any_cert = MoneroProcessManager.DaemonSslAllowAnyCert(address),
+        }, ct);
+
+    /// <summary>Returns the unspent outputs ("coins") of an account with their key images and frozen flags. A
+    /// view-only wallet returns empty key images, because computing one requires the spend key.</summary>
+    public Task<IncomingTransfersResult> GetUnspentOutputsAsync(uint accountIndex, CancellationToken ct = default) =>
+        CallAsync<IncomingTransfersResult>("incoming_transfers", new { transfer_type = "available", account_index = accountIndex }, ct);
+
+    /// <summary>Excludes the output from spending until <see cref="ThawAsync"/>; transfer and sweep_all skip it.</summary>
+    public Task FreezeAsync(string keyImage, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("freeze", new { key_image = keyImage }, ct);
+
+    public Task ThawAsync(string keyImage, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("thaw", new { key_image = keyImage }, ct);
+
+    public Task<GetHeightResult> GetHeightAsync(CancellationToken ct = default) =>
+        CallAsync<GetHeightResult>("get_height", null, ct);
+
+    /// <summary>Returns the RPC version. It works with or without an open wallet and serves as the readiness probe.</summary>
+    public Task<GetVersionResult> GetVersionAsync(CancellationToken ct = default) =>
+        CallLimitedAsync<GetVersionResult>("get_version", null, MaxVersionResponseBytes, ct);
+
+    public Task RefreshAsync(CancellationToken ct = default) =>
+        CallAsync<JsonElement>("refresh", null, ct);
+
+    /// <summary>Turns the wallet's timed refresh off or on; a refresh in progress still completes. It is off while a
+    /// payment is built, so that no new coin appears between freezing the excluded coins and selecting inputs.</summary>
+    public Task AutoRefreshAsync(bool enable, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("auto_refresh", new { enable }, ct);
+
+    public Task<TransferResult> TransferAsync(string address, ulong atomicAmount, uint priority = 0, CancellationToken ct = default) =>
+        CallAsync<TransferResult>("transfer", new
+        {
+            destinations = new[] { new { amount = atomicAmount, address } },
+            account_index = 0u,
+            priority,
+            get_tx_key = true,
+        }, ct);
+
+    /// <summary>Builds a transfer without broadcasting it (do_not_relay) and returns the exact fee and the signed
+    /// transaction metadata. Nothing reaches the network until <see cref="RelayTxAsync"/> is called with that metadata,
+    /// which lets the confirmation dialog show the real fee.</summary>
+    public Task<TransferResult> PrepareTransferAsync(string address, ulong atomicAmount, uint priority = 0, CancellationToken ct = default) =>
+        PrepareTransferAsync([(address, atomicAmount)], 0, priority, ct);
+
+    /// <summary>Works like <see cref="PrepareTransferAsync(string, ulong, uint, CancellationToken)"/> for one or more
+    /// destinations in a single transaction, spending from <paramref name="accountIndex"/>.</summary>
+    public Task<TransferResult> PrepareTransferAsync(IReadOnlyList<(string address, ulong atomic)> destinations, uint accountIndex, uint priority, CancellationToken ct = default) =>
+        CallAsync<TransferResult>("transfer", new
+        {
+            destinations = destinations.Select(d => new { amount = d.atomic, address = d.address }).ToArray(),
+            account_index = accountIndex,
+            priority,
+            get_tx_key = true,
+            do_not_relay = true,
+            get_tx_metadata = true,
+        }, ct);
+
+    /// <summary>Broadcasts a transaction built earlier by <see cref="PrepareTransferAsync"/>. The fee is part of the
+    /// signed transaction, so it cannot change between the two calls.</summary>
+    public Task<RelayTxResult> RelayTxAsync(string txMetadata, CancellationToken ct = default) =>
+        CallAsync<RelayTxResult>("relay_tx", new { hex = txMetadata }, ct);
+
+    /// <summary>Builds the transactions that sweep the whole spendable balance to one address, without broadcasting
+    /// them (do_not_relay). With many outputs a sweep spans several transactions, and each entry in the result lists is
+    /// relayed separately. As with <see cref="PrepareTransferAsync"/>, discarding the result cancels everything.</summary>
+    public Task<SweepAllResult> PrepareSweepAllAsync(string address, uint priority = 0, CancellationToken ct = default) =>
+        PrepareSweepAllAsync(address, 0, priority, ct);
+
+    // Without a subaddress list, wallet2 sweeps a single non-empty subaddress chosen at random (index 0 last), so
+    // subaddr_indices_all is set to sweep every subaddress of account_index.
+    public Task<SweepAllResult> PrepareSweepAllAsync(string address, uint accountIndex, uint priority, CancellationToken ct = default) =>
+        CallAsync<SweepAllResult>("sweep_all", new
+        {
+            address,
+            account_index = accountIndex,
+            subaddr_indices_all = true,
+            priority,
+            get_tx_keys = true,
+            do_not_relay = true,
+            get_tx_metadata = true,
+        }, ct);
+
+    public Task<GetTransfersResult> GetTransfersAsync(bool @in = true, bool @out = true, bool pending = true, CancellationToken ct = default) =>
+        CallAsync<GetTransfersResult>("get_transfers", new { @in, @out, pending, pool = pending }, ct);
+
+    /// <summary>Returns the history of one account: incoming, outgoing, pending, pool, and sends the network dropped.</summary>
+    public Task<GetTransfersResult> GetTransfersAsync(uint accountIndex, CancellationToken ct = default) =>
+        CallAsync<GetTransfersResult>("get_transfers", new { @in = true, @out = true, pending = true, pool = true, failed = true, account_index = accountIndex }, ct);
+
+    // Payment proofs based on the transaction key.
+
+    /// <summary>Returns the transaction private key of an outgoing transaction. It can be shared to prove one payment
+    /// and gives nobody the ability to spend.</summary>
+    public Task<GetTxKeyResult> GetTxKeyAsync(string txid, CancellationToken ct = default) =>
+        CallAsync<GetTxKeyResult>("get_tx_key", new { txid }, ct);
+
+    /// <summary>Verifies a payment from its txid, transaction key and destination address, and returns the amount
+    /// that address received and the confirmation count.</summary>
+    public Task<CheckTxKeyResult> CheckTxKeyAsync(string txid, string txKey, string address, CancellationToken ct = default) =>
+        CallAsync<CheckTxKeyResult>("check_tx_key", new { txid, tx_key = txKey, address }, ct);
+
+    // Wallet lifecycle calls, also used when a seed is generated.
+
+    /// <summary>Creates a new deterministic wallet and leaves it open. The server has to run with --wallet-dir and no
+    /// open wallet.</summary>
+    public Task CreateWalletAsync(string filename, string password, string language = "English", CancellationToken ct = default) =>
+        CallAsync<RpcAck>("create_wallet", new { filename, password, language }, ct);
+
+    /// <summary>Restores a wallet from a 25-word seed on the running server. No daemon is needed, since scanning
+    /// happens in the background afterwards, so opening a wallet does not depend on the node connection.</summary>
+    public Task RestoreDeterministicWalletAsync(
+        string filename, string password, string seed, ulong restoreHeight,
+        string seedOffset = "", CancellationToken ct = default) =>
+        CallAsync<RpcAck>("restore_deterministic_wallet", new
+        {
+            filename,
+            password,
+            seed,
+            restore_height = restoreHeight,
+            seed_offset = seedOffset ?? "",
+            autosave_current = true,
+        }, ct);
+
+    /// <summary>Works like <see cref="RestoreDeterministicWalletAsync(string, string, string, ulong, string, CancellationToken)"/>
+    /// for a secure wallet. The file password and the seed offset go from pinned memory into the request without ever
+    /// becoming strings, and the request bytes are identical.</summary>
+    public Task RestoreDeterministicWalletAsync(
+        string filename, CharSecret password, string seed, ulong restoreHeight,
+        CharSecret seedOffset, CancellationToken ct = default) =>
+        CallAsync<RpcAck>("restore_deterministic_wallet", new
+        {
+            filename,
+            password,
+            seed,
+            restore_height = restoreHeight,
+            seed_offset = seedOffset,
+            autosave_current = true,
+        }, ct);
+
+    /// <summary>Restores a wallet from its keys; an empty <paramref name="spendKey"/> gives a view-only wallet. Like
+    /// restore_deterministic_wallet, it needs no daemon.</summary>
+    public Task<GenerateFromKeysResult> GenerateFromKeysAsync(
+        string filename, string password, string address, string viewKey, string spendKey, ulong restoreHeight, CancellationToken ct = default) =>
+        CallAsync<GenerateFromKeysResult>("generate_from_keys", new
+        {
+            filename,
+            password,
+            address,
+            viewkey = viewKey,
+            spendkey = spendKey ?? "",
+            restore_height = restoreHeight,
+            autosave_current = true,
+        }, ct);
+
+    /// <summary>Returns a key of the open wallet, where key_type is "mnemonic", "view_key" or "spend_key".</summary>
+    public Task<QueryKeyResult> QueryKeyAsync(string keyType, CancellationToken ct = default) =>
+        CallAsync<QueryKeyResult>("query_key", new { key_type = keyType }, ct);
+
+    public Task CloseWalletAsync(CancellationToken ct = default) =>
+        CallAsync<RpcAck>("close_wallet", null, ct);
+
+    /// <summary>Opens a wallet file from --wallet-dir. Loading verifies that the secret keys belong to the address
+    /// (wallet2::load_keys), a check that generating from keys skips.</summary>
+    public Task OpenWalletAsync(string filename, string password, CancellationToken ct = default) =>
+        CallAsync<RpcAck>("open_wallet", new { filename, password }, ct);
+
+    /// <summary>Works like <see cref="OpenWalletAsync(string, string, CancellationToken)"/> with a password that never becomes a string.</summary>
+    public Task OpenWalletAsync(string filename, CharSecret password, CancellationToken ct = default) =>
+        CallAsync<RpcAck>("open_wallet", new { filename, password }, ct);
+
+    /// <summary>Writes the open wallet file to --wallet-dir immediately, after any scan step in progress.</summary>
+    public Task StoreAsync(CancellationToken ct = default) =>
+        CallAsync<JsonElement>("store", null, ct);
+
+    public static decimal AtomicToXmr(ulong atomic) => atomic / (decimal)AtomicUnitsPerXmr;
+
+    /// <summary>The largest accepted amount. It stays below ulong.MaxValue in atomic units (18,446,744.07... XMR), so
+    /// the conversion to ulong cannot overflow, and well above the real emission of about 18.4 million, so anything
+    /// larger is a typing error.</summary>
+    public const decimal MaxXmrAmount = 18_446_744m;
+
+    public static ulong XmrToAtomic(decimal xmr)
+    {
+        if (xmr < 0m)
+        {
+            throw new ArgumentOutOfRangeException(nameof(xmr), "An amount cannot be negative.");
+        }
+
+        if (xmr > MaxXmrAmount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(xmr), "The amount is larger than the total Monero supply. Check it for a typing error.");
+        }
+
+        return (ulong)decimal.Round(xmr * AtomicUnitsPerXmr, 0);
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+// Result types read from wallet-rpc responses.
+
+public sealed class GetBalanceResult
+{
+    [JsonPropertyName("balance")] public ulong Balance { get; set; }
+    [JsonPropertyName("unlocked_balance")] public ulong UnlockedBalance { get; set; }
+    [JsonPropertyName("blocks_to_unlock")] public uint BlocksToUnlock { get; set; }
+}
+
+public sealed class GetAddressResult
+{
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+    [JsonPropertyName("addresses")] public List<AddressInfo> Addresses { get; set; } = new();
+}
+
+public sealed class AddressInfo
+{
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+    [JsonPropertyName("label")] public string Label { get; set; } = "";
+    [JsonPropertyName("address_index")] public uint AddressIndex { get; set; }
+
+    /// <summary>Gets whether the address has received a payment.</summary>
+    [JsonPropertyName("used")] public bool Used { get; set; }
+}
+
+public sealed class CreateAddressResult
+{
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+    [JsonPropertyName("address_index")] public uint AddressIndex { get; set; }
+    [JsonPropertyName("addresses")] public List<string> Addresses { get; set; } = new();
+    [JsonPropertyName("address_indices")] public List<uint> AddressIndices { get; set; } = new();
+}
+
+public sealed class GetAccountsResult
+{
+    [JsonPropertyName("total_balance")] public ulong TotalBalance { get; set; }
+    [JsonPropertyName("total_unlocked_balance")] public ulong TotalUnlockedBalance { get; set; }
+    [JsonPropertyName("subaddress_accounts")] public List<AccountInfo> Accounts { get; set; } = new();
+}
+
+public sealed class AccountInfo
+{
+    [JsonPropertyName("account_index")] public uint AccountIndex { get; set; }
+    [JsonPropertyName("base_address")] public string BaseAddress { get; set; } = "";
+    [JsonPropertyName("balance")] public ulong Balance { get; set; }
+    [JsonPropertyName("unlocked_balance")] public ulong UnlockedBalance { get; set; }
+    [JsonPropertyName("label")] public string Label { get; set; } = "";
+}
+
+public sealed class CreateAccountResult
+{
+    [JsonPropertyName("account_index")] public uint AccountIndex { get; set; }
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+}
+
+public sealed class SignResult
+{
+    [JsonPropertyName("signature")] public string Signature { get; set; } = "";
+}
+
+public sealed class VerifyResult
+{
+    [JsonPropertyName("good")] public bool Good { get; set; }
+
+    /// <summary>Gets which key made the signature, "spend" or "view".</summary>
+    [JsonPropertyName("signature_type")] public string SignatureType { get; set; } = "";
+}
+
+public sealed class CheckReserveProofResult
+{
+    [JsonPropertyName("good")] public bool Good { get; set; }
+    [JsonPropertyName("total")] public ulong Total { get; set; }
+    [JsonPropertyName("spent")] public ulong Spent { get; set; }
+}
+
+public sealed class GetTransferByTxidResult
+{
+    [JsonPropertyName("transfer")] public TransferEntry Transfer { get; set; } = new();
+    [JsonPropertyName("transfers")] public List<TransferEntry> Transfers { get; set; } = new();
+}
+
+public sealed class GenerateFromKeysResult
+{
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+    [JsonPropertyName("info")] public string Info { get; set; } = "";
+}
+
+public sealed class GetHeightResult
+{
+    [JsonPropertyName("height")] public ulong Height { get; set; }
+}
+
+public sealed class QueryKeyResult
+{
+    [JsonPropertyName("key")] public string Key { get; set; } = "";
+}
+
+/// <summary>Holds the get_tx_key result. Its field is "tx_key", unlike the "key" of query_key, so
+/// <see cref="QueryKeyResult"/> cannot be reused here; it would read an empty key.</summary>
+public sealed class GetTxKeyResult
+{
+    [JsonPropertyName("tx_key")] public string TxKey { get; set; } = "";
+}
+
+public sealed class GetVersionResult
+{
+    [JsonPropertyName("version")] public uint Version { get; set; }
+}
+
+public sealed class CheckTxKeyResult
+{
+    [JsonPropertyName("received")] public ulong Received { get; set; }
+    [JsonPropertyName("confirmations")] public ulong Confirmations { get; set; }
+    [JsonPropertyName("in_pool")] public bool InPool { get; set; }
+}
+
+public sealed class TransferResult
+{
+    [JsonPropertyName("tx_hash")] public string TxHash { get; set; } = "";
+    [JsonPropertyName("tx_key")] public string TxKey { get; set; } = "";
+    [JsonPropertyName("amount")] public ulong Amount { get; set; }
+    [JsonPropertyName("fee")] public ulong Fee { get; set; }
+
+    /// <summary>Gets the signed transaction metadata, present only when get_tx_metadata was requested. It allows a
+    /// later broadcast through relay_tx by anyone who holds it, so it stays in memory and is redacted from errors and
+    /// logs.</summary>
+    [JsonPropertyName("tx_metadata")] public string TxMetadata { get; set; } = "";
+
+    /// <summary>Gets the key images of the coins the transaction spends. Wallet-rpc fills it for do_not_relay
+    /// transactions as well.</summary>
+    [JsonPropertyName("spent_key_images")] public KeyImageList? SpentKeyImages { get; set; }
+}
+
+/// <summary>Holds a wallet-rpc key_image_list, {"key_images": ["...", ...]}.</summary>
+public sealed class KeyImageList
+{
+    [JsonPropertyName("key_images")] public List<string>? KeyImages { get; set; }
+}
+
+public sealed class RelayTxResult
+{
+    [JsonPropertyName("tx_hash")] public string TxHash { get; set; } = "";
+}
+
+/// <summary>Holds the sweep_all result as parallel lists with one entry per transaction of the sweep. With
+/// do_not_relay and get_tx_metadata, each metadata entry is broadcast on its own.</summary>
+public sealed class SweepAllResult
+{
+    [JsonPropertyName("tx_hash_list")] public List<string> TxHashList { get; set; } = new();
+    [JsonPropertyName("tx_key_list")] public List<string> TxKeyList { get; set; } = new();
+    [JsonPropertyName("amount_list")] public List<ulong> AmountList { get; set; } = new();
+    [JsonPropertyName("fee_list")] public List<ulong> FeeList { get; set; } = new();
+    [JsonPropertyName("tx_metadata_list")] public List<string> TxMetadataList { get; set; } = new();
+
+    /// <summary>Gets the key images each transaction spends, in the same order as the other lists.</summary>
+    [JsonPropertyName("spent_key_images_list")] public List<KeyImageList?>? SpentKeyImagesList { get; set; }
+}
+
+public sealed class GetTransfersResult
+{
+    [JsonPropertyName("in")] public List<TransferEntry> In { get; set; } = new();
+    [JsonPropertyName("out")] public List<TransferEntry> Out { get; set; } = new();
+    [JsonPropertyName("pending")] public List<TransferEntry> Pending { get; set; } = new();
+    [JsonPropertyName("pool")] public List<TransferEntry> Pool { get; set; } = new();
+
+    /// <summary>Gets the sends that never reached the chain; wallet-rpc lists them only when "failed" is requested.</summary>
+    [JsonPropertyName("failed")] public List<TransferEntry> Failed { get; set; } = new();
+}
+
+public sealed class TransferEntry
+{
+    [JsonPropertyName("txid")] public string TxId { get; set; } = "";
+    [JsonPropertyName("amount")] public ulong Amount { get; set; }
+    [JsonPropertyName("fee")] public ulong Fee { get; set; }
+    [JsonPropertyName("height")] public ulong Height { get; set; }
+    [JsonPropertyName("timestamp")] public ulong Timestamp { get; set; }
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+
+    /// <summary>Gets the receiving subaddress for incoming entries, or the spending account for outgoing ones.</summary>
+    [JsonPropertyName("subaddr_index")] public SubaddressIndex SubaddrIndex { get; set; } = new();
+
+    /// <summary>Gets the destinations of an outgoing payment, which only the sending wallet knows.</summary>
+    [JsonPropertyName("destinations")] public List<TransferDestination>? Destinations { get; set; }
+
+    [JsonPropertyName("confirmations")] public ulong Confirmations { get; set; }
+    [JsonPropertyName("double_spend_seen")] public bool DoubleSpendSeen { get; set; }
+
+    /// <summary>Gets the local date and time for display, or an empty string when there is no timestamp or it is out of range.</summary>
+    [JsonIgnore]
+    public string Date => Timestamp is 0 or > 253_402_300_799UL
+        ? ""
+        : DateTimeOffset.FromUnixTimeSeconds((long)Timestamp).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+}
+
+/// <summary>Holds the incoming_transfers result, which is {} without a "transfers" field when there are none.</summary>
+public sealed class IncomingTransfersResult
+{
+    [JsonPropertyName("transfers")] public List<OwnedOutput> Transfers { get; set; } = new();
+}
+
+/// <summary>Describes one output the wallet owns, called a coin in coin control.</summary>
+public sealed class OwnedOutput
+{
+    [JsonPropertyName("amount")] public ulong Amount { get; set; }
+    [JsonPropertyName("spent")] public bool Spent { get; set; }
+    [JsonPropertyName("frozen")] public bool Frozen { get; set; }
+    [JsonPropertyName("unlocked")] public bool Unlocked { get; set; }
+    [JsonPropertyName("key_image")] public string KeyImage { get; set; } = "";
+    [JsonPropertyName("tx_hash")] public string TxHash { get; set; } = "";
+    [JsonPropertyName("block_height")] public ulong BlockHeight { get; set; }
+    [JsonPropertyName("global_index")] public ulong GlobalIndex { get; set; }
+
+    /// <summary>Gets the subaddress that received the output.</summary>
+    [JsonPropertyName("subaddr_index")] public SubaddressIndex SubaddrIndex { get; set; } = new();
+}
+
+public sealed class SubaddressIndex
+{
+    [JsonPropertyName("major")] public uint Major { get; set; }
+    [JsonPropertyName("minor")] public uint Minor { get; set; }
+}
+
+public sealed class TransferDestination
+{
+    [JsonPropertyName("amount")] public ulong Amount { get; set; }
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+}

@@ -1,0 +1,138 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="620"
+             x:Class="Xrypt.App.Views.UnlockView"
+             x:DataType="vm:UnlockViewModel">
+
+    <UserControl.Styles>
+        <!-- The password capsule: one glass pane holding the field, the reveal button and the submit button. Its edge
+             brightens while the field has focus and turns to the danger color on a wrong password. -->
+        <Style Selector="Border#LoginCard">
+            <Setter Property="CornerRadius" Value="22"/>
+            <Setter Property="Padding" Value="6"/>
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.2" Easing="CubicEaseOut"/>
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.2" Easing="CubicEaseOut"/>
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border#LoginCard:focus-within">
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldFocusBrush}"/>
+            <Setter Property="BoxShadow" Value="{DynamicResource ShadowLoginFocus}"/>
+        </Style>
+        <Style Selector="Border#LoginCard.error">
+            <Setter Property="BorderBrush" Value="{DynamicResource LoginErrorEdge}"/>
+        </Style>
+        <!-- No separate well for the field inside the capsule -->
+        <Style Selector="TextBox.bare /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
+        </Style>
+        <Style Selector="TextBox.bare:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="TextBox.bare:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
+        </Style>
+        <!-- Square submit button next to the field -->
+        <Style Selector="Button.submit">
+            <Setter Property="Width" Value="48"/>
+            <Setter Property="Height" Value="48"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.submit /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="16"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="*,Auto">
+        <StackPanel Grid.Row="0" Width="420" Spacing="0" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,24">
+
+            <c:BrandMark Width="56" Height="56" HorizontalAlignment="Center" app:Entrance.Rise="0"/>
+
+            <StackPanel Spacing="8" Margin="0,30,0,0" app:Entrance.Rise="70">
+                <TextBlock Text="Open your vault" Classes="display" HorizontalAlignment="Center"/>
+                <TextBlock Text="Type your password to decrypt the vault on this device." Classes="muted" FontSize="13.5"
+                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+            </StackPanel>
+
+            <!-- A payment request from a monero: link or the browser, waiting for the unlock -->
+            <Border Classes="callout" Padding="14,11" Margin="0,26,0,0" IsVisible="{Binding HasPendingRequest}" AutomationProperties.AutomationId="Unlock.PendingRequest">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="15" Height="15" Margin="0,1,10,0" VerticalAlignment="Top"/>
+                    <TextBlock Grid.Column="1" Text="{Binding PendingRequestNote}" TextWrapping="Wrap" FontSize="12.5" VerticalAlignment="Center"/>
+                    <Button Grid.Column="2" Classes="ghost icon" Margin="8,-6,-6,-6" VerticalAlignment="Top"
+                            AutomationProperties.AutomationId="Unlock.DismissRequest" AutomationProperties.Name="Drop the payment request"
+                            ToolTip.Tip="Drop the payment request" Command="{Binding DismissPendingRequestCommand}">
+                        <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- The password capsule (shakes on a wrong password, see the code-behind) -->
+            <Border x:Name="LoginCard" Classes="card" Margin="0,30,0,0" app:Entrance.Rise="140"
+                    Classes.error="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <Grid ColumnDefinitions="*,Auto">
+                    <!-- The eye masks the password again when focus leaves the box, on submit, and when the screen closes -->
+                    <c:SecretTextBox x:Name="PasswordBox" Grid.Column="0" Classes="bare mono" FontSize="15" MinHeight="48" Padding="14,0"
+                                     VerticalContentAlignment="Center"
+                                     AutomationProperties.AutomationId="Unlock.Password" AutomationProperties.Name="Password" PlaceholderText="Password"
+                                     PasswordChar="●"
+                                     Secret="{Binding Password}"
+                                     IsEnabled="{Binding CanType}">
+                        <TextBox.KeyBindings>
+                            <KeyBinding Gesture="Enter" Command="{Binding UnlockCommand}"/>
+                        </TextBox.KeyBindings>
+                        <TextBox.InnerRightContent>
+                            <c:RevealButton Margin="0,0,4,0" VerticalAlignment="Center" What="password" AutomationProperties.AutomationId="Unlock.Reveal"/>
+                        </TextBox.InnerRightContent>
+                    </c:SecretTextBox>
+                    <Button Grid.Column="1" Classes="accent submit" AutomationProperties.AutomationId="Unlock.Submit" AutomationProperties.Name="Open the vault"
+                            ToolTip.Tip="Open the vault" Command="{Binding UnlockCommand}" IsEnabled="{Binding CanType}">
+                        <Panel>
+                            <c:Icon Data="{StaticResource IconArrowRight}" Width="20" Height="20" StrokeThickness="2.2"
+                                    IsVisible="{Binding !Busy}"/>
+                            <c:Icon Data="{StaticResource IconRefresh}" Width="18" Height="18" StrokeThickness="2.2" Classes="spin"
+                                    IsVisible="{Binding Busy}"/>
+                        </Panel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Panel Margin="0,16,0,0" MinHeight="20">
+                <TextBlock AutomationProperties.AutomationId="Unlock.Error" AutomationProperties.LiveSetting="Assertive" Text="{Binding Error}" Foreground="{DynamicResource DangerBrush}"
+                           TextWrapping="Wrap" TextAlignment="Center" FontSize="13" HorizontalAlignment="Center"
+                           IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                <TextBlock Classes="mono" Text="Opening · Argon2id is deriving the key" FontSize="12"
+                           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" IsVisible="{Binding Busy}"/>
+            </Panel>
+        </StackPanel>
+
+        <!-- Vault protection and lock details -->
+        <WrapPanel Grid.Row="1" HorizontalAlignment="Center" Margin="24,0,24,22" app:Entrance.Fade="300">
+            <WrapPanel.Styles>
+                <Style Selector="TextBlock">
+                    <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+                    <Setter Property="FontSize" Value="11"/>
+                    <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+                    <Setter Property="Margin" Value="10,0"/>
+                </Style>
+            </WrapPanel.Styles>
+            <TextBlock Text="AES-256-GCM · Argon2id"/>
+            <TextBlock Text="{x:Static vm:UnlockViewModel.AutoLockNote}"/>
+            <TextBlock Text="Ctrl+L locks"/>
+        </WrapPanel>
+    </Grid>
+</UserControl>

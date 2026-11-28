@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the end-to-end scenario (tests/Ui.Shared) against the real app, headless and in process,
+    with real windows, views and view models, Skia rendering, pointer and keyboard input, and a
+    real monero-wallet-rpc on a private regtest chain. It writes one screenshot per step.
+    Run it in Release with the screenshot folder as the single argument. It needs
+    monero-wallet-rpc on PATH and a regtest node (XRYPT_UI_DAEMON, default http://127.0.0.1:18081).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Xrypt.Ui</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Ui.Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" Version="12.1.3" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Xrypt.App\Xrypt.App.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Views.Wallet.SimilarAddressPanel"
+             x:DataType="vm:LookalikeComparison">
+    <!-- A lookalike next to the address it resembles: what they share is dimmed, and the differing characters are bold
+         and underlined in both. It sits inside a danger callout. -->
+    <StackPanel Spacing="4">
+        <TextBlock Classes="caption" FontWeight="SemiBold" Foreground="{DynamicResource TextOnDanger}"
+                   Text="{Binding Heading}" IsVisible="{Binding HasHeading}"/>
+        <Grid ColumnDefinitions="Auto,10,*" RowDefinitions="Auto,4,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Classes="caption" Foreground="{DynamicResource TextOnDanger}" Margin="0,2,0,0" VerticalAlignment="Top"
+                       Text="{Binding KnownLabel}"/>
+            <c:AddressText Grid.Row="0" Grid.Column="2" Classes="mono" FontSize="11.5" LineHeight="17" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="Lookalike.Known" Address="{Binding Known}" Against="{Binding Candidate}"
+                           DiffBrush="{DynamicResource TextOnDanger}" SameBrush="{DynamicResource TextSecondary}"/>
+            <TextBlock Grid.Row="2" Grid.Column="0" Classes="caption" Foreground="{DynamicResource TextOnDanger}" Margin="0,2,0,0" VerticalAlignment="Top"
+                       Text="This address"/>
+            <c:AddressText Grid.Row="2" Grid.Column="2" Classes="mono" FontSize="11.5" LineHeight="17" TextWrapping="Wrap"
+                           AutomationProperties.AutomationId="Lookalike.Candidate" Address="{Binding Candidate}" Against="{Binding Known}"
+                           DiffBrush="{DynamicResource TextOnDanger}" SameBrush="{DynamicResource TextSecondary}"/>
+        </Grid>
+    </StackPanel>
+</UserControl>
