@@ -466,6 +466,9 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
   that caller and site, `Allow()` grants the pending one, `AskedHost` and `AskedCaller` describe it, and `Clear()` and
   `Forget(caller)` drop it. An allowance lasts `Lifetime` (two minutes). `LabelFor(label, origin, saveSiteNames)`
   builds the address label.
+- `OfficialSource`: the fixed addresses Xrypt is published at (`Organization`, `RepositoryUrl`, `ReleasesUrl`,
+  `BrowserLinkUrl`, `RepositoryText`) and `IsOfficial(url)`, which accepts exactly those addresses. Settings, About shows
+  them, and the same address is written into every assembly (`RepositoryUrl` assembly metadata) and into both installers.
 - `BrowserRegistration`: `HostName`, `ChromeExtensionIds`, `FirefoxExtensionIds`, `ManifestJson(browser, exe)`,
   `ManifestPath(browser, paths)`, `RegistryKey(browser)`, `Status(browser, exe, paths, registry)` returning a
   `RegistrationState` (`NotRegistered`, `Registered`, `Elsewhere`, `Unsupported`), and `Check(...)` returning a

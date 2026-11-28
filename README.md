@@ -191,8 +191,11 @@ Three things are needed: a release of Xrypt, the official Monero CLI tools, and 
 
 ### 1. Get the release
 
-Download the latest `Xrypt-<tag>-<platform>` archive from the releases page, check it against `SHA256SUMS`,
-and extract it. It is one self-contained executable that needs no .NET install (Windows 10 or 11 x64, Linux x64,
+Download the latest `Xrypt-<tag>-<platform>` archive from the [releases page](https://github.com/Xrypt-Wallet/Xrypt-Wallet/releases),
+check it against `SHA256SUMS`, and extract it. **This repository is the only official source.** Xrypt is not
+sold or distributed anywhere else, and a copy from another site, a mirror, a forum post or a search ad is not ours,
+so do not use it with real funds. The program names this address in Settings, under About, so you can compare it with
+where yours came from. It is one self-contained executable that needs no .NET install (Windows 10 or 11 x64, Linux x64,
 macOS on Apple Silicon). On macOS the check that the wallet backend's port belongs to the program reads the system
 `netstat`; it is the newest of the three platform checks and has had the least use ([SECURITY.md](SECURITY.md#limits)).
 

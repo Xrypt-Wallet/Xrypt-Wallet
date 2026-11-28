@@ -41,6 +41,13 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
 | Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
 
+**Where Xrypt comes from.** The only official source is https://github.com/Xrypt-Wallet/Xrypt-Wallet (releases at
+`/releases`, and the Browser link in its `extension/` folder). The program shows that address in
+Settings, under About, and it is fixed in the code, in both installers and in the program's file properties, so a
+setting or a file cannot change it. A wallet built or repackaged by anyone else can hold code that sends your seed
+away, and no check inside a copy can tell you it is honest, so download only from the address above and check the
+archive against `SHA256SUMS` from the same release page.
+
 ## The vault
 
 ### Encryption at rest

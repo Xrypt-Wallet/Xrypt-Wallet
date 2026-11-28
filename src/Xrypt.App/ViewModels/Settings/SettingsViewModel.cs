@@ -916,6 +916,35 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
     }
 
+    // ---- Official source ----
+
+    /// <summary>Gets the official address as it reads on screen, so a user can compare it with where a download came from.</summary>
+    public string OfficialSourceText => Xrypt.Engine.OfficialSource.RepositoryText;
+
+    /// <summary>Opens the official repository in the default browser. Only the address fixed in the code is ever opened.</summary>
+    [RelayCommand]
+    private void OpenOfficialSource()
+    {
+        try
+        {
+            string url = Xrypt.Engine.OfficialSource.RepositoryUrl;
+            if (!Xrypt.Engine.OfficialSource.IsOfficial(url))
+            {
+                return;
+            }
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = url,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            SavedMessage = "The page could not be opened: " + ex.Message;
+        }
+    }
+
     // ---- Folder shortcuts ----
 
     [RelayCommand]

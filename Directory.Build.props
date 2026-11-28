@@ -22,8 +22,14 @@
     <Product>Xrypt</Product>
     <Company>Xrypt contributors</Company>
     <Authors>Xrypt contributors</Authors>
+    <PackageProjectUrl>https://github.com/Xrypt-Wallet/Xrypt-Wallet</PackageProjectUrl>
     <Copyright>Copyright (c) 2026 Xrypt contributors</Copyright>
   </PropertyGroup>
+
+  <!-- The official address is written into every assembly, next to the OfficialSource constant that the app shows. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="RepositoryUrl" Value="https://github.com/Xrypt-Wallet/Xrypt-Wallet" />
+  </ItemGroup>
 
   <!-- Builds that do not depend on where the checkout sits. Source paths in compiler output (PDBs, the
        paths in exception stack traces) are written relative to /src/, and the informational version

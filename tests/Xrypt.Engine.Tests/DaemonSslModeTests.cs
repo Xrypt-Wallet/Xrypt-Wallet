@@ -100,7 +100,7 @@ public class DaemonConnectionArgumentsTests
         string node = $"http://127.0.0.1:{port}";
         try
         {
-            // Where listener owners cannot be read (macOS), no node counts as the user's own.
+            // Where listener owners cannot be read, no node counts as the user's own.
             Assert.Equal(!PortOwnerCheck.IsSupported, Untrusted(node));
         }
         finally

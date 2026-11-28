@@ -17,9 +17,16 @@ internal static class MacListeners
     private const string NetstatPath = "/usr/sbin/netstat";
     private const string PsPath = "/bin/ps";
 
-    // netstat -v prints "<process name>:<pid>" and after it the socket flags as hexadecimal fields (state, options,
-    // generation count, flags). The name is up to 16 characters and may hold spaces, so the pid is found from what
-    // follows it, not by counting columns.
+    // netstat -v ends each row with the pid and then socket flags as hexadecimal fields (state, options, generation
+    // count, flags), and the pid is found from what follows it, never by counting columns. Two layouts exist:
+    //   macOS 15 (read from a CI runner):  "... 131072 131072   5565      0 00000 00000006 00000000000017a4 ..."
+    //                                      that is rhiwat, shiwat, pid, epid, then the flags;
+    //   the current Apple source:          "... 131072 131072 monero-wallet-r:5565   00000 00000006 ..."
+    //                                      where the pid follows a process name (up to 16 characters, spaces possible).
+    private static readonly Regex PidBeforeEpid = new(
+        @"(?<!\S)(\d+)\s+\d+\s+[0-9a-fA-F]{5}\s+[0-9a-fA-F]{8}\s",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex PidAfterName = new(
         @":(\d+)\s+[0-9a-fA-F]{5}\s+[0-9a-fA-F]{8}\s",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -44,7 +51,12 @@ internal static class MacListeners
                 continue;
             }
 
-            Match match = PidAfterName.Match(line);
+            Match match = PidBeforeEpid.Match(line);
+            if (!match.Success)
+            {
+                match = PidAfterName.Match(line);
+            }
+
             pids.Add(match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) ? pid : 0);
         }
 

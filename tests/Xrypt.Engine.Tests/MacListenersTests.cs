@@ -25,6 +25,29 @@ public class MacListenersTests
 
     private static List<string> Lines(params string[] rows) => [.. Header, .. rows];
 
+    // Lines copied from a real macOS 15 runner (GitHub Actions), where the pid is a column of its own.
+    private static readonly string[] Macos15 =
+    [
+        "Active Internet connections (including servers)",
+        "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rxbytes      txbytes  rhiwat  shiwat    pid   epid state    options           gencnt    flags   flags1 usecnt rtncnt fltrs",
+        "tcp4       0      0  127.0.0.1.49434        *.*                    LISTEN                 0            0  131072  131072   5565      0 00000 00000006 00000000000017a4 00000000 00000900      1      0 000000",
+        "tcp4       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072      1      0 00180 00000006 0000000000000084 00000000 00000900      1      0 000000",
+        "tcp6       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072      1      0 00180 00000006 0000000000000083 00000000 00000800      1      0 000000",
+    ];
+
+    [Fact]
+    public void ThePidIsReadFromTheRealMacOs15Layout()
+    {
+        Assert.Equal([5565], MacListeners.ListenerPids(Macos15, 49434));
+        Assert.True(MacListeners.OnlyListenerIs(Macos15, 49434, 5565));
+        Assert.False(MacListeners.OnlyListenerIs(Macos15, 49434, 1));
+        Assert.Equal([1, 1], MacListeners.ListenerPids(Macos15, 22)); // the wildcard rows, IPv4 and IPv6
+        Assert.True(MacListeners.OnlyListenerIs(Macos15, 22, 1));
+        Assert.Empty(MacListeners.ListenerPids(Macos15, 49435));
+        Assert.Equal(PortOwnerCheck.Listener.CurrentUser, MacListeners.ListenerOwner(Macos15, 49434, 501, pid => pid == 5565 ? 501u : 0u));
+        Assert.Equal(PortOwnerCheck.Listener.OtherUser, MacListeners.ListenerOwner(Macos15, 22, 501, pid => pid == 1 ? 0u : 501u));
+    }
+
     [Fact]
     public void ThePidIsReadFromAListenerOnLoopback()
     {

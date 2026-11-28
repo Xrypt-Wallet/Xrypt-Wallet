@@ -27,6 +27,9 @@
     <Icon Id="AppIcon" SourceFile="$(var.RepoDir)\src\Xrypt.App\Assets\app.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPCOMMENTS" Value="Monero wallet with a duress password" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Xrypt-Wallet/Xrypt-Wallet" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Xrypt-Wallet/Xrypt-Wallet/issues" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/Xrypt-Wallet/Xrypt-Wallet/releases" />
 
     <WixVariable Id="WixUILicenseRtf" Value="$(var.RepoDir)\installer\License.rtf" />
     <!-- WixUI draws black text over these images, so the dialog image is white to the right of its 164 px panel

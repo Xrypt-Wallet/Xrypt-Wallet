@@ -40,7 +40,7 @@ public class LocalTestChainTests
     [InlineData("FAKECHAIN", false)] // only the exact value monerod writes
     public async Task LocalNodeIsTestChainOnlyForFakechain(string nettype, bool expected)
     {
-        // The node runs in this process under the user's own account; where listener owners cannot be read (macOS),
+        // The node runs in this process under the user's own account; where listener owners cannot be read,
         // no local node counts as the user's own test chain.
         using var node = new CannedHttpServer("{\"status\":\"OK\",\"height\":75,\"nettype\":\"" + nettype + "\"}");
         Assert.Equal(expected && PortOwnerCheck.IsSupported, await MoneroDiagnostics.IsLocalTestChainAsync(node.Url, proxyAddress: null));
@@ -106,7 +106,7 @@ public class LocalTestChainTests
     [Fact]
     public async Task OwnFakechainIsYes()
     {
-        // The node runs in this process under the user's own account; where listener owners cannot be read (macOS),
+        // The node runs in this process under the user's own account; where listener owners cannot be read,
         // ownership cannot be shown and the answer is no.
         using var node = new CannedHttpServer("{\"status\":\"OK\",\"height\":75,\"nettype\":\"fakechain\"}");
         Assert.Equal(PortOwnerCheck.IsSupported ? LocalTestChain.Yes : LocalTestChain.No,
