@@ -117,6 +117,30 @@ public class ReleasePinsTests
     }
 
     [Fact]
+    public void BothInstallersNameTheOfficialSource()
+    {
+        string url = Xrypt.Engine.OfficialSource.RepositoryUrl;
+        string text = Xrypt.Engine.OfficialSource.RepositoryText;
+
+        // The setup program: the publisher, support and update links, and the words on its first and last pages.
+        string iss = Read("installer", "Xrypt.iss");
+        Assert.Contains("AppPublisherURL=" + url, iss, StringComparison.Ordinal);
+        Assert.Contains("AppSupportURL=" + url + "/issues", iss, StringComparison.Ordinal);
+        Assert.Contains("AppUpdatesURL=" + Xrypt.Engine.OfficialSource.ReleasesUrl, iss, StringComparison.Ordinal);
+        foreach (string label in new[] { "WelcomeLabel2=", "FinishedLabel=" })
+        {
+            string line = iss.Split('\n').Single(l => l.StartsWith(label, StringComparison.Ordinal));
+            Assert.Contains(text, line, StringComparison.Ordinal);
+        }
+
+        // The package: the links Windows shows in Installed apps.
+        string wxs = Read("installer", "Xrypt.wxs");
+        Assert.Contains("Id=\"ARPURLINFOABOUT\" Value=\"" + url + "\"", wxs, StringComparison.Ordinal);
+        Assert.Contains("Id=\"ARPHELPLINK\" Value=\"" + url + "/issues\"", wxs, StringComparison.Ordinal);
+        Assert.Contains("Id=\"ARPURLUPDATEINFO\" Value=\"" + Xrypt.Engine.OfficialSource.ReleasesUrl + "\"", wxs, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BothInstallersUseTheirArtFromTheRepository()
     {
         // The setup program lists its images relative to the script, one per display scale.

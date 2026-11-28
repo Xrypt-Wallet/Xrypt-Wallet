@@ -81,7 +81,8 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-FinishedLabel=[name] is now installed on this computer.%n%nThe vault and the settings are kept in AppData\Roaming\Xrypt. Setup does not change that folder, and uninstalling leaves it in place.
+WelcomeLabel2=This will install [name/ver] on your computer.%n%nXrypt is distributed only at github.com/Xrypt-Wallet/Xrypt-Wallet. If this setup program came from anywhere else, close it and download it from there.%n%nIt is recommended that you close all other applications before continuing.
+FinishedLabel=[name] is now installed on this computer.%n%nThe vault and the settings are kept in AppData\Roaming\Xrypt. Setup does not change that folder, and uninstalling leaves it in place.%n%nGet Xrypt and its updates only from github.com/Xrypt-Wallet/Xrypt-Wallet.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
