@@ -44,7 +44,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.3" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.3" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="QRCoder" Version="1.8.0" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <!-- QRCoder 1.8 needs these two for its GDI+ bitmap renderers, which the app never uses (QrCodeView reads
          only the module matrix). Their assets are excluded from the build, so they are neither shipped nor
          listed in THIRD-PARTY-NOTICES.md. The versions stay the ones QRCoder requests. -->
