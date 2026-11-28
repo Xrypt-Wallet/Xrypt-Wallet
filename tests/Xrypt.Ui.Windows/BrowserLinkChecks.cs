@@ -191,7 +191,18 @@ internal static partial class Program
         {
             Window window = app.GetMainWindow(uia, TimeSpan.FromSeconds(120)) ?? throw new InvalidOperationException("no window");
             await Task.Delay(6000); // the startup screen hands over to the unlock screen
-            window.SetForeground();
+            try
+            {
+                window.SetForeground();
+            }
+            catch (COMException)
+            {
+                // Enhanced Security disconnects UI Automation from the app, which this scenario checks below. A query that
+                // lands just as the providers go (0x80040201, "an event was unable to invoke any of the subscribers") is
+                // that working, so the window is brought forward by its handle instead.
+                SetForegroundWindow(app.MainWindowHandle);
+            }
+
             await Task.Delay(1500);
 
             // 1. Memory is closed to this test, which is another program of the same user.
@@ -536,6 +547,9 @@ internal static partial class Program
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool CloseDesktop(IntPtr desktop);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CreateProcessW(string? app, string commandLine, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string? dir,
