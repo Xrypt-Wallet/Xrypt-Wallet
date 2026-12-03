@@ -413,16 +413,17 @@
                                             <TextBlock Text="LOCK AFTER" Classes="eyebrow"/>
                                             <!-- A grid, so the caption wraps in a narrow window instead of being cut off -->
                                             <Grid ColumnDefinitions="Auto,10,*">
-                                                <NumericUpDown AutomationProperties.AutomationId="Settings.AutoLock" AutomationProperties.Name="Lock after this many minutes" Value="{Binding AutoLockMinutes}" Minimum="0" Maximum="240" Increment="1"
-                                                               FormatString="0" Width="130"/>
+                                                <!-- WholeNumberBox, so an emptied box keeps its number rather than showing a conversion error -->
+                                                <c:WholeNumberBox AutomationProperties.AutomationId="Settings.AutoLock" AutomationProperties.Name="Lock after this many minutes" Value="{Binding AutoLockMinutes}" Minimum="0" Maximum="240" Increment="1"
+                                                                  FormatString="0" Width="130"/>
                                                 <TextBlock Grid.Column="2" Text="minutes without use (0 = never)" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                             </Grid>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Spacing="6">
                                             <TextBlock Text="REFRESH EACH" Classes="eyebrow"/>
                                             <Grid ColumnDefinitions="Auto,10,*">
-                                                <NumericUpDown AutomationProperties.AutomationId="Settings.AutoRefresh" AutomationProperties.Name="Refresh after this many seconds" Value="{Binding AutoRefreshSeconds}" Minimum="5" Maximum="600" Increment="5"
-                                                               FormatString="0" Width="130"/>
+                                                <c:WholeNumberBox AutomationProperties.AutomationId="Settings.AutoRefresh" AutomationProperties.Name="Refresh after this many seconds" Value="{Binding AutoRefreshSeconds}" Minimum="5" Maximum="600" Increment="5"
+                                                                  FormatString="0" Width="130"/>
                                                 <TextBlock Grid.Column="2" Text="seconds" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                             </Grid>
                                         </StackPanel>
@@ -495,8 +496,8 @@
                                             </StackPanel>
                                         </Grid>
                                         <Grid ColumnDefinitions="Auto,10,*" IsVisible="{Binding LockoutDestroyOn}">
-                                            <NumericUpDown AutomationProperties.AutomationId="Settings.Lockout.DestroyCount" AutomationProperties.Name="Number of wrong passwords before the vault is destroyed"
-                                                           Value="{Binding LockoutDestroyCount}" Minimum="5" Maximum="100" Increment="1" FormatString="0" Width="130"/>
+                                            <c:WholeNumberBox AutomationProperties.AutomationId="Settings.Lockout.DestroyCount" AutomationProperties.Name="Number of wrong passwords before the vault is destroyed"
+                                                              Value="{Binding LockoutDestroyCount}" Minimum="5" Maximum="100" Increment="1" FormatString="0" Width="130"/>
                                             <TextBlock Grid.Column="2" Text="wrong passwords (from 5 to 100)" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                         </Grid>
                                     </StackPanel>

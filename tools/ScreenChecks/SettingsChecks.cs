@@ -64,6 +64,7 @@ internal static partial class Program
     {
         CheckSettingsGroups(outDir);
         CheckSettingsUnsavedChanges(outDir);
+        CheckSettingsNumberBoxes(outDir);
         CheckSettingsPasswordPanelMotion(outDir);
         CheckSettingsPasswordFields(outDir);
         CheckSettingsStatusPills(outDir);
@@ -283,6 +284,100 @@ internal static partial class Program
         Expect(failed.Count == 0,
             "Settings unsaved ok: Save changes is flat until a choice differs from what is saved, the header and the group show it, Close warns once and asks again after another change, and held settings can still be saved.",
             "Settings unsaved: " + string.Join("; ", failed));
+    }
+
+    /// <summary>Checks the number boxes of Settings as typed into: an emptied box keeps its setting and shows no error,
+    /// a number typed after it counts, a box left empty shows its number again, and a fraction becomes a whole
+    /// number.</summary>
+    private static void CheckSettingsNumberBoxes(string outDir)
+    {
+        var failed = new List<string>();
+        var vm = new SettingsViewModel { Section = SettingsSection.Security };
+        Window window = ShowSettings(vm);
+        try
+        {
+            // The count shows only with automatic destroy on; it is shown here without the question.
+            if (SettingsPart<NumericUpDown>(window, "Settings.Lockout.DestroyCount")?.GetVisualAncestors().OfType<Grid>().FirstOrDefault() is { } countRow)
+            {
+                countRow.IsVisible = true;
+                Settle();
+            }
+
+            Button close = SettingsPart<Button>(window, "Settings.Close")!;
+            (string Id, Func<int> Setting, string Typed)[] boxes =
+            [
+                ("Settings.AutoLock", () => vm.AutoLockMinutes, "15"),
+                ("Settings.AutoRefresh", () => vm.AutoRefreshSeconds, "45"),
+                ("Settings.Lockout.DestroyCount", () => vm.LockoutDestroyCount, "30"),
+            ];
+
+            TextBox? TextOf(NumericUpDown field) => field.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "PART_TextBox");
+            void Empty(TextBox box)
+            {
+                box.Focus();
+                box.SelectAll();
+                Press(window, PhysicalKey.Backspace);
+            }
+
+            foreach ((string id, Func<int> setting, string typed) in boxes)
+            {
+                if (SettingsPart<NumericUpDown>(window, id) is not { } field || TextOf(field) is not { } box || !field.IsEffectivelyVisible)
+                {
+                    failed.Add(id + ": not on screen");
+                    continue;
+                }
+
+                int before = setting();
+                Empty(box);
+                if (!string.IsNullOrEmpty(box.Text) || setting() != before || field.Value != before || DataValidationErrors.GetHasErrors(field))
+                {
+                    failed.Add($"{id} emptied: text '{box.Text}', setting {setting()} (was {before}), value {field.Value}, error shown={DataValidationErrors.GetHasErrors(field)}");
+                }
+
+                if (id == "Settings.AutoLock")
+                {
+                    Shoot(window, Path.Combine(outDir, "settings-number-box-emptied.png"));
+                }
+
+                window.KeyTextInput(typed);
+                Settle();
+                int wanted = int.Parse(typed, System.Globalization.CultureInfo.InvariantCulture);
+                if (setting() != wanted || DataValidationErrors.GetHasErrors(field))
+                {
+                    failed.Add($"{id} typed {typed}: setting {setting()}, error shown={DataValidationErrors.GetHasErrors(field)}");
+                }
+
+                Empty(box);
+                close.Focus();
+                Settle();
+                if (box.Text != typed || setting() != wanted || DataValidationErrors.GetHasErrors(field))
+                {
+                    failed.Add($"{id} left empty: text '{box.Text}', setting {setting()}, error shown={DataValidationErrors.GetHasErrors(field)}");
+                }
+            }
+
+            // A fraction counts as the nearest whole number, and the box shows that number once left.
+            if (SettingsPart<NumericUpDown>(window, "Settings.AutoLock") is { } lockField && TextOf(lockField) is { } lockBox)
+            {
+                Empty(lockBox);
+                window.KeyTextInput("7" + lockField.NumberFormat!.NumberDecimalSeparator + "6");
+                Settle();
+                close.Focus();
+                Settle();
+                if (vm.AutoLockMinutes != 8 || lockBox.Text != "8" || DataValidationErrors.GetHasErrors(lockField))
+                {
+                    failed.Add($"fraction: setting {vm.AutoLockMinutes}, text '{lockBox.Text}', error shown={DataValidationErrors.GetHasErrors(lockField)}");
+                }
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        Expect(failed.Count == 0,
+            "Settings number boxes ok: an emptied box keeps its setting without an error, a typed number counts, a box left empty shows its number again, and a fraction becomes a whole number.",
+            "Settings number boxes: " + string.Join("; ", failed));
     }
 
     /// <summary>Checks that a change needing a password raises its panel once, and that a refused password shakes it.</summary>
