@@ -16,6 +16,8 @@ A fix release, still a beta and unaudited.
 - Avalonia 12.2.1 (from 12.1.3).
 - The pinned GitHub Actions that build and release Xrypt: upload-artifact 7.0.2, setup-dotnet 6.1.0 and
   download-artifact 8.0.2.
+- The macOS package is built on GitHub's Intel macOS runner, because its Apple Silicon runners stopped taking
+  this repository's jobs. It is still a native Apple Silicon build.
 
 ## 1.0.0
 

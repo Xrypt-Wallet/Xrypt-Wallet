@@ -122,7 +122,10 @@ jobs:
         include:
           - { rid: win-x64,   os: windows-2025, exe: Xrypt.exe }
           - { rid: linux-x64, os: ubuntu-24.04,   exe: Xrypt }
-          - { rid: osx-arm64, os: macos-15,       exe: Xrypt }
+          # The Apple Silicon package is published from an Intel Mac, because GitHub's Apple Silicon runners (macos-15)
+          # stopped picking up this repository's jobs (capacity). Nothing here runs the package, and the SDK signs it
+          # as on any Mac.
+          - { rid: osx-arm64, os: macos-15-intel, exe: Xrypt }
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ needs.plan.outputs.tag }}
