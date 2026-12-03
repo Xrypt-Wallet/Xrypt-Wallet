@@ -128,7 +128,7 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json # the exact SDK, so the runtime packs it brings are fixed too
       - name: Unit tests must pass before anything ships
@@ -254,7 +254,7 @@ jobs:
           if (Test-Path $exe) { throw 'Uninstalling left Xrypt.exe behind' }
           if (Test-Path 'HKCU:\Software\Classes\monero') { throw 'Uninstalling left monero: links pointing at the removed program' }
           Write-Host "MSI OK: $(Split-Path $msi -Leaf) installs the published exe and uninstalls cleanly."
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.rid }}
           path: dist/*
@@ -284,7 +284,7 @@ jobs:
         run: node --test extension/test/*.test.mjs
       - name: Package (the version is the program's, and the build stops if the ids are not the ones the program allows)
         run: node extension/build.mjs --zip dist --name "Xrypt-${TAG:-dev-${GITHUB_SHA::7}}-browser"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-extension
           path: dist/*
@@ -302,7 +302,7 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: dist-*   # the packages only, never the end-to-end screenshots
