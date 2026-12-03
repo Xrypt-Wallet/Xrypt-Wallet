@@ -24,9 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         # Windows runs the GetExtendedTcpTable port-ownership check and the kill-on-close job object.
-        # macOS covers the fail-closed path where port ownership cannot be checked yet. The Intel image, because
-        # GitHub's Apple Silicon runners (macos-15) stopped picking up this repository's jobs (capacity).
-        os: [ubuntu-24.04, windows-2025, macos-15-intel]
+        # macOS covers the fail-closed path where port ownership cannot be checked yet.
+        os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,42 +82,19 @@ jobs:
 
   regtest-integration-macos:
     name: Integration vs real monero-wallet-rpc on macOS (private regtest chain)
-    # The Intel image, as in build-and-test. Homebrew has no Intel Mac build of Monero, so this takes the official CLI.
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Monero (official CLI, checked against binaryFate's signed hashes.txt)
+      - name: Install Monero
         run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 -o hashes.txt https://www.getmonero.org/downloads/hashes.txt
-          curl -fsSL --retry 3 -o binaryfate.asc https://raw.githubusercontent.com/monero-project/monero/master/utils/gpg_keys/binaryfate.asc
-          GNUPGHOME="$(mktemp -d)" && export GNUPGHOME
-          gpg --batch --quiet --import binaryfate.asc
-          # Only the signed text is used (--decrypt outputs what the signature covers), and the signer
-          # must be binaryFate's key, 81AC 591F E9C4 B65C 5806 AFC3 F0AF 4D46 2A0B DF92.
-          gpg --batch --status-fd 3 --output signed.txt --decrypt hashes.txt 3>status.txt
-          grep -Eq '^\[GNUPG:\] VALIDSIG (.* )?81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92( |$)' status.txt \
-            || { cat status.txt; echo "::error::hashes.txt is not signed by binaryFate's key"; exit 1; }
-          entry=$(grep -oE '^[0-9a-f]{64}  monero-mac-x64-v[0-9.]+\.tar\.bz2$' signed.txt | head -n 1 || true)
-          [ -n "$entry" ] || { echo "::error::no Intel Mac CLI entry in the signed hashes"; exit 1; }
-          sha=${entry%% *} && file=${entry##* }
-          echo "Monero CLI: $file"
-          curl -fsSL --retry 3 -o "$file" "https://downloads.getmonero.org/cli/$file"
-          echo "$sha  $file" | shasum -a 256 -c -
-          mkdir monero && tar -xjf "$file" -C monero
-          rpcs=(monero/*/monero-wallet-rpc) && rpc=${rpcs[0]}
-          [ -f "$rpc" ] || { echo "::error::monero-wallet-rpc not in $file"; exit 1; }
-          bin=$(cd "$(dirname "$rpc")" && pwd)
-          "$bin/monero-wallet-rpc" --version
-          echo "MONERO_BIN=$bin" >> "$GITHUB_ENV"
+          brew install monero
+          "$(brew --prefix)/bin/monero-wallet-rpc" --version
       - name: Start a private regtest node (no network, instant mining)
         run: |
-          "$MONERO_BIN/monerod" --regtest --offline --fixed-difficulty 1 --data-dir "$RUNNER_TEMP/regtest" \
-                  --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18081 --no-igd --hide-my-port \
-                  --non-interactive --detach
+          "$(brew --prefix)/bin/monerod" --regtest --offline --fixed-difficulty 1 --data-dir "$RUNNER_TEMP/regtest"                   --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18081 --no-igd --hide-my-port                   --non-interactive --detach
           for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:18081/get_height && exit 0; sleep 1; done
           echo "monerod did not come up" >&2; exit 1
       - name: Integration tests (the port-ownership check on a Mac, RPC auth, funds flow)
@@ -126,7 +102,7 @@ jobs:
           XRYPT_DAEMON: http://127.0.0.1:18081
           XRYPT_NETWORK: regtest
         run: |
-          export XRYPT_WALLET_RPC="$MONERO_BIN/monero-wallet-rpc"
+          export XRYPT_WALLET_RPC="$(brew --prefix)/bin/monero-wallet-rpc"
           dotnet test tests/Xrypt.Chain.Tests -c Release --logger "console;verbosity=normal"
 
   extension:
