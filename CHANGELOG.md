@@ -3,6 +3,20 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.0.1
+
+A fix release, still a beta and unaudited.
+
+### Fixed
+- Emptying the lock, refresh or wrong-password count box in Settings showed a conversion error under the
+  box. The box now keeps its setting while it is empty and shows the number again when it is left empty.
+  A typed fraction becomes the nearest whole number.
+
+### Updated
+- Avalonia 12.2.1 (from 12.1.3).
+- The pinned GitHub Actions that build and release Xrypt: upload-artifact 7.0.2, setup-dotnet 6.1.0 and
+  download-artifact 8.0.2.
+
 ## 1.0.0
 
 First release, a beta and unaudited. Test it on stagenet before it holds real funds.
