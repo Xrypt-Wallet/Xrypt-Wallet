@@ -225,17 +225,31 @@ internal static partial class Program
                 problems.Add($"opening Xrypt's memory failed with {error}, not access denied");
             }
 
-            // 2. Accessibility shows the window but not its contents.
-            if (window.FindFirstDescendant(cf => cf.ByAutomationId("Unlock.Password")) is not null)
+            // 2. Accessibility shows the window but not its contents. A query that fails with 0x80040201 found nothing either.
+            AutomationElement? password;
+            try
+            {
+                password = window.FindFirstDescendant(cf => cf.ByAutomationId("Unlock.Password"));
+            }
+            catch (COMException)
+            {
+                password = null;
+            }
+
+            if (password is not null)
             {
                 problems.Add("UI Automation still sees the unlock screen's password box");
             }
+
+            // UI Automation no longer reaches the app (see SetForeground above), so the window's place on screen comes from
+            // its handle.
+            Rectangle bounds = WindowBounds(app.MainWindowHandle);
 
             // 3. Screen capture showed the unlock screen before and does not now. Excluded from capture, the window shows as
             //    whatever is behind it (the desktop, which may well be blue), or black on older Windows. The app shows as a
             //    near-black field holding its arc-blue unlock button, so it counts as seen only when the capture is mostly
             //    near-black and also holds that blue.
-            (int accentNow, double darkNow) = (AccentPixels(window.BoundingRectangle), DarkShare(window.BoundingRectangle));
+            (int accentNow, double darkNow) = (AccentPixels(bounds), DarkShare(bounds));
             bool appSeen = accentNow >= accentBefore / 4 && darkNow >= 0.6;
             log($"  capture of the window: {accentBefore} accent-blue pixels before; with Enhanced Security " +
                 $"{accentNow} accent-blue, {darkNow:P0} near-black");
@@ -245,8 +259,7 @@ internal static partial class Program
             }
 
             // 4. Injected input, a SendInput click on the window, is dropped, and the app logs it once.
-            Rectangle r = window.BoundingRectangle;
-            Mouse.Click(new Point(r.Left + (r.Width / 2), r.Top + (r.Height / 2)));
+            Mouse.Click(new Point(bounds.Left + (bounds.Width / 2), bounds.Top + (bounds.Height / 2)));
             await Task.Delay(1500);
             if (!File.ReadAllText(logFile).Contains("Enhanced Security ignored input", StringComparison.Ordinal))
             {
@@ -550,6 +563,24 @@ internal static partial class Program
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    /// <summary>A window's rectangle on screen, read through its handle rather than UI Automation.</summary>
+    private static Rectangle WindowBounds(IntPtr window) =>
+        GetWindowRect(window, out RECT r)
+            ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)
+            : throw new InvalidOperationException($"GetWindowRect failed with {Marshal.GetLastWin32Error()}");
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr window, out RECT rect);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CreateProcessW(string? app, string commandLine, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string? dir,
