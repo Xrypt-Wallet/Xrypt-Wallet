@@ -29,6 +29,10 @@ namespace Xrypt.Ui;
 internal sealed class UiaDriver : IAppDriver
 {
     private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(90);
+
+    // A read follows a wait or an action, so it waits only for a screen still coming in: its sections rise in one after
+    // another (staggered up to about 0.6 s) and can show an element in one query and move or rebuild it under the next.
+    private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(10);
     private readonly UIA3Automation _uia;
     private readonly Window _window;
     private readonly int _processId;
@@ -182,17 +186,10 @@ internal sealed class UiaDriver : IAppDriver
         }
     }
 
-    public Task<string> ReadTextAsync(string id)
-    {
-        Hit hit = Find(id) ?? throw new InvalidOperationException($"'{id}' is not on screen.");
-        return Task.FromResult(Act(id, () => AccessibleText(hit)).Trim());
-    }
+    public async Task<string> ReadTextAsync(string id) => (await ReadShownAsync(id, AccessibleText)).Trim();
 
-    public Task<IReadOnlyList<string>> ReadTextsAsync(string id)
-    {
-        Hit hit = Find(id) ?? throw new InvalidOperationException($"'{id}' is not on screen.");
-        return Task.FromResult<IReadOnlyList<string>>(Act(id, () => TextElements(hit.Element)));
-    }
+    public async Task<IReadOnlyList<string>> ReadTextsAsync(string id) =>
+        await ReadShownAsync<IReadOnlyList<string>>(id, hit => TextElements(hit.Element));
 
     public async Task ScreenshotAsync(string name)
     {
@@ -368,6 +365,37 @@ internal sealed class UiaDriver : IAppDriver
         catch (Exception ex) when (IsUiaFailure(ex))
         {
             return null; // the element went away mid-query on a screen change, so it counts as absent
+        }
+    }
+
+    /// <summary>Reads an element once it is shown. An element that is not shown yet, or that UI Automation reports as
+    /// changed or gone under the read, is looked up again until <see cref="ReadWait"/> runs out.</summary>
+    private async Task<T> ReadShownAsync<T>(string id, Func<Hit, T> read)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            if (Find(id) is { } hit)
+            {
+                try
+                {
+                    return read(hit);
+                }
+                catch (Exception ex) when (IsUiaFailure(ex) && sw.Elapsed <= ReadWait)
+                {
+                    // the element went away under the read; look it up again
+                }
+                catch (Exception ex) when (IsUiaFailure(ex))
+                {
+                    throw new InvalidOperationException($"'{id}': {ex.GetType().Name}: {ex.Message}", ex);
+                }
+            }
+            else if (sw.Elapsed > ReadWait)
+            {
+                throw new InvalidOperationException($"'{id}' is not on screen.");
+            }
+
+            await Task.Delay(150);
         }
     }
 

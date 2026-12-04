@@ -20,6 +20,9 @@ namespace Xrypt.Ui;
 internal sealed class HeadlessDriver : IAppDriver
 {
     private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(45);
+
+    // A read follows a wait or an action, so it waits only for a screen still coming in, as the Windows driver does.
+    private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(10);
     private readonly Window _window;
     private readonly string _screenshots;
 
@@ -177,17 +180,9 @@ internal sealed class HeadlessDriver : IAppDriver
     // readers and to the Windows driver. Both drivers read the same thing, so text a screen reader cannot get (an empty
     // accessible name) fails here on Linux as well.
 
-    public Task<string> ReadTextAsync(string id)
-    {
-        Control c = Find(id) ?? throw new InvalidOperationException($"'{id}' is not on screen.");
-        return Task.FromResult(AccessibleText(Peer(c)).Trim());
-    }
+    public async Task<string> ReadTextAsync(string id) => AccessibleText(Peer(await FindShownAsync(id))).Trim();
 
-    public Task<IReadOnlyList<string>> ReadTextsAsync(string id)
-    {
-        Control c = Find(id) ?? throw new InvalidOperationException($"'{id}' is not on screen.");
-        return Task.FromResult<IReadOnlyList<string>>(TextElements(Peer(c)).ToList());
-    }
+    public async Task<IReadOnlyList<string>> ReadTextsAsync(string id) => TextElements(Peer(await FindShownAsync(id))).ToList();
 
     public async Task ScreenshotAsync(string name)
     {
@@ -223,6 +218,26 @@ internal sealed class HeadlessDriver : IAppDriver
     private Control? Find(string id) =>
         _window.GetVisualDescendants().OfType<Control>()
             .FirstOrDefault(c => AutomationProperties.GetAutomationId(c) == id && IsShown(c));
+
+    /// <summary>Returns the control once it is shown, waiting up to <see cref="ReadWait"/>.</summary>
+    private async Task<Control> FindShownAsync(string id)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            if (Find(id) is { } c)
+            {
+                return c;
+            }
+
+            if (sw.Elapsed > ReadWait)
+            {
+                throw new InvalidOperationException($"'{id}' is not on screen.");
+            }
+
+            await Task.Delay(50);
+        }
+    }
 
     /// <summary>Returns whether a person would see the control: effectively visible, laid out and not faded out, since a
     /// screen leaving through a transition keeps its controls in the tree for a moment.</summary>

@@ -29,10 +29,12 @@ public interface IAppDriver
     Task SetCheckedAsync(string id, bool on);
 
     /// <summary>Returns what a screen reader gets for the element: the value of a text box or combo box, otherwise its
-    /// accessible name, otherwise the text elements inside it joined by spaces.</summary>
+    /// accessible name, otherwise the text elements inside it joined by spaces. It waits a few seconds for the element to
+    /// be shown, since a screen still coming in can show it, then move it, right after a wait found it.</summary>
     Task<string> ReadTextAsync(string id);
 
-    /// <summary>Returns every text element inside a container (accessible names) in reading order.</summary>
+    /// <summary>Returns every text element inside a container (accessible names) in reading order, waiting for it to be
+    /// shown as <see cref="ReadTextAsync"/> does.</summary>
     Task<IReadOnlyList<string>> ReadTextsAsync(string id);
 
     /// <summary>Saves a screenshot of the app window as &lt;name&gt;.png.</summary>
