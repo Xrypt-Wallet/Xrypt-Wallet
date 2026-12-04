@@ -559,7 +559,8 @@ internal static partial class Program
     }
 
     /// <summary>Shows a shown (revealed) password field holding <paramref name="value"/> in a window of its own, beside a
-    /// button that can take the focus.</summary>
+    /// button that can take the focus. The window is activated before the field takes the focus, since a shown field masks
+    /// itself when the focus leaves it.</summary>
     private static (Window Window, Xrypt.App.Controls.SecretTextBox Box, Button Other, Xrypt.App.Controls.SecretText Holder) ShownSecretField(string value)
     {
         var holder = new Xrypt.App.Controls.SecretText();
@@ -568,6 +569,7 @@ internal static partial class Program
         var other = new Button { Content = "Other" };
         var window = new Window { Width = 500, Height = 200, Content = new StackPanel { Children = { box, other } } };
         window.Show();
+        window.Activate();
         Settle();
         box.Focus();
         box.RevealPassword = true;
@@ -576,37 +578,58 @@ internal static partial class Program
     }
 
     /// <summary>S5-03: on X11 a selection made with the mouse in a shown password field is collapsed before TextBox would
-    /// publish it to the PRIMARY selection. Elsewhere there is no PRIMARY selection and the selection stays.</summary>
+    /// publish it to the PRIMARY selection. Elsewhere there is no PRIMARY selection and the selection stays.
+    ///
+    /// A shown field masks itself when the focus leaves it, and on a slow runner something outside this check once took
+    /// the focus in the middle of the drag. So an attempt in which the field lost the focus proves nothing either way: it
+    /// says what had the focus and runs again in a new window, up to three times. A field that loses the focus in every
+    /// attempt fails.</summary>
     private static void CheckShownPasswordDragSelectionIsCollapsed()
     {
-        (Window window, Xrypt.App.Controls.SecretTextBox box, _, Xrypt.App.Controls.SecretText holder) = ShownSecretField("primary-selection-secret");
-        try
+        var lost = new List<string>();
+        for (int attempt = 1; attempt <= 3; attempt++)
         {
-            Point start = box.TranslatePoint(new Point(8, box.Bounds.Height / 2), window)!.Value;
-            Point end = box.TranslatePoint(new Point(box.Bounds.Width - 8, box.Bounds.Height / 2), window)!.Value;
-            window.MouseMove(start);
-            window.MouseDown(start, MouseButton.Left);
-            for (int i = 1; i <= 8; i++)
+            (Window window, Xrypt.App.Controls.SecretTextBox box, _, Xrypt.App.Controls.SecretText holder) = ShownSecretField("primary-selection-secret");
+            string? focusLeft = box.IsKeyboardFocusWithin && box.RevealPassword ? null : "before the drag";
+            box.LostFocus += (_, _) => focusLeft ??= "during the drag";
+            try
             {
-                window.MouseMove(new Point(start.X + (end.X - start.X) * i / 8, start.Y), RawInputModifiers.LeftMouseButton);
-                LayOutNow();
-            }
+                Point start = box.TranslatePoint(new Point(8, box.Bounds.Height / 2), window)!.Value;
+                Point end = box.TranslatePoint(new Point(box.Bounds.Width - 8, box.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(start);
+                window.MouseDown(start, MouseButton.Left);
+                for (int i = 1; i <= 8; i++)
+                {
+                    window.MouseMove(new Point(start.X + (end.X - start.X) * i / 8, start.Y), RawInputModifiers.LeftMouseButton);
+                    LayOutNow();
+                }
 
-            Settle();
-            bool selectedWhileDragging = box.SelectionStart != box.SelectionEnd;
-            window.MouseUp(end, MouseButton.Left, RawInputModifiers.LeftMouseButton);
-            Settle();
-            bool collapsed = box.SelectionStart == box.SelectionEnd;
-            bool x11 = !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS();
-            Expect(selectedWhileDragging && collapsed == x11 && box.RevealPassword,
-                "Shown password drag ok: on X11 a mouse selection in a shown password is collapsed on release, so it never reaches the PRIMARY selection.",
-                $"Shown password drag: selected while dragging={selectedWhileDragging}, collapsed on release={collapsed} (X11={x11}), still shown={box.RevealPassword}");
+                Settle();
+                bool selectedWhileDragging = box.SelectionStart != box.SelectionEnd;
+                window.MouseUp(end, MouseButton.Left, RawInputModifiers.LeftMouseButton);
+                Settle();
+                if (focusLeft is not null)
+                {
+                    lost.Add($"attempt {attempt} lost the focus {focusLeft} (now on {Describe(window.FocusManager?.GetFocusedElement())}, window active={window.IsActive})");
+                    continue;
+                }
+
+                bool collapsed = box.SelectionStart == box.SelectionEnd;
+                bool x11 = !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS();
+                Expect(selectedWhileDragging && collapsed == x11 && box.RevealPassword,
+                    "Shown password drag ok: on X11 a mouse selection in a shown password is collapsed on release, so it never reaches the PRIMARY selection."
+                    + (lost.Count > 0 ? $" Earlier attempts lost the focus to something else: {string.Join("; ", lost)}." : string.Empty),
+                    $"Shown password drag: selected while dragging={selectedWhileDragging}, collapsed on release={collapsed} (X11={x11}), still shown={box.RevealPassword}");
+                return;
+            }
+            finally
+            {
+                holder.Clear();
+                window.Close();
+            }
         }
-        finally
-        {
-            holder.Clear();
-            window.Close();
-        }
+
+        Expect(false, string.Empty, $"Shown password drag: the field lost the focus in every attempt: {string.Join("; ", lost)}");
     }
 
     /// <summary>S5-05: a shown password field whose Paste menu was open when the focus went elsewhere is masked once the
