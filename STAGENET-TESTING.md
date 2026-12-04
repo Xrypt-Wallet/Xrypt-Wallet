@@ -10,9 +10,10 @@ end-to-end tests that drive the whole program through its interface.
 
 ### 1. Get the Monero tools
 
-Download an official Monero CLI release from getmonero.org, verify it, and note the path to `monero-wallet-rpc`
-(`monero-wallet-rpc.exe` on Windows), or let the program's Download & install fetch and verify it. Nothing needs to
-be built, since Xrypt drives this binary directly. A local stagenet node also needs `monerod` from the same archive.
+Download the official Monero CLI archive, verify it as [SETUP-MONERO-RPC.md](SETUP-MONERO-RPC.md) describes, and note
+the path to `monero-wallet-rpc` (`monero-wallet-rpc.exe` on Windows), or let the program's Download & install fetch and
+verify it. Nothing needs to be built, since Xrypt drives this program directly. A local stagenet node also needs
+`monerod` from the same archive.
 
 ### 2. Run a stagenet node
 
@@ -27,9 +28,9 @@ A remote stagenet node works as well, but a local one is the simplest and the mo
 
 Start the program, open Settings, and:
 
-1. Under Wallet backend, set the monero-wallet-rpc path (or leave it blank if the binary is on your PATH) and press
-   Test. The version string should appear.
-2. Under Network & privacy, choose Stagenet with `http://127.0.0.1:38081` (or a stagenet preset) and press Test. The
+1. In Backend, set the monero-wallet-rpc path (or leave it empty when the program is on your PATH) and press Test.
+   The version should appear.
+2. In Network & privacy, choose Stagenet with `http://127.0.0.1:38081` (or a stagenet preset) and press Test. The
    node's current height should appear.
 3. Press Save changes.
 
@@ -53,7 +54,7 @@ Start the program, open Settings, and:
   again. Between runs, no wallet data but the encrypted vault should be on disk, so there should be no `xrypt_*`
   folder in the temporary directory. `settings.json`, `attempts.json` and the logs persist and hold no secrets.
 - **Remember sync progress.** Turn it on (Settings, Security), let the wallet sync, then lock and unlock. The wallet
-  should continue where its scan stopped instead of starting from its restore height. `wallets.cache` (128 MB) is now
+  should continue where its scan stopped instead of starting from its restore height. `wallets.cache` (128 MiB) is now
   beside the vault, and turning the setting off removes it.
 - **Duress, if set.** Unlock with the duress password and confirm that the decoy opens. To check wipe-on-duress,
   use a throwaway vault and confirm that the real slot is destroyed. The wipe cannot be undone, so test it only on a
