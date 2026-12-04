@@ -4,11 +4,14 @@ using Xunit;
 namespace Xrypt.Engine.Tests.Review103;
 
 /// <summary>Guards the toolchain record in the release notes (S6-16): the Inno Setup that runs is the real ISCC.exe from
-/// its install folder, never the Chocolatey shim on PATH, and the step throws unless the SDK, Inno Setup and WiX each
-/// report a plain dotted version.</summary>
+/// its install folder, never the Chocolatey shim on PATH; its version comes from Inno Setup's uninstall record
+/// ("Inno Setup 6_is1"), whose install folder must be the folder of that ISCC.exe, since ISCC.exe's own version
+/// resource reads 0.0.0.0; and the step throws unless the SDK, Inno Setup and WiX each report a plain dotted version
+/// that is not all zeros.</summary>
 public sealed class S616ToolchainRecordTests
 {
     private const string PlainVersion = @"'^\d+(\.\d+){1,3}$'";
+    private const string AllZeros = "'^[0.]+$'";
 
     private static string Release()
     {
@@ -33,13 +36,28 @@ public sealed class S616ToolchainRecordTests
     }
 
     [Fact]
-    public void EveryRecordedVersionMustBePlain()
+    public void TheInnoVersionComesFromItsUninstallRecordForTheSameFolder()
     {
         string release = Release();
-        foreach (string variable in new[] { "$inno", "$sdk", "$wixVersion" })
-        {
-            Assert.Contains($"if ({variable} -notmatch {PlainVersion}) {{ throw", release, StringComparison.Ordinal);
-        }
+        Assert.Contains(@"\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1", release, StringComparison.Ordinal);
+        Assert.Contains("$inno = \"$($record.DisplayVersion)\".Trim()", release, StringComparison.Ordinal);
+        Assert.DoesNotContain("$inno = \"$((Get-Item $iscc).VersionInfo", release, StringComparison.Ordinal);
+        Assert.Contains("if (-not $record) { throw", release, StringComparison.Ordinal);
+        Assert.Contains("[IO.Path]::GetFullPath($innoDir) -ne [IO.Path]::GetFullPath((Split-Path $iscc))", release, StringComparison.Ordinal);
+
+        // Every candidate is printed, so the run's log shows where a version could come from.
+        Assert.Contains("ISCC.exe ProductVersion: '$($file.ProductVersion)', FileVersion: '$($file.FileVersion)'", release, StringComparison.Ordinal);
+        Assert.Contains("DisplayVersion: '$($record.DisplayVersion)', InstallLocation: '$($record.InstallLocation)'", release, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryRecordedVersionMustBePlainAndNotAllZeros()
+    {
+        string release = Release();
+        Assert.Contains($"function Test-PlainVersion([string] $v) {{ $v -match {PlainVersion} -and $v -notmatch {AllZeros} }}", release, StringComparison.Ordinal);
+        Assert.Contains("if (-not (Test-PlainVersion $inno)) { throw", release, StringComparison.Ordinal);
+        Assert.Contains("if (-not (Test-PlainVersion $sdk)) { throw", release, StringComparison.Ordinal);
+        Assert.Contains($"if ($wixVersion -notmatch {PlainVersion} -or $wixVersion -match {AllZeros}) {{ throw", release, StringComparison.Ordinal);
 
         Assert.Contains("\"- Inno Setup $inno (pinned: 6.7.1)\"", release, StringComparison.Ordinal);
         Assert.Contains("\"- .NET SDK $sdk\"", release, StringComparison.Ordinal);
@@ -54,9 +72,12 @@ public sealed class S616ToolchainRecordTests
     [InlineData("0.0.0.0 - Chocolatey Shim: 1.0.0", false)]
     [InlineData("", false)]
     [InlineData("6.7.1 beta", false)]
-    public void ThePlainVersionPatternAcceptsOnlyDottedNumbers(string version, bool plain)
+    [InlineData("0.0.0.0", false)]
+    [InlineData("0.0", false)]
+    public void ThePlainVersionRuleAcceptsOnlyDottedNumbersThatAreNotAllZeros(string version, bool plain)
     {
-        // The same pattern as the workflow; .NET and PowerShell read it alike for these strings.
-        Assert.Equal(plain, Regex.IsMatch(version, PlainVersion.Trim('\'')));
+        // The same patterns as the workflow; .NET and PowerShell read them alike for these strings.
+        bool accepted = Regex.IsMatch(version, PlainVersion.Trim('\'')) && !Regex.IsMatch(version, AllZeros.Trim('\''));
+        Assert.Equal(plain, accepted);
     }
 }
