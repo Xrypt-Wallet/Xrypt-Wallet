@@ -1,20 +1,61 @@
 #!/usr/bin/env bash
-# Publishes a single-file, self-contained Linux release of Xrypt. Requires the .NET 10 SDK.
+# Publishes Xrypt for x64 Linux the way the release workflow does (.github/workflows/release.yml): one
+# self-contained executable, release/linux-x64/Xrypt, with the documents that travel with it. Run ./build.sh first,
+# since a release runs the same unit tests before it publishes.
+#
+# Needs the .NET SDK named in global.json, and openssl for the runtime pack check.
+#
+# Two checks guard what goes into the executable:
+#   - the restore is locked, so every NuGet package is the one in the committed packages.lock.json files;
+#   - the .NET runtime packs that the publish downloads, which no lock file can describe, must match the hashes in
+#     tools/runtime-packs.sha512.
+# The publish restore writes entries into the lock files of src/Xrypt.App and src/Xrypt.Engine that are not
+# committed. The script puts those files back when it ends, whether it succeeded or not.
+#
+# Usage: ./publish-linux.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 # Neither the .NET CLI nor Avalonia's build tasks send usage data from this build.
-export DOTNET_CLI_TELEMETRY_OPTOUT=1 AVALONIA_TELEMETRY_OPTOUT=1
-RID="linux-x64"
-OUT="release/$RID"
-echo "==> Cleaning previous release"; rm -rf "$OUT"
-echo "==> Restoring in locked mode (the packages must be the ones in the committed lock files)"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 AVALONIA_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+
+RID=linux-x64
+OUT=release/$RID
+DOCS=(README.md SECURITY.md CHANGELOG.md LICENSE THIRD-PARTY-NOTICES.md) # the same list as release.yml
+LOCKS=(src/Xrypt.App/packages.lock.json src/Xrypt.Engine/packages.lock.json)
+
+command -v openssl > /dev/null || { echo "openssl is needed to check the runtime packs" >&2; exit 1; }
+sdk=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' global.json)
+if ! command -v dotnet > /dev/null || ! version=$(dotnet --version 2> /dev/null); then
+    echo "The .NET SDK $sdk is needed (see global.json): https://dotnet.microsoft.com/download/dotnet/10.0" >&2
+    exit 1
+fi
+echo "==> .NET SDK $version"
+
+backup=$(mktemp -d)
+for f in "${LOCKS[@]}"; do
+    mkdir -p "$backup/$(dirname "$f")"
+    cp "$f" "$backup/$f"
+done
+put_back_locks() {
+    for f in "${LOCKS[@]}"; do cp "$backup/$f" "$f"; done
+    rm -rf "$backup"
+}
+trap put_back_locks EXIT
+
+echo "==> Restoring packages (locked: they must match the committed lock files)"
 dotnet restore Xrypt.sln --locked-mode
-echo "==> Publishing ($RID, single-file, self-contained)"
-dotnet publish src/Xrypt.App/Xrypt.App.csproj \
-    -c Release -r "$RID" \
-    -p:PublishSingleFile=true -p:SelfContained=true \
-    -o "$OUT"
-# Publishing adds entries the lock files cannot describe (the SDK's own tasks for a self-contained build) to
-# packages.lock.json. Do not commit them. The locked restore above is what holds the graph to the committed one.
-chmod +x "$OUT/Xrypt" || true
-echo; echo "Published $OUT/Xrypt"
+
+echo "==> Publishing $RID (single file and self-contained, as set in src/Xrypt.App/Xrypt.App.csproj)"
+rm -rf "$OUT"
+dotnet publish src/Xrypt.App/Xrypt.App.csproj -c Release -r "$RID" -o "$OUT"
+
+echo "==> Checking the runtime packs against tools/runtime-packs.sha512"
+bash tools/runtime-packs.sh check
+
+install -m 0644 "${DOCS[@]}" "$OUT/"
+chmod +x "$OUT/Xrypt"
+echo
+echo "Published $OUT/Xrypt"
+echo "  SHA-256 $(sha256sum "$OUT/Xrypt" | cut -d' ' -f1)"
+echo "It runs on x64 Linux without a .NET install. Keep the documents beside it: THIRD-PARTY-NOTICES.md holds"
+echo "the notices that the licenses of the libraries built into Xrypt require."

@@ -39,9 +39,20 @@ jobs:
         run: dotnet run -c Release --no-build --project tools/UnitRunner
       - name: Unit tests (xUnit)
         run: dotnet test tests/Xrypt.Engine.Tests -c Release --no-build
-      - name: Runtime packs match their pinned hashes (what a release would embed)
+      # The publish scripts check the runtime packs a release would embed against tools/runtime-packs.sha512, and
+      # put back the lock files that the publish restore writes to.
+      - name: publish-linux.sh publishes, the runtime packs match their pins, and the lock files stay as committed
         if: matrix.os == 'ubuntu-24.04'
-        run: bash tools/runtime-packs.sh check --restore
+        run: |
+          ./publish-linux.sh
+          git diff --exit-code -- '*packages.lock.json'
+      - name: publish-windows.ps1 publishes, the runtime packs match their pins, and the lock files stay as committed
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: |
+          ./publish-windows.ps1
+          git diff --exit-code -- '*packages.lock.json'
+          if ($LASTEXITCODE -ne 0) { throw 'publish-windows.ps1 left changes in the lock files' }
 
   regtest-integration:
     name: Integration + end-to-end vs real monero-wallet-rpc (private regtest chain)

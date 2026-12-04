@@ -1,32 +1,87 @@
-# Publishes a single-file, self-contained Windows release of Xrypt. Requires the .NET 10 SDK.
+# Publishes Xrypt for x64 Windows the way the release workflow does (.github/workflows/release.yml): one
+# self-contained executable, release\win-x64\Xrypt.exe, with the documents that travel with it. Run build.ps1 first,
+# since a release runs the same unit tests before it publishes. The installers (Inno Setup and MSI) are built only
+# by the release workflow.
+#
+# Needs the .NET SDK named in global.json, and Git for Windows, whose bash and openssl run tools/runtime-packs.sh.
+#
+# Two checks guard what goes into the executable:
+#   - the restore is locked, so every NuGet package is the one in the committed packages.lock.json files;
+#   - the .NET runtime packs that the publish downloads, which no lock file can describe, must match the hashes in
+#     tools\runtime-packs.sha512.
+# The publish restore writes entries into the lock files of src\Xrypt.App and src\Xrypt.Engine that are not
+# committed. The script puts those files back when it ends, whether it succeeded or not.
+#
+# Usage: .\publish-windows.ps1
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 # Neither the .NET CLI nor Avalonia's build tasks send usage data from this build.
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 $env:AVALONIA_TELEMETRY_OPTOUT = "1"
+$env:DOTNET_NOLOGO = "1"
 
 $rid = "win-x64"
-$out = "release/$rid"
+$out = "release\$rid"
+$docs = @("README.md", "SECURITY.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md") # the same list as release.yml
+$locks = @("src\Xrypt.App\packages.lock.json", "src\Xrypt.Engine\packages.lock.json")
 
-Write-Host "==> Cleaning previous release"
-if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+# Git Bash is found from git.exe, not as "bash" on the PATH: on Windows that can be WSL's bash, which would check
+# WSL's NuGet cache instead of the one this publish uses.
+$bash = $null
+$git = Get-Command git.exe -ErrorAction SilentlyContinue
+if ($git) {
+    $dir = Split-Path $git.Source
+    for ($i = 0; $i -lt 3 -and -not $bash; $i++) {
+        $candidate = Join-Path $dir "bin\bash.exe"
+        if (Test-Path $candidate) { $bash = $candidate }
+        $dir = Split-Path $dir
+    }
+}
+if (-not $bash) { throw "Git for Windows is needed: its bash runs tools/runtime-packs.sh, which checks the .NET runtime packs." }
 
-Write-Host "==> Restoring in locked mode (the packages must be the ones in the committed lock files)"
-dotnet restore Xrypt.sln --locked-mode
-if ($LASTEXITCODE -ne 0) { throw "Restore failed (a package differs from the committed packages.lock.json files; refresh them with a force-evaluate restore after a package change)." }
+$sdk = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+$version = $null
+# Windows PowerShell turns a native program's error output into an exception here, hence the try.
+try { $version = dotnet --version 2> $null } catch { $version = $null }
+if ($LASTEXITCODE -ne 0 -or -not $version) {
+    throw "The .NET SDK $sdk is needed (see global.json): https://dotnet.microsoft.com/download/dotnet/10.0"
+}
+Write-Host "==> .NET SDK $version"
 
-Write-Host "==> Publishing ($rid, single-file, self-contained)"
-dotnet publish src/Xrypt.App/Xrypt.App.csproj `
-    -c Release -r $rid `
-    -p:PublishSingleFile=true `
-    -p:SelfContained=true `
-    -o $out
-if ($LASTEXITCODE -ne 0) { throw "Publish failed." }
-# Publishing adds entries the lock files cannot describe (the SDK's own tasks for a self-contained build) to
-# packages.lock.json. Do not commit them. The locked restore above is what holds the graph to the committed one.
+$backup = Join-Path ([IO.Path]::GetTempPath()) ("xrypt-locks-" + [Guid]::NewGuid().ToString("N"))
+foreach ($f in $locks) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $backup (Split-Path $f)) | Out-Null
+    Copy-Item $f (Join-Path $backup $f)
+}
+try {
+    Write-Host "==> Restoring packages (locked: they must match the committed lock files)"
+    dotnet restore Xrypt.sln --locked-mode
+    if ($LASTEXITCODE -ne 0) {
+        throw "Restore failed. If a package differs from the committed packages.lock.json files, a package was changed: refresh the lock files with 'dotnet restore Xrypt.sln --force-evaluate' and review the change."
+    }
 
+    Write-Host "==> Publishing $rid (single file and self-contained, as set in src\Xrypt.App\Xrypt.App.csproj)"
+    if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+    dotnet publish src\Xrypt.App\Xrypt.App.csproj -c Release -r $rid -o $out
+    if ($LASTEXITCODE -ne 0) { throw "Publish failed." }
+
+    Write-Host "==> Checking the runtime packs against tools\runtime-packs.sha512"
+    & $bash tools/runtime-packs.sh check
+    if ($LASTEXITCODE -ne 0) { throw "A runtime pack in the NuGet cache is not the pinned one (see above). Do not use this build." }
+}
+finally {
+    foreach ($f in $locks) { Copy-Item (Join-Path $backup $f) $f -Force }
+    Remove-Item -Recurse -Force $backup
+}
+
+# The native libraries' debug symbols (libSkiaSharp.pdb, libHarfBuzzSharp.pdb) land beside the exe. A release does
+# not ship them, and Xrypt.exe does not need them.
+Remove-Item "$out\*.pdb"
+Copy-Item $docs $out
+$exe = (Resolve-Path "$out\Xrypt.exe").Path
 Write-Host ""
-Write-Host "Published:"
-Write-Host "  $((Resolve-Path "$out/Xrypt.exe").Path)"
-Write-Host ""
-Write-Host "Ship only Xrypt.exe. It runs on Windows 10 and 11 (x64) without a .NET install; the .pdb files beside it are not part of a release."
+Write-Host "Published $exe"
+Write-Host "  SHA-256 $((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())"
+Write-Host "It runs on x64 Windows 10 and 11 without a .NET install, and it is unsigned, like the release. Keep the"
+Write-Host "documents beside it: THIRD-PARTY-NOTICES.md holds the notices that the licenses of the libraries built into"
+Write-Host "Xrypt require. Starting it opens the vault in %APPDATA%\Xrypt, like an installed Xrypt."

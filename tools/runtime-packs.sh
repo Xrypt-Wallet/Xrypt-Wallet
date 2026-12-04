@@ -9,8 +9,12 @@
 # --restore runs the publish restore first, which downloads the packs without building anything. The hash is the
 # SHA-512 of each downloaded .nupkg, computed here in base64 (the form NuGet writes beside it as .nupkg.sha512). The
 # sidecar is a file in the same cache, so a pack swapped there could bring a matching sidecar, and a sidecar that
-# disagrees with its .nupkg fails as well. A pack whose version is not listed fails too, which means the SDK in
-# global.json changed and the pins are reviewed and refreshed with "update" in the same change.
+# disagrees with its .nupkg fails as well.
+#
+# The check covers the packs of the version the SDK in global.json publishes with (its bundled runtime), which is the
+# version a publish on this computer uses. When that version is not in the pin file, the check fails: the SDK in
+# global.json changed, and the pins are reviewed and refreshed with "update" in the same change. Packs of other
+# versions in a shared NuGet cache (left by an older SDK) are counted and skipped, since no publish here uses them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v openssl > /dev/null || { echo "::error::openssl is needed to hash the packs"; exit 1; }
@@ -69,15 +73,25 @@ sha512_base64() {
     openssl dgst -sha512 -binary "$1" | base64 | tr -d '\r\n'
 }
 
+# Prints the version of the runtime packs that the SDK selected by global.json publishes with.
+sdk_pack_version() {
+    dotnet msbuild "$PROJECT" -getProperty:BundledNETCoreAppPackageVersion | tr -d '\r\n '
+}
+
 # Prints "<id> <version> <hash>" for every pack of interest in the cache, with ids lower-cased as NuGet stores them. The
 # hash is that of the .nupkg; MISSING means no .nupkg, and SIDECAR means the .nupkg.sha512 of NuGet beside it disagrees.
+# With a version argument, packs of any other version are printed as OTHER and not hashed.
 found() {
-    local dir id version hash nupkg sidecar
+    local only=${1:-} dir id version hash nupkg sidecar
     dir=$(cache_dir)
     for id in microsoft.net.illink.tasks \
         $(for r in $RIDS; do echo "microsoft.netcore.app.runtime.$r microsoft.netcore.app.host.$r"; done); do
         [ -d "$dir/$id" ] || continue
         for version in $(ls "$dir/$id"); do
+            if [ -n "$only" ] && [ "$version" != "$only" ]; then
+                echo "$id $version OTHER"
+                continue
+            fi
             nupkg="$dir/$id/$version/$id.$version.nupkg"
             [ -f "$nupkg" ] || { echo "$id $version MISSING"; continue; }
             hash=$(sha512_base64 "$nupkg")
@@ -94,11 +108,18 @@ found() {
 case "${1:-check}" in
     check)
         [ "${2:-}" = "--restore" ] && restore
+        want=$(sdk_pack_version)
+        [ -n "$want" ] || { echo "::error::could not read the SDK's runtime pack version"; exit 1; }
         failed=0
         seen=0
-        entries=$(found)
+        skipped=0
+        entries=$(found "$want")
         while read -r id version hash; do
             [ -n "$id" ] || continue
+            if [ "$hash" = "OTHER" ]; then
+                skipped=$((skipped + 1))
+                continue
+            fi
             seen=$((seen + 1))
             # Whole fields are compared as text, because in a pattern the dots of an id or a version match any character.
             pinned=$(awk -v id="$id" -v ver="$version" '$1 == id && $2 == ver { print $3; exit }' "$PINS" | tr -d '\r')
@@ -117,13 +138,13 @@ case "${1:-check}" in
             fi
         done <<< "$entries"
         for rid in $RIDS; do
-            if ! grep -q "^microsoft.netcore.app.runtime.$rid " <<< "$entries"; then
-                echo "::error::the runtime pack for $rid was not downloaded, so nothing was checked for it"
+            if ! grep -qF "microsoft.netcore.app.runtime.$rid $want " <<< "$entries"; then
+                echo "::error::the $want runtime pack for $rid was not downloaded, so nothing was checked for it"
                 failed=1
             fi
         done
         [ "$seen" -gt 0 ] || { echo "::error::no runtime packs found in the NuGet cache"; failed=1; }
-        [ "$failed" -eq 0 ] && echo "The runtime packs match $PINS ($seen checked)."
+        [ "$failed" -eq 0 ] && echo "The runtime packs match $PINS ($seen of version $want checked, $skipped of other versions skipped)."
         exit "$failed"
         ;;
     update)

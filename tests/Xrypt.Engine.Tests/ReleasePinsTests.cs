@@ -77,7 +77,28 @@ public class ReleasePinsTests
         Assert.Contains("merge-base --is-ancestor", release, StringComparison.Ordinal);
         Assert.Contains("--owner=0 --group=0 --numeric-owner", release, StringComparison.Ordinal);
         Assert.Contains("--require-checksums", release, StringComparison.Ordinal);
-        Assert.Contains("tools/runtime-packs.sh check --restore", Read(".github", "workflows", "ci.yml"), StringComparison.Ordinal);
+
+        // CI checks the packs on every push through the two publish scripts, which run the same check after a real
+        // publish, and it fails when a script leaves the lock files changed.
+        string ci = Read(".github", "workflows", "ci.yml");
+        Assert.Contains("./publish-linux.sh", ci, StringComparison.Ordinal);
+        Assert.Contains("./publish-windows.ps1", ci, StringComparison.Ordinal);
+        Assert.Contains("git diff --exit-code -- '*packages.lock.json'", ci, StringComparison.Ordinal);
+        Assert.Contains("bash tools/runtime-packs.sh check", Read("publish-linux.sh"), StringComparison.Ordinal);
+        Assert.Contains("& $bash tools/runtime-packs.sh check", Read("publish-windows.ps1"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThePublishScriptsPutTheLockFilesBack()
+    {
+        // The publish restore writes entries that the lock files cannot describe. The scripts restore both files
+        // whether the publish succeeded or not (a trap on exit, a finally block).
+        string linux = Read("publish-linux.sh");
+        Assert.Contains("trap put_back_locks EXIT", linux, StringComparison.Ordinal);
+        Assert.Contains("src/Xrypt.App/packages.lock.json src/Xrypt.Engine/packages.lock.json", linux, StringComparison.Ordinal);
+        string windows = Read("publish-windows.ps1");
+        Assert.Contains("finally {", windows, StringComparison.Ordinal);
+        Assert.Contains("\"src\\Xrypt.App\\packages.lock.json\", \"src\\Xrypt.Engine\\packages.lock.json\"", windows, StringComparison.Ordinal);
     }
 
     [Fact]
