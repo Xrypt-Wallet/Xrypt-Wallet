@@ -857,7 +857,8 @@ or on all addresses) runs under your account (Linux, Windows, macOS). Only your 
 chain when it says it is one (a Regtest label, and wallet-rpc's fork check off). Another account on this
 computer can listen on a node's port while your monerod is not running and answer in its place, and without
 this check such a listener would get all three. Left to itself, wallet-rpc trusts any node on a loopback
-address, so it is started with `--untrusted-daemon` for every node that is not your own. The trust is decided
+address, so it is told `untrusted-daemon=1` for every node that is not your own (in its private config file,
+with the node address, not on the command line). The trust is decided
 then and is not checked again while the wallet stays open: if your monerod stops and another account takes its
 port, wallet-rpc keeps treating that node as trusted until the next node switch or unlock. *Check spent outputs
 again* is still checked at the moment it runs. A node another account runs (a monerod system service, for example) is still

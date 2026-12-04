@@ -557,8 +557,8 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
     /// <summary>Moves the open wallet to another node and keeps the scan progress. A local node run by the user's own
     /// account stays trusted and every other node is untrusted, including a local port held by another account. The
-    /// launch applies the same rule: monero-wallet-rpc would trust any loopback node, so it starts with
-    /// --untrusted-daemon unless the node is the user's own (<see cref="MoneroProcessManager.DaemonConnectionArguments"/>).</summary>
+    /// launch applies the same rule: monero-wallet-rpc would trust any loopback node, so its config file says
+    /// untrusted-daemon=1 unless the node is the user's own (<see cref="MoneroProcessManager.DaemonConnectionArguments"/>).</summary>
     public async Task SetDaemonAsync(string daemonAddress, CancellationToken ct = default)
     {
         if (!DaemonAddress.IsValid(daemonAddress))

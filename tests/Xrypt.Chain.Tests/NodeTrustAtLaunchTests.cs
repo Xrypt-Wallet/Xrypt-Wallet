@@ -9,8 +9,11 @@ namespace Xrypt.Chain.Tests;
 
 /// <summary>
 /// Checks what the real monero-wallet-rpc is told about its node at startup. By default it trusts any loopback node,
-/// whoever runs it, so the program passes <c>--untrusted-daemon</c> for every node that is not the user's own. This is
-/// the only test that starts the real program with that flag, since a local regtest node is the user's own.
+/// whoever runs it, so the program writes <c>untrusted-daemon=1</c> into the session's config file for every node that
+/// is not the user's own. The node address and the trust flag stay off the command line, which any local account can
+/// read (OH2-05), and the file is shredded once the backend is up, so the test reads the choice from
+/// <see cref="MoneroProcessManager.PassedUntrustedDaemon"/> and checks /proc/&lt;pid&gt;/cmdline only for what is absent.
+/// This is the only test that starts the real program with that flag, since a local regtest node is the user's own.
 /// </summary>
 public sealed class NodeTrustAtLaunchTests(ITestOutputHelper output)
 {
@@ -41,9 +44,8 @@ public sealed class NodeTrustAtLaunchTests(ITestOutputHelper output)
         try
         {
             using MoneroRpcClient client = await pm.StartServerAsync(IntegrationEnv.Network, elsewhere);
-            string[] arguments = Arguments(pm);
-            Assert.Contains("--untrusted-daemon", arguments);
-            Assert.DoesNotContain("--trusted-daemon", arguments);
+            Assert.True(pm.PassedUntrustedDaemon, "the node behind another address was declared untrusted");
+            NoTrustFlagOrNodeOnCommandLine(Arguments(pm), elsewhere);
 
             // wallet-rpc accepted the flag: it started, created a wallet and reached the node.
             await client.CreateWalletAsync("trustprobe", "pw");
@@ -63,10 +65,9 @@ public sealed class NodeTrustAtLaunchTests(ITestOutputHelper output)
         try
         {
             using MoneroRpcClient client = await own.StartServerAsync(IntegrationEnv.Network, IntegrationEnv.Daemon!);
-            string[] arguments = Arguments(own);
-            Assert.Equal(!ownNode, arguments.Contains("--untrusted-daemon"));
-            Assert.DoesNotContain("--trusted-daemon", arguments);
-            output.WriteLine($"the node on this computer is {(ownNode ? "this account's: no trust switch" : "not this account's: --untrusted-daemon")}");
+            Assert.Equal(!ownNode, own.PassedUntrustedDaemon);
+            NoTrustFlagOrNodeOnCommandLine(Arguments(own), IntegrationEnv.Daemon!);
+            output.WriteLine($"the node on this computer is {(ownNode ? "this account's: no trust switch" : "not this account's: untrusted-daemon=1 in the config file")}");
         }
         finally
         {
@@ -76,6 +77,16 @@ public sealed class NodeTrustAtLaunchTests(ITestOutputHelper output)
 
     private static string[] Arguments(MoneroProcessManager pm) =>
         File.ReadAllText($"/proc/{pm.ProcessId}/cmdline").Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>OH2-05: the trust flags and the node address go into the config file, never onto the command line.
+    /// <c>--trusted-daemon</c> is passed nowhere (wallet-rpc refuses it with <c>--untrusted-daemon</c>).</summary>
+    private static void NoTrustFlagOrNodeOnCommandLine(string[] arguments, string daemon)
+    {
+        Assert.DoesNotContain("--untrusted-daemon", arguments);
+        Assert.DoesNotContain("--trusted-daemon", arguments);
+        Assert.DoesNotContain("--daemon-address", arguments);
+        Assert.DoesNotContain(arguments, a => a.Contains(new Uri(daemon).Authority, StringComparison.OrdinalIgnoreCase));
+    }
 
     private static IPAddress? OwnNonLoopbackAddress() =>
         NetworkInterface.GetAllNetworkInterfaces()

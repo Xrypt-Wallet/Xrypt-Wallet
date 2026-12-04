@@ -76,6 +76,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// <summary>Gets the child PID while it runs, which tests use to read its command line.</summary>
     internal int? ProcessId => _process?.Id;
 
+    /// <summary>Gets whether the config file bytes of the last start held the whole line <c>untrusted-daemon=1</c>,
+    /// read from those bytes just before they were written. The flag is not on the command line and the file is shredded
+    /// once the backend is up, so tests read it here; it holds no node address and no credential.</summary>
+    internal bool PassedUntrustedDaemon { get; private set; }
+
     public MoneroProcessManager(string walletRpcBinary, string? proxyAddress = null)
         : this(walletRpcBinary, new WalletRpcOptions { ProxyAddress = proxyAddress })
     {
@@ -362,6 +367,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             login.CopyTo(config, 0);
             nodeLines.CopyTo(config, login.Length);
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(login);
+            PassedUntrustedDaemon = HasConfigLine(config, "untrusted-daemon=1"u8); // what wallet-rpc is told, read in place
             WritePrivateFile(configFile, config); // zeroes config
 
             int port = _options.FixedPortForTesting ?? (attempt == 1 ? _options.FirstPortForTesting : null) ?? FreeLocalPort();
@@ -600,9 +606,10 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     internal static bool DaemonSslAllowAnyCert(string daemonAddress) => DaemonSslMode(daemonAddress) == "enabled";
 
     /// <summary>
-    /// Returns the launch arguments that tell wallet-rpc how to reach the node, in order: the node address, TLS for an
-    /// https:// node (see <see cref="DaemonSslMode"/>) and the SOCKS proxy (built-in Tor or the user's own), so the node
-    /// never learns the user's real IP address.
+    /// Returns the launch options that tell wallet-rpc how to reach the node, in the form of arguments; they are written
+    /// into the session's config file (<see cref="ConfigFileLines"/>), never onto the command line. In order: the node
+    /// address, TLS for an https:// node (see <see cref="DaemonSslMode"/>) and the SOCKS proxy (built-in Tor or the
+    /// user's own), so the node never learns the user's real IP address.
     /// <para>
     /// <c>--daemon-ssl-allow-any-cert</c> is added once, for an https:// node and for any proxy. With <c>--proxy</c>,
     /// wallet2.cpp make_basic refuses to open or create a wallet unless the node can be verified or verification is
@@ -919,6 +926,25 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         offset += System.Text.Encoding.ASCII.GetBytes(password, line.AsSpan(offset));
         line[offset] = (byte)'\n';
         return line;
+    }
+
+    /// <summary>Returns whether <paramref name="config"/> holds <paramref name="line"/> as a whole line (between line
+    /// starts and a line feed or the end), searched in place so no copy of the login in the same bytes is made.</summary>
+    internal static bool HasConfigLine(ReadOnlySpan<byte> config, ReadOnlySpan<byte> line)
+    {
+        while (!config.IsEmpty)
+        {
+            int end = config.IndexOf((byte)'\n');
+            ReadOnlySpan<byte> current = end < 0 ? config : config[..end];
+            if (current.SequenceEqual(line))
+            {
+                return true;
+            }
+
+            config = end < 0 ? ReadOnlySpan<byte>.Empty : config[(end + 1)..];
+        }
+
+        return false;
     }
 
     /// <summary>Turns options such as <c>--daemon-address URL --untrusted-daemon</c> into config file lines

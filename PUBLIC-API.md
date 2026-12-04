@@ -306,7 +306,8 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   it, returning how many.
 - `SetDaemonAsync(daemon)` switches the node live, with the address validated. The node is trusted only when it is on
   this computer and every listener on its port runs under the program's own account, and the launch follows the same
-  rule, starting monero-wallet-rpc with `--untrusted-daemon` for any other node.
+  rule, writing `untrusted-daemon=1` into monero-wallet-rpc's session config file (never onto its command line) for any
+  other node.
   `RescanSpentAsync` sends every key image to the node and is refused unless `NodeIsLocal` and the node's listeners run
   under the program's own account, checked at the call. `GetKeysAsync` and `GetPrivateKeysAsync` return the mnemonic
   and keys.

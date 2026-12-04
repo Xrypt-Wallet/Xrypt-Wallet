@@ -25,6 +25,19 @@ public sealed class OH205NodeOptionsInConfigTests
             Encoding.ASCII.GetString(MoneroProcessManager.ConfigFileLines(MoneroProcessManager.DaemonConnectionArguments("http://127.0.0.1:18081", null, untrustedDaemon: false))));
     }
 
+    /// <summary>The launch reports the trust flag from the config bytes it writes, matching a whole line only.</summary>
+    [Fact]
+    public void TheTrustLineIsFoundOnlyAsAWholeLine()
+    {
+        byte[] Bytes(string text) => Encoding.ASCII.GetBytes(text);
+        Assert.True(MoneroProcessManager.HasConfigLine(Bytes("rpc-login=a:b\nuntrusted-daemon=1\n"), "untrusted-daemon=1"u8));
+        Assert.True(MoneroProcessManager.HasConfigLine(Bytes("untrusted-daemon=1"), "untrusted-daemon=1"u8));
+        Assert.False(MoneroProcessManager.HasConfigLine(Bytes("rpc-login=a:untrusted-daemon=1\n"), "untrusted-daemon=1"u8));
+        Assert.False(MoneroProcessManager.HasConfigLine(Bytes("untrusted-daemon=10\n"), "untrusted-daemon=1"u8));
+        Assert.False(MoneroProcessManager.HasConfigLine(Bytes("daemon-address=http://127.0.0.1:18081\n"), "untrusted-daemon=1"u8));
+        Assert.False(MoneroProcessManager.HasConfigLine(ReadOnlySpan<byte>.Empty, "untrusted-daemon=1"u8));
+    }
+
     [Fact]
     public void AValueThatWouldBreakTheFileIsRefused()
     {
