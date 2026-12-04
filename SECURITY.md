@@ -191,7 +191,8 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   account of a process from `/bin/ps`, both fixed paths of programs Apple protects. If either is missing,
   fails, hangs for 5 s, or prints a layout the parser does not read, the answer is unknown and nothing is sent. A
   future macOS that changes the layout therefore stops wallets from opening until a release follows it; it
-  never lets one through. The program is not signed or notarized, so Gatekeeper asks first (see
+  never lets one through. The pid is read only from its place before the fixed fields that end a row, so a
+  process name chosen by another account cannot move it. The program is not signed or notarized, so Gatekeeper asks first (see
   [RELEASE.md](RELEASE.md)).
 - **The ring database** lives only for the session. Monero keeps it so a wallet reuses the same rings across
   a chain split, and losing it each session matters only during a contentious fork.
@@ -313,7 +314,8 @@ This stops another account on the computer from swapping the file. A program run
 
 monero-wallet-rpc listens on `127.0.0.1` only, only while a wallet is open, and requires random HTTP Digest
 credentials made for each session. They are passed through a private configuration file (`0600`, inside a
-`0700` session folder) rather than on the command line, which other local users can read. The file is
+`0700` session folder) rather than on the command line, which other local users can read. The node address,
+the proxy and the node's trust and TLS settings go into the same file, so only the port is visible there. The file is
 shredded once the server is up, and its line is written from bytes made for it and then cleared, never built
 as text in a buffer the runtime shares and reuses without clearing. This keeps web pages (cross-site POSTs,
 DNS rebinding) and other local users from driving the open wallet.
@@ -323,21 +325,26 @@ sent, before each call after that (including the calls that restore a wallet's s
 keys), and before and after a new seed is generated, the program checks that every listener that could answer
 on that port belongs to the process it started and that the process is still running (Linux, Windows, macOS).
 
-- A listener of another program on every address (`0.0.0.0`) beside the backend's own `127.0.0.1` listener
-  does not count, because a connection to `127.0.0.1` reaches the more specific listener, and on Windows
-  another account can bind the wildcard beside it.
+- On Windows, a listener of another program on every address (`0.0.0.0`) beside the backend's own
+  `127.0.0.1` listener does not count, because a connection to `127.0.0.1` reaches the more specific listener,
+  and Windows lets another account bind the wildcard beside it. Linux counts such a listener and refuses (its
+  kernel refuses that bind in the first place).
 - IPv6 listeners do count. One on `::ffff:127.0.0.1`, or a dual-stack one on `::`, also takes a connection
   to `127.0.0.1`.
 - While the program waits for the backend to come up (before that check), it reads at most 64 KiB of an
   answer, and at most 256 MiB of any other answer, so whatever answers on the port cannot make the program
-  read until memory runs out.
+  read until memory runs out. Each of those waiting requests gives up after 5 seconds, so a listener that
+  accepts and says nothing cannot hold the start for long.
+- The waiting requests use a connection of their own, which is closed once the backend answers. Every request
+  after the check goes over a connection made after it, while the backend holds the port, so a program that
+  accepted a waiting request and then gave the port back receives nothing secret on that connection.
 - The check is a snapshot of the listener tables. .NET sends a request body before its Digest answer, so a
   program that takes the port between the check and a request would see that request. Seed requests are
   checked right before they are sent.
 - The check fails closed. If ownership cannot be confirmed (a system other than these three, an unreadable
   listener table, a program that is missing) nothing is sent.
 - On macOS every listener on the port counts, including one on all addresses beside the backend's own, so that
-  case refuses where Linux does not. It reads one list of all accounts' sockets, so a listener of another account
+  case refuses where Windows does not (Linux refuses it too). It reads one list of all accounts' sockets, so a listener of another account
   is seen.
 - A port found taken that way (another backend starting at the same moment, as happens when several wallets
   open at unlock, or any other program) makes the launch try a new port, up to three in all. Whatever held
@@ -390,8 +397,8 @@ garbage collections.
   also zeroed when such a field is cleared or leaves the screen. Requests to monero-wallet-rpc (the seed and
   the wallet file's password go to it at every unlock), its answers, and the JSON sealed in a slot are built
   and read in pinned buffers that the program owns and zeroes after use, never in the shared pools that the
-  runtime hands back uncleared. That covers text JSON must escape (a seed passphrase with an accent or a `+`,
-  a label, a note), which is escaped in those buffers rather than in the runtime's pooled one, and the sync
+  runtime hands back uncleared. That covers text JSON must escape (a seed passphrase with a quote, a label, a
+  note), which is escaped in those buffers rather than in the runtime's pooled one, and the sync
   cache's fingerprint of each wallet, which is not built as one string. An answer from wallet-rpc is turned
   into text only for an error. Password bytes, and a slot's padded JSON, are pinned and zeroed as soon as
   they are used. No copy of the password inside the Argon2 library was found in any capture.
@@ -451,17 +458,42 @@ folder records that program's process and its start time, so another program usi
 same time (a copy in a second user session, another tool built on the library) is never mistaken for a
 crash.
 
+A backend is left behind only where nothing ends it with the program. On Windows a kill-on-close job ends it,
+and on Linux the kernel does when util-linux `setpriv` is present (`--pdeathsig SIGKILL`). On macOS, and on Linux
+without `setpriv`, a crash, a force quit or a kill of Xrypt leaves monero-wallet-rpc running with the open
+wallet's keys in its memory and still syncing over its route, until Xrypt is started again and the sweep ends
+it. On macOS the backend gets no memory protection beyond what every process has (the program is not signed, so
+there is no hardened runtime).
+
+wallet-rpc saves a wallet file by writing a new copy and renaming it over the old one, at a restore, a save and a
+close. The shredder at lock sees only the last copy, so earlier copies (encrypted under the wallet's random file
+password, which only the vault holds) stay in the free space of the temporary folder's file system, and their
+number and sizes can show how many wallets were opened and how large their histories are. On Linux the folder is
+in `XDG_RUNTIME_DIR`, which is in memory; on Windows (`%TEMP%`), on macOS and on Linux without
+`XDG_RUNTIME_DIR` it is on disk. A temporary folder on a RAM disk avoids this.
+
+wallet-rpc and tor inherit no file or socket that .NET opens, since those are closed on exec. A descriptor that a
+native library or the program that started Xrypt left open without that flag does reach them, which gives them
+nothing they could not reach as your account anyway.
+
 A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk.
 
 ### When settings.json cannot be read
 
 A file that is missing beside a vault, that holds no valid JSON or the literal `null`, or that another program
 holds open for longer than a few tries, is not read as "no choices", because the program cannot know whether
-Tor or a proxy was chosen. It starts with defaults for what it could not read, sends nothing to a node (the
-wallets stay waiting), and keeps the choices that decide where traffic goes and what runs (Tor, the proxy, the
+Tor or a proxy was chosen. It starts with defaults for what it could not read, sends nothing to a node on
+another computer (the wallets stay waiting; a node on this computer is still reached, since that traffic never
+leaves it), and keeps the choices that decide where traffic goes and what runs (Tor, the proxy, the
 node, the programs and their hashes) as the file has them until you open Settings, check the choices and save.
 One value of the wrong type (a quoted `"false"`) loses that value only. The notice and Settings name what was
-lost, and a damaged file is kept next to the original as `settings.json.bad`.
+lost, and a damaged file is kept next to the original as `settings.json.bad`. Settings then starts from the
+built-in Tor, the choice of a new install, when the file gave no route (missing, unreadable or damaged, or the Tor
+or proxy value absent or of the wrong type), so a plain Save does not make a Tor or proxy user direct; a route the
+file stated, Direct included, is shown as it was; that Save keeps the file as it was as `settings.json.bad` when there is none yet, since the
+review screen shows defaults for what could not be read (the program hashes among them). A file that becomes
+damaged while the program runs is kept as `settings.json.bad` before a save replaces it, and is not written over
+when an earlier damaged copy is kept there already.
 
 Meanwhile the program still saves what says nothing about routes or programs: the way back from Enhanced
 Security (`--no-enhanced-security`), the browsers connected to the Browser link and the ones allowed or refused,
@@ -636,15 +668,19 @@ What goes through it is each wallet backend's node traffic (`monero-wallet-rpc -
 node checks (sync height, node tests) and the monero-wallet-rpc download. It fails closed. While Tor is chosen
 but not connected, wallets wait ("Tor is connecting"), node checks are skipped, and nothing falls back to a
 direct connection. A wallet started through Tor keeps that route until it is opened again, and if Tor stops,
-its traffic stops with it.
+its traffic stops with it. The same holds the other way: a wallet started directly stays direct after Tor or a
+proxy is chosen in Settings, and the program's node checks for it stop rather than go out directly, until it is
+opened again. Saving such a change while wallets are open says so; lock and unlock to move them.
 
 Between Tor's runs (stopped, switched off, restarting, crashed) the program listens on Tor's ports itself and
 closes every connection at once, so no other program on this computer can take a port and receive a wallet's
 node traffic, and the program's own node checks wait for Tor as the backend does. Two moments remain: right
 after tor exits, before the program holds its ports, and the hand-over of the ports to a new tor during a
-restart, where a program that binds a port first also makes Tor fail to start. If the program then finds a
-program of another account on this computer listening on one of the ports, it locks the open profile when a
-wallet sends through Tor. Its backend stops, and the next unlock starts the wallets through Tor again once Tor
+restart, where a program that binds a port first also makes Tor fail to start. The ports are given up only once
+the new tor is checked and its files are written, right before it starts. If the program then finds a
+program of another account on this computer listening on one of the ports, or one whose account it cannot read
+twice in a row (on macOS when `netstat` cannot be read, for example), it locks the open profile when a
+wallet sends through Tor. A port it could not hold is tried again each time it guards the ports. Its backend stops, and the next unlock starts the wallets through Tor again once Tor
 runs.
 
 The wallet screen says which route a wallet uses (TOR, PROXY, DIRECT or LOCAL NODE). Changing a wallet's node
@@ -675,10 +711,16 @@ chosen and none is typed.
 The built-in Tor listens on eight more SOCKS ports, and each wallet that opens takes the next one in turn, for
 its backend and for the program's checks of its node. Tor never puts streams that arrived on different ports on
 one circuit, so up to eight wallets open at once reach their nodes from different Tor exits (or different paths
-to an `.onion` node), and a wallet opened again (after a lock, or under the other password) takes another port
-and new circuits. The program's own checks of each node come at intervals that vary by up to a quarter either
+to an `.onion` node), and a wallet opened again (after a lock, or under the other password) takes the next port
+in turn and new circuits. The turn goes round the eight ports, so a wallet can get the port it had before: with
+eight wallets opened in the same order, each gets its own port again at every unlock, and Tor may reuse a circuit
+on that port for up to ten minutes. *Test* in Manage, and the checks of a node that is not yet the wallet's (a
+backup being added), use Tor's shared port, where Tor separates streams only by destination, so two wallets
+testing one node can share a circuit. The program's own checks of each node come at intervals that vary by up to a quarter either
 way, so wallets opened together do not ask in step. Your own SOCKS proxy is one port, so wallets behind it can
-share circuits.
+share circuits. It is given as an IP address and a port, and it has to speak SOCKS4a, because monero-wallet-rpc
+takes no host name there and speaks no other version; the program's own checks of a node use SOCKS4a too, so a
+proxy that passes *Test* also carries the wallets.
 
 ### What Tor does not hide
 
@@ -711,7 +753,10 @@ or on all addresses) runs under your account (Linux, Windows, macOS). Only your 
 chain when it says it is one (a Regtest label, and wallet-rpc's fork check off). Another account on this
 computer can listen on a node's port while your monerod is not running and answer in its place, and without
 this check such a listener would get all three. Left to itself, wallet-rpc trusts any node on a loopback
-address, so it is started with `--untrusted-daemon` for every node that is not your own. A node another account runs (a monerod system service, for example) is still
+address, so it is started with `--untrusted-daemon` for every node that is not your own. The trust is decided
+then and is not checked again while the wallet stays open: if your monerod stops and another account takes its
+port, wallet-rpc keeps treating that node as trusted until the next node switch or unlock. *Check spent outputs
+again* is still checked at the moment it runs. A node another account runs (a monerod system service, for example) is still
 reached directly, and is treated like a remote node for these purposes.
 
 ### One reading of a node address
@@ -723,7 +768,10 @@ trusted, offered *Check spent outputs again*). Without a shared reading,
 wallet-rpc, which means no Tor and a remote node trusted with every key image. An address is therefore refused
 unless both read the same host. It may hold no user name or `@`, backslash, query, fragment, `%` escape, white
 space, control or non-ASCII character, and brackets only around one IPv6 host right after `://` (wallet-rpc
-first tries an IPv6 reading that takes a later `://[`, and the host up to the last `]`). A stored address that
+first tries an IPv6 reading that takes a later `://[`, and the host up to the last `]`). The port must be
+written out (1 to 65535), and nothing but a single `/` may follow it: wallet-rpc reads a missing port as port 0
+and asks the node at its root whatever path is given, while the program would check port 80 or 443 and the path,
+a node the wallet never reaches. A stored address that
 breaks the rule stops the wallet from opening until its node is changed (Manage). The program's own node checks
 follow no redirect and read at most 64 KiB, and what a node says in an error is cleaned before it is shown.
 
@@ -734,13 +782,20 @@ traffic with that node. The built-in presets are all `http://`. For an `https://
 monero-wallet-rpc with `--daemon-ssl enabled --daemon-ssl-allow-any-cert` (and asks for the same when a
 wallet's node is switched), so the connection must be TLS and never plain HTTP. Without that, wallet-rpc's
 default would fall back to plain HTTP if the TLS handshake failed, and an attacker on the path could quietly
-remove the encryption. The node's certificate is not verified. monero-wallet-rpc (v0.18.4) refuses
+remove the encryption. An `http://` node keeps that default: wallet-rpc first offers TLS on each new connection
+and falls back to plain HTTP, so the node sees a TLS attempt, and one that accepts it gets an unverified TLS
+session. The node's certificate is not verified. monero-wallet-rpc (v0.18.4) refuses
 `--daemon-ssl enabled` with only system certificate authorities, and its CA-file option does not check the
 host name, so it cannot verify an `https://` node the way a browser does (its default accepts an unverified
 certificate too, with a log warning). This keeps the traffic encrypted against someone listening, but someone
 who can intercept the connection can still impersonate the node. Pinning the node's certificate fingerprint
 would close that and is not offered yet. A `.onion` node reached through Tor (the built-in Tor, or your own
 SOCKS proxy) is encrypted and authenticated by Tor itself.
+
+The program's own checks of a node (Test, Add backup, the sync line and the watch for a silent node) do verify the
+certificate. *Test* and *Add backup* therefore refuse a node with a self-signed certificate, or one not made for
+the address typed, although the wallet would sync with it. For the node a wallet already uses, such an answer is
+not taken as silence: the sync line shows no node height, and the wallet is not moved to a backup.
 
 Through Tor or a proxy, monero-wallet-rpc refuses to open or create a wallet for any node it cannot verify
 (anything but an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`. The
@@ -778,13 +833,14 @@ every slot (empty when there are none), and the log records nothing about it.
 
 Price rates are off by default. With *Price rates* on (Settings, Network & privacy) and a service chosen, Xrypt
 asks that one service for the price of XMR about every 5 minutes (a wait of 225 to 375 seconds, measured on a
-clock that changing the computer's clock cannot move), only while a wallet is open and on screen, so a locked
-program asks nothing. The request is a `GET` over https to a fixed host and path, with no key and no way to
+clock that changing the computer's clock cannot move), only while a wallet is open and selected (also while
+Settings is open or the window is minimized), so a locked program asks nothing. The request is a `GET` over https to a fixed host and path, with no key and no way to
 enter another address: CoinGecko `api.coingecko.com/api/v3/simple/price` (asked once for USD, CAD, EUR and
 GBP), Coinpaprika `api.coinpaprika.com/v1/tickers/xmr-monero`, or Kraken `api.kraken.com/0/public/Ticker`. The
 last two are asked for the chosen currency (Kraken quotes USD and EUR only). The request takes the same route as
 the wallet's other traffic (the built-in Tor or your own SOCKS proxy), and with the Direct route it is not sent
-at all. It uses the same client as the node checks (the system proxy is ignored), follows no redirect, is cut off after 10 seconds and 32 KiB, and
+at all. With the built-in Tor it goes out only while Tor is connected, never starts Tor (Tor you stopped stays
+stopped), and uses Tor's shared port rather than a wallet's own. It uses the same client as the node checks (the system proxy is ignored), follows no redirect, is cut off after 10 seconds and 32 KiB, and
 anything that is not exactly the documented answer is ignored.
 
 The service learns the route's exit address, the 5-minute rhythm and, for Coinpaprika and Kraken, which currency
@@ -950,7 +1006,16 @@ can be given a seed passphrase (Monero's seed offset) when it is created. The wo
 with the passphrase, and alone they open a different, empty wallet. The vault keeps both, so unlocking works as
 before. The backup file says that a passphrase is needed but does not contain it, and Manage, Show seed shows it
 beside the words. It protects the words, not the vault, since whoever unlocks the vault can see both. It cannot be
-recovered, so forgetting it loses the funds. A key tied to this computer (its TPM, Windows Hello) would do the
+recovered, so forgetting it loses the funds. A seed passphrase cannot contain a character above U+FFFF (most
+emoji), new or imported. Text goes to monero-wallet-rpc as plain UTF-8, as other wallets send it, but up to
+version 1.0.2 Xrypt sent such a character escaped, and every released monero-wallet-rpc then hashes other bytes
+than other wallets do, so the same words and passphrase restore a different wallet elsewhere. A passphrase set
+with those versions (stored, or typed for a secure wallet) is still sent in that earlier form, so its wallet opens
+as before; to be able to restore it in another wallet, move its funds to a new wallet. For such a wallet, Manage,
+Backup says so in a notice that can be closed, and its note says the seed and passphrase restore the wallet only in
+Xrypt instead of anywhere. An offset typed for a seed made in another wallet is refused with the reason that Xrypt
+would open a different wallet from it. Messages to sign or check go as plain UTF-8.
+A key tied to this computer (its TPM, Windows Hello) would do the
 same against a stolen seed but would also lose the funds with the computer, and Xrypt does not do that.
 
 **Weak passwords.** Argon2id raises the cost of each guess, but a short or common password can still be guessed

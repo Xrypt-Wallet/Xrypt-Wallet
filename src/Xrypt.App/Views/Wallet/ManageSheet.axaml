@@ -183,8 +183,19 @@
                                     <c:Icon Data="{StaticResource IconKey}" Width="16" Height="16" Foreground="{DynamicResource WarningBrush}"/>
                                     <TextBlock Text="SEED AND KEYS BACKUP" Classes="eyebrow" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <c:HelpNote IsVisible="{Binding !InfoShown}" InfoId="Manage.Backup.Info" Title="the seed and keys backup" Summary="The seed restores this wallet anywhere. Keep it offline."
-                                            Detail="Any Monero wallet can restore this wallet from the seed. Write it down on paper and keep it offline; never enter it on a website or in a chat."/>
+                                <c:HelpNote IsVisible="{Binding !InfoShown}" InfoId="Manage.Backup.Info" Title="the seed and keys backup" Summary="{Binding BackupNoteSummary}"
+                                            Detail="{Binding BackupNoteDetail}"/>
+                                <!-- A passphrase with a character above U+FFFF, stored by Xrypt 1.0.2 or earlier, restores another wallet elsewhere -->
+                                <Border conv:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Manage.SeedOnlyHere" IsVisible="{Binding SeedRestoresOnlyHere}">
+                                    <Grid ColumnDefinitions="Auto,*">
+                                        <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                                        <StackPanel Grid.Column="1" Spacing="4">
+                                            <TextBlock Text="This passphrase restores a different wallet elsewhere" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"/>
+                                            <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
+                                                       Text="It has emoji or other characters of that kind, which earlier versions of Xrypt sent in a form only monero-wallet-rpc reads. Xrypt opens this wallet as before, but other Monero software restores a different wallet from these words and this passphrase. Move the funds to a new wallet."/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
                                 <Grid ColumnDefinitions="*,8,Auto,8,Auto" IsVisible="{Binding KeysHidden}">
                                     <c:SecretTextBox PasswordChar="&#x25CF;" PlaceholderText="Password" AutomationProperties.AutomationId="Manage.RevealPassword"
                                                      AutomationProperties.Name="Password needed to show the seed or the wallet info" Secret="{Binding RevealPassword}">

@@ -65,6 +65,32 @@ public static class PassphrasePolicy
             return "A seed passphrase cannot begin or end with a space, because the space would not show when you write it down and every character counts.";
         }
 
-        return null;
+        return AboveBmpProblem(passphrase);
     }
+
+    /// <summary>Returns why an offset typed for an imported seed cannot be used, or null. Only a character above
+    /// U+FFFF is refused (see <see cref="AboveBmpProblem"/>); everything else is kept byte for byte. The seed was made
+    /// elsewhere, so the words say what cannot be done here rather than what other wallets do.</summary>
+    public static string? ImportOffsetProblem(string? offset) =>
+        Memory.SensitiveJson.HasCharacterAboveBmp((offset ?? string.Empty).AsSpan())
+            ? "Xrypt cannot open a seed whose passphrase contains emoji or other characters of that kind: it would open a different wallet. Restore this seed in the wallet that made it."
+            : null;
+
+    /// <summary>Returns whether a stored seed offset restores a different wallet in other Monero software than in
+    /// Xrypt: true when it holds a character above U+FFFF, which only Xrypt 1.0.2 and earlier accepted (see
+    /// <see cref="AboveBmpProblem"/>). Such a wallet still opens here, and its owner is told to move the funds.</summary>
+    public static bool RestoresDifferentlyElsewhere(string? storedOffset) =>
+        Memory.SensitiveJson.HasCharacterAboveBmp((storedOffset ?? string.Empty).AsSpan());
+
+    /// <summary>
+    /// Refuses a character above U+FFFF (most emoji, some rare scripts). Xrypt 1.0.2 and earlier sent such a character
+    /// to monero-wallet-rpc in a form that derives a different wallet than every other Monero wallet does from the same
+    /// words and passphrase. A seed offset stored by those versions keeps that form so its wallet still opens
+    /// (<see cref="Rpc.MoneroRpcClient"/>), and a new or imported one with such a character could not be told apart
+    /// from it, so none is accepted.
+    /// </summary>
+    private static string? AboveBmpProblem(ReadOnlySpan<char> passphrase) =>
+        Memory.SensitiveJson.HasCharacterAboveBmp(passphrase)
+            ? "A seed passphrase cannot contain emoji or other characters of that kind, because other Monero wallets would not read them the same way. Use letters, digits and punctuation."
+            : null;
 }

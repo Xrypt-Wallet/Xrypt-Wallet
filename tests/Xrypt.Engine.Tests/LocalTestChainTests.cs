@@ -19,7 +19,8 @@ public class LocalTestChainTests
     [InlineData("http://localhost:18081", true)]
     [InlineData("http://LOCALHOST:18081", true)]
     [InlineData("http://[::1]:18081", true)]
-    [InlineData("https://127.0.0.1/monero", true)]
+    [InlineData("https://127.0.0.1:443/", true)]
+    [InlineData("https://127.0.0.1/monero", false)] // no port, and a path, since S1-01
     [InlineData("http://192.168.1.10:18081", false)]
     [InlineData("http://10.0.0.2:18081", false)]
     [InlineData("http://0.0.0.0:18081", false)]

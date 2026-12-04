@@ -5,7 +5,7 @@ namespace Xrypt.Chain.Tests;
 
 /// <summary>
 /// Stands in for Tor as a local SOCKS proxy that connects wherever it is asked and counts the clients.
-/// monero-wallet-rpc speaks SOCKS4 or 4a to its --proxy, the program's node probes speak SOCKS5, and Tor accepts both
+/// monero-wallet-rpc speaks SOCKS4 or 4a to its --proxy, the program's node probes speak SOCKS4a too, and Tor accepts both
 /// on one port. It supports CONNECT without authentication and, for the leak tests, records each requested destination
 /// and every byte carried, separately per direction of each connection.
 /// </summary>
@@ -31,7 +31,7 @@ internal sealed class TestSocksProxy : IAsyncDisposable
     /// <summary>Gets the number of SOCKS4 connections, the kind monero-wallet-rpc makes.</summary>
     public int Socks4Connections => Volatile.Read(ref _socks4);
 
-    /// <summary>Gets the number of SOCKS5 connections, the kind the program's HTTP probes make.</summary>
+    /// <summary>Gets the number of SOCKS5 connections, the kind the program's downloads make (its node probes speak SOCKS4a).</summary>
     public int Socks5Connections => Volatile.Read(ref _socks5);
 
     /// <summary>Gets the requested destination of each connection, in order.</summary>

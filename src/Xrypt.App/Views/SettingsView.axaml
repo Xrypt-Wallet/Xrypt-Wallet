@@ -281,7 +281,7 @@
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="A SOCKS proxy of my own" FontWeight="SemiBold"/>
                                                 <c:HelpNote InfoId="Settings.ModeProxy.Info" Title="A SOCKS proxy of my own" Summary="A Tor or other SOCKS proxy that is already running."
-                                                            Detail="A Tor that is already running (Tor Browser listens on 127.0.0.1:9150), or any other SOCKS proxy."/>
+                                                            Detail="A Tor that is already running (Tor Browser listens on 127.0.0.1:9150), or another proxy that speaks SOCKS4a, given by its IP address."/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="NetworkMode" AutomationProperties.AutomationId="Settings.ModeDirect" AutomationProperties.Name="Direct"
@@ -296,7 +296,7 @@
                                     <Grid ColumnDefinitions="260,12,*" IsVisible="{Binding ProxySelected}">
                                         <TextBox Grid.Column="0" Classes="mono" FontSize="12.5" PlaceholderText="127.0.0.1:9050" AutomationProperties.AutomationId="Settings.Proxy" AutomationProperties.Name="SOCKS proxy" Text="{Binding ProxyAddress}"/>
                                         <c:HelpNote Grid.Column="2" VerticalAlignment="Center" InfoId="Settings.Proxy.Info" Title="SOCKS proxy" Summary="Node traffic and downloads use it."
-                                                    Detail="host:port. Node traffic and the downloads made by the app use it."/>
+                                                    Detail="IP address:port. Node traffic and the downloads made by the app use it."/>
                                     </Grid>
 
                                     <!-- Built-in Tor: status, start and stop, which tor, install -->

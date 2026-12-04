@@ -169,11 +169,18 @@ public sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewPending { get; set; }
 
+    /// <summary>Gets or sets whether the last load could not read the route (<see cref="UseBuiltInTor"/> and
+    /// <see cref="ProxyAddress"/>): the file was missing beside a vault, unreadable or damaged, or either value was
+    /// absent or of the wrong type. Under review, Settings then starts from the built-in Tor; a route the file stated
+    /// is shown as it was. Not saved.</summary>
+    internal bool RouteUnknown { get; set; }
+
     /// <summary>Marks the settings as reviewed: from now on the values belong to the user and are saved.</summary>
     public void ConfirmReview()
     {
         NeedsReview = false;
         ReviewPending = null;
+        RouteUnknown = false;
     }
 
     /// <summary>The properties a save may write while <see cref="NeedsReview"/> holds: choices that say
@@ -217,6 +224,7 @@ public sealed class AppSettings
         if (!found && vaultExists)
         {
             settings.RequireReview("settings.json is missing, so the way Xrypt connects (Tor, proxy) is unknown.");
+            settings.RouteUnknown = true;
         }
         else if (!found)
         {
@@ -258,6 +266,7 @@ public sealed class AppSettings
         if (text is null)
         {
             settings.RequireReview("settings.json could not be read (a different program may have it open), so its choices are unknown.");
+            settings.RouteUnknown = true;
             return settings;
         }
 
@@ -303,6 +312,8 @@ public sealed class AppSettings
             settings.ReviewPending = pending.GetString(); // skipped above because it carries a JsonIgnore condition
         }
 
+        settings.RouteUnknown = !root.TryGetProperty(nameof(UseBuiltInTor), out _) || !root.TryGetProperty(nameof(ProxyAddress), out _)
+                                || lost.Contains(nameof(UseBuiltInTor)) || lost.Contains(nameof(ProxyAddress));
         settings.Clamp();
         if (lost.Count > 0)
         {
@@ -323,6 +334,7 @@ public sealed class AppSettings
     {
         try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
         defaults.RequireReview(what);
+        defaults.RouteUnknown = true;
         return defaults;
     }
 
@@ -373,7 +385,19 @@ public sealed class AppSettings
                     return false;
                 }
 
-                target = ParseObject(text) ?? new JsonObject(); // damaged; Load kept a *.bad copy of it
+                if (ParseObject(text) is { } parsed)
+                {
+                    target = parsed;
+                }
+                else if (KeepBadCopy(path, text))
+                {
+                    target = new JsonObject(); // damaged, and kept as *.bad before it is replaced
+                }
+                else
+                {
+                    Log.Warn("Settings: settings.json is damaged and no copy of it could be kept, so this change was not saved. Open Settings and save to keep it.");
+                    return false;
+                }
             }
 
             JsonNode me;
@@ -396,6 +420,46 @@ public sealed class AppSettings
     }
 
     private static string Cap(string text) => text.Length <= 300 ? text : text[..300];
+
+    /// <summary>Copies a damaged settings file, whose text is <paramref name="text"/>, to *.bad before it is replaced
+    /// (S1-07). A *.bad that already holds that text counts as kept; one that holds other text (the file as it was
+    /// damaged at start) is not overwritten, and nothing is kept, so the caller writes nothing.</summary>
+    private static bool KeepBadCopy(string path, string text)
+    {
+        string bad = path + ".bad";
+        try
+        {
+            if (File.Exists(bad))
+            {
+                return File.ReadAllText(bad) == text;
+            }
+
+            File.Copy(path, bad);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Keeps the file as it is now as *.bad, unless one is there already, before a save after a review
+    /// replaces it (S1-06): a file that was only locked at start still holds the earlier route and program hashes,
+    /// which the save writes over with what the review screen showed.</summary>
+    internal static void KeepCopyBeforeReviewSave(string path)
+    {
+        try
+        {
+            if (File.Exists(path) && !File.Exists(path + ".bad"))
+            {
+                File.Copy(path, path + ".bad");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("Settings: the earlier settings.json could not be kept as settings.json.bad.");
+        }
+    }
 
     private static string? ReadForMerge(string path)
     {

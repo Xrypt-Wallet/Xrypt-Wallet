@@ -120,6 +120,9 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// checks).</summary>
     internal Task StartForCheck() => _starting = InitializeAsync();
 
+    /// <summary>Stands in for a start in progress (for the checks, which have no backend to start).</summary>
+    internal void ShowStartingForCheck(Task starting) => _starting = starting;
+
     /// <summary>Gets or sets what reads the files kept at the last lock instead of the profile (for the
     /// checks).</summary>
     internal Func<Task<WalletFiles?>>? KeptFilesForCheck { get; set; }
@@ -899,11 +902,27 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         else if (DaemonHeight == 0 || IsSynced || _tipAsked is not { } asked || SteadyClock.Elapsed(asked, Clock()) >= TipAskInterval)
         {
             _tipAsked = Clock();
+            if (ProbeNodeForCheck is null && _route is null && IsProxiedRoute(AppServices.Instance.DescribeRoute(_secrets.DaemonAddress)))
+            {
+                // The backend was started without a proxy, but the wallet's node now needs one (it was changed while
+                // the wallet started), so a check would go out directly. Nothing is sent until the wallet restarts.
+                StoreDaemonProbe(default);
+                NoteNodeNotAsked();
+                return;
+            }
+
             try
             {
                 StoreDaemonProbe(await (ProbeNodeForCheck?.Invoke(_secrets.DaemonAddress, _cts.Token)
                                         ?? MoneroDiagnostics.ProbeDaemonInfoAsync(_secrets.DaemonAddress, _route, _cts.Token)));
                 NoteNodeAnswered();
+            }
+            catch (Exception ex) when (MoneroDiagnostics.IsUnverifiedTls(ex))
+            {
+                // The node answered with a certificate this check refuses but the backend accepts, so it is not
+                // silent: no failover is counted, and the sync line shows no node height.
+                StoreDaemonProbe(default);
+                NoteNodeNotAsked();
             }
             catch
             {

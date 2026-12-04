@@ -114,9 +114,26 @@ public static class MoneroDiagnostics
         (await ProbeDaemonInfoAsync(daemonAddress, proxyAddress, ct).ConfigureAwait(false)).Height;
 
     /// <summary>Calls GET {daemon}/get_info and returns the node's own height and whether it has caught up with the
-    /// network, or throws. With <paramref name="proxyAddress"/> ("host:port") the probe goes through that SOCKS5 proxy.
+    /// network, or throws. With <paramref name="proxyAddress"/> ("IP address:port") the probe goes through that proxy as SOCKS4a.
     /// It has to follow the same route as the wallet backend, or a Tor user's real IP would reach the node on every
     /// probe while the wallet itself syncs over Tor.</summary>
+    /// <summary>Returns whether <paramref name="ex"/>, from <see cref="ProbeDaemonInfoAsync"/>, means the node answered
+    /// over TLS with a certificate this check does not accept (self-signed, or not for that name). The wallet backend
+    /// accepts any certificate (see <see cref="MoneroProcessManager.DaemonSslMode"/>), so such a node may sync well,
+    /// and its silence is not to be read from this.</summary>
+    public static bool IsUnverifiedTls(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is System.Security.Authentication.AuthenticationException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static async Task<DaemonProbe> ProbeDaemonInfoAsync(string daemonAddress, string? proxyAddress, CancellationToken ct = default)
     {
         if (!DaemonAddress.TryParse(daemonAddress, out Uri baseUri))
@@ -257,7 +274,9 @@ public static class MoneroDiagnostics
         var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false };
         if (!string.IsNullOrWhiteSpace(proxyAddress))
         {
-            handler.Proxy = new System.Net.WebProxy("socks5://" + proxyAddress.Trim());
+            // SOCKS4a, the only SOCKS version wallet-rpc speaks, so a proxy that passes the program's checks also
+            // carries the wallet's traffic. The node's name still goes to the proxy, not to a local lookup.
+            handler.Proxy = new System.Net.WebProxy("socks4a://" + proxyAddress.Trim());
             handler.UseProxy = true;
         }
 
@@ -270,8 +289,8 @@ public static class MoneroDiagnostics
 
     internal const int MaxProbeResponseBytes = 64 * 1024;
 
-    /// <summary>Builds the endpoint relative to the base rather than rooted, so a node behind a path prefix (such as
-    /// https://host/monero) is probed at the URL wallet-rpc uses through --daemon-address.</summary>
+    /// <summary>Builds the endpoint below the base address. <see cref="DaemonAddress"/> accepts no path other than
+    /// '/', so this is the node's root, where wallet-rpc sends its requests too.</summary>
     private static Uri DaemonEndpoint(Uri baseUri, string path) =>
         baseUri.AbsolutePath.EndsWith('/') ? new Uri(baseUri, path) : new Uri(baseUri + "/" + path);
 }

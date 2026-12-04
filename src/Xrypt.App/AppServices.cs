@@ -141,6 +141,13 @@ public sealed class AppServices
                 throw new Xrypt.Engine.Pricing.RateException("Built-in Tor is on, but Tor is not installed.");
             }
 
+            // The rates use Tor only once it is connected and never start it, so Tor that the user stopped (or that
+            // stopped after failing) stays stopped for them; the feed tries again later.
+            if (!Tor.IsReady)
+            {
+                throw new Xrypt.Engine.Pricing.RateException("Built-in Tor is not connected.");
+            }
+
             return await Tor.EnsureStartedAsync(ct);
         }
 
@@ -266,6 +273,11 @@ public sealed class AppServices
     /// the user.</summary>
     public void SaveSettingsConfirmed()
     {
+        if (Settings.NeedsReview)
+        {
+            AppSettings.KeepCopyBeforeReviewSave(SettingsPath);
+        }
+
         Settings.ConfirmReview();
         Settings.Save(SettingsPath);
     }

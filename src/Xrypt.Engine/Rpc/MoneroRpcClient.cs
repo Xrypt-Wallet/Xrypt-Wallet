@@ -42,9 +42,11 @@ public sealed class MoneroRpcClient : IDisposable
         if (credential is not null)
         {
             // Only Digest is registered, so a server that issues a Basic challenge (which monero-wallet-rpc does not)
-            // never receives the password in clear text.
+            // never receives the password in clear text. There is no PreAuthenticate: .NET pre-authenticates Basic only,
+            // so every call is sent once without Authorization, answered with a 401 challenge and sent again with the
+            // Digest answer. The body therefore reaches whoever holds the connection either way, which is why
+            // MoneroProcessManager makes every connection of a session client after the port owner check.
             handler.Credentials = new CredentialCache { { endpoint, "Digest", credential } };
-            handler.PreAuthenticate = true;
         }
 
         _http = new HttpClient(handler)
@@ -55,14 +57,37 @@ public sealed class MoneroRpcClient : IDisposable
     }
 
     // The monero-wallet-rpc parser answers "params": null with -32600 Invalid Request, so the field is left out when
-    // there are no parameters, and null properties are dropped from params objects. String values are escaped in
-    // memory owned by this client, because a seed passphrase containing '+' or an accent would otherwise pass through
-    // a pooled buffer.
+    // there are no parameters, and null properties are dropped from params objects. String values are written in
+    // memory owned by this client, because a seed passphrase containing a quote or an accent would otherwise pass
+    // through a pooled buffer, and as raw UTF-8, because wallet-rpc decodes an escaped character above U+FFFF
+    // differently from every other Monero wallet (SensitiveJson.WriteRpcString).
     private static readonly JsonSerializerOptions RpcJson = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new SensitiveJson.StringConverter() },
+        Converters = { new SensitiveJson.RpcStringConverter() },
     };
+
+    /// <summary>
+    /// Carries a seed offset into a request in the form Xrypt 1.0.2 and earlier sent it, so a stored wallet keeps
+    /// opening to the same wallet: a character above U+FFFF arrives at wallet-rpc as two 3-byte sequences, while every
+    /// other character is plain UTF-8, as anywhere else. New seed passphrases and imported offsets with such a
+    /// character are refused (<see cref="Money.PassphrasePolicy"/>), so for every offset the program accepts now, the
+    /// bytes are the ones any Monero wallet derives from.
+    /// </summary>
+    [JsonConverter(typeof(SeedOffsetConverter))]
+    private sealed class SeedOffset(string? text, CharSecret? secret)
+    {
+        public ReadOnlySpan<char> Span => secret is not null ? secret.Span : (text ?? string.Empty).AsSpan();
+    }
+
+    private sealed class SeedOffsetConverter : JsonConverter<SeedOffset>
+    {
+        public override SeedOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("Secrets are write-only and cannot be deserialized.");
+
+        public override void Write(Utf8JsonWriter writer, SeedOffset value, JsonSerializerOptions options) =>
+            SensitiveJson.WriteRpcString(writer, value.Span, earlierSurrogateForm: true);
+    }
 
     private sealed class RpcResponse<T>
     {
@@ -434,7 +459,7 @@ public sealed class MoneroRpcClient : IDisposable
             password,
             seed,
             restore_height = restoreHeight,
-            seed_offset = seedOffset ?? "",
+            seed_offset = new SeedOffset(seedOffset, null),
             autosave_current = true,
         }, ct);
 
@@ -450,7 +475,7 @@ public sealed class MoneroRpcClient : IDisposable
             password,
             seed,
             restore_height = restoreHeight,
-            seed_offset = seedOffset,
+            seed_offset = new SeedOffset(null, seedOffset),
             autosave_current = true,
         }, ct);
 

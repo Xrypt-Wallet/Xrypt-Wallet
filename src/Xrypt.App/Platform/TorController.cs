@@ -167,7 +167,6 @@ public sealed partial class TorController : ObservableObject
             Percent = 0;
             Detail = string.Empty;
 
-            ReleasePortGuards(); // tor binds them now
             TorProcess started = NewProcess(binary, _dataDirectory(), _port, _walletPorts.Length > 0 ? _walletPorts : new int[WalletPortCount]);
             process = started;
             _port = started.SocksPort; // the same ports for the rest of this run
@@ -192,7 +191,8 @@ public sealed partial class TorController : ObservableObject
             {
                 // StopAsync cancels this, so a stop during the bootstrap (up to 3 minutes) returns at
                 // once.
-                await started.StartAsync(progress, TimeSpan.FromMinutes(3), startCts.Token);
+                // The guards go only once tor is checked and its files are written, right before it binds the ports.
+                await started.StartAsync(progress, TimeSpan.FromMinutes(3), startCts.Token, beforeSpawn: ReleasePortGuards);
             }
             catch (OperationCanceledException) when (_stopping)
             {
@@ -477,19 +477,21 @@ public sealed partial class TorController : ObservableObject
     internal Func<int, bool> PortHeldByAnotherAccount { get; set; } = LoopbackListeners.HeldByAnotherAccount;
 
     /// <summary>Holds the Tor ports while no tor does, as far as possible. A port another program
-    /// already took is logged, and one held by another account raises <see
-    /// cref="PortTaken"/>.</summary>
+    /// already took is logged, and one held by another account, or by a listener whose account cannot be read, raises
+    /// <see cref="PortTaken"/>.</summary>
     private void GuardPorts()
     {
         var taken = new List<int>();
         lock (_guardGate)
         {
-            if (_portGuards.Count > 0 || _port == 0)
+            if (_port == 0)
             {
                 return;
             }
 
-            foreach (int port in _walletPorts.Prepend(_port))
+            // Ports guarded already are kept, and any that could not be guarded last time are tried again (S1-09).
+            var guarded = _portGuards.Select(g => ((System.Net.IPEndPoint)g.LocalEndpoint).Port).ToHashSet();
+            foreach (int port in _walletPorts.Prepend(_port).Where(p => !guarded.Contains(p)))
             {
                 var guard = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
                 try

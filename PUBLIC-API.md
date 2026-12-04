@@ -218,7 +218,10 @@ slot. An absent `nodes` reads as the current node alone.
 - `PassphrasePolicy.ForSeed(wasGenerated, userOffset)` returns the offset that is safe to seal: empty for a generated
   seed, and the user's offset byte for byte for an imported one. `ForNewSeed(passphrase)` returns a passphrase chosen
   for a new seed on purpose, exactly as typed, or none. `PassphraseProblem(passphrase, confirmation)` returns null or the
-  reason it cannot be used (typed differently twice, or white space at either end).
+  reason it cannot be used (typed differently twice, white space at either end, or a character above U+FFFF).
+  `ImportOffsetProblem(offset)` refuses an imported offset with a character above U+FFFF, and
+  `RestoresDifferentlyElsewhere(storedOffset)` is true for a stored offset with one (set by Xrypt 1.0.2 or earlier),
+  which other Monero software reads as a different wallet.
 - `WalletFiles` holds a wallet's kept files (`Keys`, `Cache`, `Address`) and zeroes them on dispose.
 - `KeptWalletFiles` keeps a secure wallet's files in a folder the user chose. `DeriveFilePassword(passphrase,
   mnemonic, network)` derives the files' password with Argon2id (`Kdf`, vault strength, salted with the seed words and
@@ -244,7 +247,11 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   opened again, where wallet2's key check runs, and a mismatch throws naming the key. `ValidateSeedOpensAsync` is the
   same method under another name, and `ValidateSecureWalletAsync` does the same for a secure wallet.
 - `OpenAsync(secrets)` restores into a private session directory (shredded on close), then re-creates the accounts and
-  subaddresses recorded in `SubaddressCounts`. `OpenAsync(secrets, resume)` opens kept files instead, so the scan
+  subaddresses recorded in `SubaddressCounts`, up to 1,000 accounts and 10,000 subaddresses in each; past those caps
+  nothing is re-created and nothing says so, and an address handed out past them can be handed out again. The
+  re-creation runs after the restore, while wallet-rpc already scans with its default look-ahead (200 subaddresses
+  past the last one it knows), so a payment to a higher index in a block scanned before the re-creation ends is found
+  only at the next restore. `OpenAsync(secrets, resume)` opens kept files instead, so the scan
   continues where it stopped (`Resumed` is then true). Files that do not open, or whose main address is not the one
   recorded with them (and the wallet's own, when known), fall back to the restore. `TakeFilesAsync()` stores the open
   wallet, closes it (an open wallet keeps its keys file locked) and returns its files (`WalletFiles`); the service is
@@ -259,12 +266,14 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   priority)` is the one-recipient form. `RelaySendAsync(txMetadata)` broadcasts a prepared transaction and returns its
   hash, and its fee cannot change. `PrepareSweepAllAsync(address, account, priority)` returns a `SweepAllResult` with
   parallel lists, and each metadata entry is relayed. `SendAsync(address, amountXmr, priority)` builds and broadcasts in
-  one step with no review, so prefer prepare and relay.
+  one step with no review and is marked obsolete, so use prepare and relay. These methods check only that the address
+  is not blank; check it with `MoneroAddress.Problem` and `ChecksumProblem` first, as the program does, since
+  wallet-rpc would look a name such as an OpenAlias address up in DNS, outside Tor.
 - Proofs: `GetTxKeyAsync(txid)` (throws when the backend returns no key) and `CheckTxKeyAsync(txid, txKey, address)`.
   `SignMessageAsync(message)` (main address) and `VerifyMessageAsync(message, address, signature)`, which requires a
   spend-key signature, while `VerifyMessageWithTypeAsync` also returns `"spend"` or `"view"`.
-  `GetReserveProofAsync(amount?, account, message)` (no amount proves everything unlocked and unfrozen in that
-  account), `GetAllAccountsReserveProofAsync(message)` (across all accounts), and `CheckReserveProofAsync(address,
+  `GetReserveProofAsync(amount?, account, message)` (no amount proves every unspent, unfrozen output in that
+  account, locked ones included), `GetAllAccountsReserveProofAsync(message)` (across all accounts), and `CheckReserveProofAsync(address,
   message, proof)`, which returns good, total and spent.
 - Coin control: `GetCoinsAsync(account)` returns the account's unspent `OwnedOutput`s (amount, key image, transaction
   hash, block height, subaddress, frozen, unlocked), largest first, and `CoinsOf`, `CoinsSpentAsync` and `SpentBy`
@@ -277,7 +286,7 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   it, returning how many.
 - `SetDaemonAsync(daemon)` switches the node live, with the address validated. The node is trusted only when it is on
   this computer and every listener on its port runs under the program's own account, and the launch follows the same
-  rule, starting monero-wallet-rpc with `--untrusted-daemon` for any other node, a local node on macOS included.
+  rule, starting monero-wallet-rpc with `--untrusted-daemon` for any other node.
   `RescanSpentAsync` sends every key image to the node and is refused unless `NodeIsLocal` and the node's listeners run
   under the program's own account, checked at the call. `GetKeysAsync` and `GetPrivateKeysAsync` return the mnemonic
   and keys.
@@ -291,23 +300,25 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
 
 `MoneroProcessManager` is the lower level. It starts `monero-wallet-rpc` on a random loopback port with per-session
 random Digest credentials (written to a `0600` `--config-file` in a `0700` session directory, shredded once the server
-is ready, never on the command line), puts `--log-file` and `--shared-ringdb-dir` in that directory, and sets the
+is ready, never on the command line; the node address, proxy and node flags go into the same file), puts `--log-file` and `--shared-ringdb-dir` in that directory, and sets the
 working directory to it. `StartFromSeedAsync`, `StartFromFilesAsync` and `StartServerAsync` start it, and `StopAsync`,
 `KillNow` and `DisposeAsync` end it.
 
 - `EnsureBackendIsOurs()` throws unless the child is alive and owns every listener that could answer on its port
-  (Linux, Windows). It fails closed, so "cannot tell" counts as no. It runs when the server first answers and again
+  (Linux, Windows, macOS). It fails closed, so "cannot tell" counts as no. It runs when the server first answers and again
   right before the seed is sent. Call it before any other call that carries a secret.
 - A 401 during readiness, or another program answering on the port, throws `BackendPortTakenException` (an
   `InvalidOperationException`). A launch then tries a new port, up to three in all, and fails only after the third.
   Nothing is sent to whatever held the port.
-- The binary must be a fully qualified path (`ExecutableLocator.EnsureLaunchable`). On Windows the child is tied to the
-  parent with a kill-on-close job object.
+- The binary must be a fully qualified path (`ExecutableLocator.EnsureLaunchable`). The child is tied to the parent
+  with a kill-on-close job object on Windows and with util-linux `setpriv --pdeathsig SIGKILL` on Linux when it is
+  present. On macOS, and on Linux without `setpriv`, a child outlives a parent that dies without stopping it, until
+  `ShredOrphanedTempDirs()` at the next start ends it.
 - `ShredOrphanedTempDirs()` sweeps what a crashed session left. Call it once at startup under a single-instance guard.
 - Each launch asks the node whether it is a local test chain, and if so (`IsLocalTestChain`) passes
   `--allow-mismatched-daemon-version`, which regtest needs.
 
-`WalletRpcOptions` holds `ProxyAddress` ("host:port" SOCKS for node traffic, such as Tor) and
+`WalletRpcOptions` holds `ProxyAddress` ("IP address:port" of a SOCKS proxy, spoken as SOCKS4a, for node traffic, such as Tor) and
 `AllowMismatchedDaemonVersion`, for testing only, which forces the flag for any node (a local `monerod --regtest` does
 not need it, since it is detected).
 
@@ -326,10 +337,11 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
 ### Node addresses and probes
 
 - `DaemonAddress` is the one definition of a valid node URL (`TryParse`, `IsValid`). `IsLoopback(address)` is true for
-  `localhost` or a loopback IP (`127.0.0.0/8`, `::1`). An address must read the same to `System.Uri` and to
+  `localhost` or a loopback IP (`127.0.0.0/8`, `::1`, and `127.0.0.0/8` mapped into IPv6 as `::ffff:127.x.y.z`). An address must read the same to `System.Uri` and to
   monero-wallet-rpc's parser, so it may hold no user information or `@`, backslash, query, fragment, `%` escape, white
   space, control or non-ASCII character, and the host epee would take must be the URI's host (brackets only around one
-  IPv6 host right after `://`).
+  IPv6 host right after `://`). It needs an explicit port from 1 to 65535, followed by nothing or a single `/`, since
+  wallet-rpc reads a missing port as 0 and ignores a path.
 - `ExecutableLocator.FindOnPath(fileName, pathVariable)` returns an absolute path or null, skipping relative entries.
   `ResolveConfigured(text, pathVariable)` keeps a full path, looks a bare name up on PATH, and passes anything else
   through unchanged. `EnsureLaunchable(path)` throws `FileNotFoundException` unless the path is fully qualified and
@@ -345,14 +357,15 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   (`Yes`, `No` or `Unknown`) that tells a node that answered as something else from one that could not be asked or did
   not answer in JSON. A local node is asked directly.
 - `LoopbackListeners.HeldByAnotherAccount(port)` is true when a program of another account on this computer listens on
-  that loopback port (IPv4 or IPv6, a loopback address or all addresses). It is false when nobody does, when only this
-  account's programs do, or when the system cannot tell (macOS).
+  that loopback port (IPv4 or IPv6, a loopback address or all addresses). It is also true when the owner of a listener
+  on the port cannot be read on two reads in a row (macOS, for one). It is false when nobody does or when only this
+  account's programs do.
 - `NodeProbe.ForUnsavedSettings(networkMode, proxyField, daemonUrl)` returns the route a node check takes for
   connection settings not saved yet (`ModeDirect`, `ModeBuiltInTor`, `ModeOwnProxy`): `StartBuiltInTor`, or `Proxy`
-  ("host:port", null for direct). A loopback node is always direct. With the user's own proxy chosen and none usable
-  typed, it throws `InvalidOperationException` and nothing may be sent. `IsSocksHostPort(text)` accepts host:port with
-  a port from 1 to 65535 (digits only) and no scheme, where the host is a name, an IPv4 address or a bracketed IPv6
-  address (no user before an `@`, no path, no space).
+  ("IP address:port", null for direct). A loopback node is always direct. With the user's own proxy chosen and none usable
+  typed, it throws `InvalidOperationException` and nothing may be sent. `IsSocksHostPort(text)` accepts IP address:port with
+  a port from 1 to 65535 (digits only) and no scheme, where the address is a dotted IPv4 address or a bracketed IPv6
+  address, never a name, since the backend speaks SOCKS4a to the proxy (no user before an `@`, no path, no space).
 
 ## Xrypt.Engine.Provisioning
 

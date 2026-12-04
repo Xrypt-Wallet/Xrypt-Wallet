@@ -158,7 +158,27 @@ public sealed partial class WalletViewModel
         }
 
         int frozen = await _wallet.ApplyFrozenAsync(_secrets.FrozenKeyImages, ct);
+        if (frozen < _secrets.FrozenKeyImages.Count && IsSynced)
+        {
+            // A synced wallet goes ahead on the view that a coin still not frozen is one the scan never found. A
+            // freeze can also fail for another reason (an HTTP error) on a coin the backend holds, so the coins are
+            // read once more, and one that is listed, present and not frozen stops the payment (S2-05).
+            IReadOnlyList<OwnedOutput> coins = await _wallet.GetCoinsAsync(AccountIndex, ct);
+            if (ListedCoinLeftUnfrozen(_secrets.FrozenKeyImages, coins))
+            {
+                return "A coin you froze could not be kept out of this payment just now. Try again in a moment.";
+            }
+        }
+
         return FrozenSendBlock(_secrets.FrozenKeyImages.Count, frozen, IsSynced);
+    }
+
+    /// <summary>Returns whether <paramref name="coins"/> holds a coin that <paramref name="listed"/> (the vault's frozen
+    /// list) names but the backend does not hold frozen.</summary>
+    internal static bool ListedCoinLeftUnfrozen(IEnumerable<string> listed, IEnumerable<OwnedOutput> coins)
+    {
+        var names = new HashSet<string>(listed, StringComparer.Ordinal);
+        return coins.Any(c => !c.Frozen && c.KeyImage.Length > 0 && names.Contains(c.KeyImage));
     }
 
     /// <summary>Returns the wait message shown when some of the <paramref name="listed"/> frozen coins are not frozen

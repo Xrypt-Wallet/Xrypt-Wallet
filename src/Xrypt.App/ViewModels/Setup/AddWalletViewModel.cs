@@ -676,6 +676,12 @@ public sealed partial class AddWalletViewModel : ViewModelBase
                 return null;
             }
 
+            if (PassphrasePolicy.ImportOffsetProblem(ImportSeedOffset) is { } offsetProblem)
+            {
+                Error = offsetProblem;
+                return null;
+            }
+
             wallet.Kind = WalletKind.Seed;
             wallet.Mnemonic = mnemonic;
             wallet.SeedOffset = PassphrasePolicy.ForSeed(wasGenerated: false, ImportSeedOffset);

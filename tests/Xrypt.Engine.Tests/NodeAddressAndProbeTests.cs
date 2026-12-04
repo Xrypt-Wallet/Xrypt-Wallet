@@ -26,8 +26,7 @@ public class NodeAddressAndProbeTests
 
     [Theory]
     [InlineData("http://[::1]:18081")]
-    [InlineData("http://[::1]")]
-    [InlineData("https://[2001:db8::7]:18089/monero")]
+    [InlineData("https://[2001:db8::7]:18089/")] // no path, and a port, since S1-01
     public void BracketedIPv6HostParses(string address) => Assert.True(DaemonAddress.IsValid(address));
 
     /// <summary>Runs a loopback HTTP server that answers every request with <paramref name="response"/>.</summary>
@@ -127,7 +126,7 @@ public class NodeAddressAndProbeTests
     public void OwnProxyModeWithoutProxyRefusesRemoteTest(string? typed)
     {
         var ex = Assert.Throws<InvalidOperationException>(() => NodeProbe.ForUnsavedSettings(NodeProbe.ModeOwnProxy, typed, RemoteNode));
-        Assert.Contains("host:port", ex.Message);
+        Assert.Contains("IP address:port", ex.Message); // S1-04: only an IP address is accepted (SOCKS4a)
     }
 
     [Theory]
@@ -161,9 +160,9 @@ public class NodeAddressAndProbeTests
 
     [Theory]
     [InlineData("127.0.0.1:9050", true)]
-    [InlineData("tor.example:1", true)]
+    [InlineData("tor.example:1", false)] // wallet-rpc takes no host name (S1-04)
     [InlineData("[::1]:9050", true)]
-    [InlineData("host:65535", true)]
+    [InlineData("10.0.0.1:65535", true)]
     [InlineData("socks5://127.0.0.1:9050", false)]
     [InlineData("127.0.0.1", false)]
     [InlineData("host:port", false)]
@@ -188,7 +187,6 @@ public class NodeAddressAndProbeTests
     public void IsSocksHostPortRejectsOddPortOrHost(string proxy) => Assert.False(NodeProbe.IsSocksHostPort(proxy));
 
     [Theory]
-    [InlineData("localhost:9050")]
     [InlineData("[fe80::1]:1080")]
     [InlineData("10.0.0.2:09050")]
     public void IsSocksHostPortAcceptsNameOrAddress(string proxy) => Assert.True(NodeProbe.IsSocksHostPort(proxy));

@@ -23,12 +23,19 @@ internal static class MacListeners
     //                                      that is rhiwat, shiwat, pid, epid, then the flags;
     //   the current Apple source:          "... 131072 131072 monero-wallet-r:5565   00000 00000006 ..."
     //                                      where the pid follows a process name (up to 16 characters, spaces possible).
+    // Both are anchored to the fixed fields that end the row (state, options, gencnt, flags, flags1, usecnt, rtncnt,
+    // fltrs), so a match cannot start earlier in the row: a process name such as "00000 00000000 x" would otherwise
+    // make the receive high-water mark (rhiwat), which the socket's owner sets, read as the pid. A layout with another
+    // number of trailing fields matches neither and gives an unknown pid.
+    private const string RowTail =
+        @"\s+[0-9a-fA-F]{5}\s+[0-9a-fA-F]{8}\s+[0-9a-fA-F]{16}\s+[0-9a-fA-F]{8}\s+[0-9a-fA-F]{8}\s+\d+\s+\d+\s+[0-9a-fA-F]{6}\s*$";
+
     private static readonly Regex PidBeforeEpid = new(
-        @"(?<!\S)(\d+)\s+\d+\s+[0-9a-fA-F]{5}\s+[0-9a-fA-F]{8}\s",
+        @"(?<!\S)(\d+)\s+\d+" + RowTail,
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PidAfterName = new(
-        @":(\d+)\s+[0-9a-fA-F]{5}\s+[0-9a-fA-F]{8}\s",
+        @":(\d+)" + RowTail,
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Returns the pid of every listener that a connection to 127.0.0.1:<paramref name="port"/> could reach,

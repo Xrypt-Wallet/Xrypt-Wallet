@@ -320,7 +320,10 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _themeMode = ThemeModeOf(s.Theme);
         _historyDetailed = s.HistoryDetailed;
         _proxyAddress = s.ProxyAddress;
-        _networkMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
+        // A route the file did not give holds the default, which would show Direct; under review it starts from
+        // built-in Tor instead, the choice of a new install, so a plain Save never turns a Tor or proxy user into a
+        // direct one. A route the file stated, Direct included, is shown as it was.
+        _networkMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : s.NeedsReview && s.RouteUnknown ? 1 : 0;
         _torBinaryPath = s.TorBinaryPath;
         InitializeRates();
         RefreshTorHint();
@@ -479,13 +482,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
         string proxy = (ProxyAddress ?? string.Empty).Trim();
         if (NetworkMode == 2 && proxy.Length == 0)
         {
-            SavedMessage = "Type your SOCKS proxy as host:port (for example 127.0.0.1:9050), or pick another option. Not saved.";
+            SavedMessage = "Type your SOCKS proxy as IP address:port (for example 127.0.0.1:9050), or pick another option. Not saved.";
             return;
         }
 
         if (proxy.Length > 0 && !IsValidProxy(proxy))
         {
-            SavedMessage = "A proxy is written host:port (127.0.0.1:9050 for Tor, for example). Not saved.";
+            SavedMessage = "A proxy is written IP address:port (127.0.0.1:9050 for Tor, for example). Not saved.";
             return;
         }
 
@@ -544,6 +547,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.DefaultNetworkIndex = NetworkIndex;
             s.AutoRefreshSeconds = AutoRefreshSeconds;
             s.AutoLockMinutes = AutoLockMinutes;
+            string proxyBefore = s.ProxyAddress.Trim();
             s.ProxyAddress = NetworkMode == 0 ? string.Empty : proxy;
             bool torWasOn = s.UseBuiltInTor;
             string torPathBefore = s.TorBinaryPath;
@@ -606,9 +610,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
             AutoLockMinutes = s.AutoLockMinutes;
             RefreshChanges(); // what is on screen is now what is saved
             bool torMissing = NetworkMode == 1 && TorInstalledOrOnPath().Length == 0 && torPath.Length == 0;
+            // Open wallets keep the route they started with (a restart could cut off a payment), in both directions:
+            // one opened directly stays direct after Tor is chosen, so the user is told how to move them.
+            bool routeChanged = torWasOn != s.UseBuiltInTor || !string.Equals(proxyBefore, s.ProxyAddress.Trim(), StringComparison.OrdinalIgnoreCase);
             SavedMessage = torMissing
                 ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy."
-                : "Settings are saved.";
+                : routeChanged && _profile is not null
+                    ? "Settings are saved. Wallets that are open keep the connection they started with until you lock. Lock and unlock to move them to the new one."
+                    : "Settings are saved.";
             SavedMessageOk = !torMissing;
             Log.Info("Settings saved.");
         }
@@ -1003,7 +1012,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Returns whether the text is host:port with a valid port, the only form the --proxy
+    /// <summary>Returns whether the text is IP address:port with a valid port, the only form the --proxy
     /// option of monero-wallet-rpc accepts. The node test asks the same question (<see
     /// cref="NodeProbe"/>), so Save and Test cannot disagree.</summary>
     private static bool IsValidProxy(string proxy) => NodeProbe.IsSocksHostPort(proxy);

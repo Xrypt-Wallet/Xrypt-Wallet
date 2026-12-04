@@ -269,6 +269,7 @@ internal static partial class Program
         CheckSecretFieldsAndCallouts(outDir);
         CheckCoinChoice(outDir);
         CheckNodeFailover(outDir);
+        CheckReview103UnitA();
         CheckSecureWallet(outDir);
         CheckRowsStylesAndContrast(outDir);
         CheckWrongPasswords();

@@ -99,7 +99,7 @@ public sealed class SocksProxyTests
         _out.WriteLine($"proxy carried {carried.Sum(c => (long)c.Length)} bytes over {targets.Count} connections " +
                        $"({proxy.Socks4Connections} SOCKS4, {proxy.Socks5Connections} SOCKS5){(paid ? ", a payment among them" : string.Empty)}");
         Assert.True(proxy.Socks4Connections > 0, "monero-wallet-rpc went through the proxy");
-        Assert.True(proxy.Socks5Connections > 0, "the app's probe went through the proxy");
+        Assert.Equal(0, proxy.Socks5Connections); // the app's probe speaks SOCKS4a like wallet-rpc (S1-04)
         Assert.All(targets, t => Assert.True(t.Host == node.Host && t.Port == node.Port, $"a connection went to {t.Host}:{t.Port}, not the node"));
 
         var secrets = new List<(string What, byte[] Bytes)>();
@@ -132,7 +132,7 @@ public sealed class SocksProxyTests
     /// <summary>
     /// Checks that a node given by name is resolved by the proxy (Tor) and not on this computer, where the lookup would
     /// tell the local DNS server which node the wallet uses, bypassing Tor. Both monero-wallet-rpc (SOCKS4a) and the
-    /// program's own probe (SOCKS5) have to pass the name to the proxy.
+    /// program's own probe (SOCKS4a too) have to pass the name to the proxy.
     /// </summary>
     [Fact]
     public async Task NodeNameIsResolvedByProxy()
@@ -162,7 +162,7 @@ public sealed class SocksProxyTests
 
         IReadOnlyList<ProxyTarget> targets = proxy.Targets;
         _out.WriteLine("proxy targets: " + string.Join(", ", targets.Select(t => $"{t.Host}:{t.Port}{(t.ByName ? " by name" : string.Empty)}").Distinct()));
-        Assert.True(proxy.Socks4Connections > 0 && proxy.Socks5Connections > 0, "both went through the proxy");
+        Assert.True(proxy.Socks4Connections > 0 && proxy.Socks5Connections == 0, "both went through the proxy, by SOCKS4a");
         Assert.All(targets, t => Assert.True(t.ByName && t.Host == "localhost", $"{t.Host}:{t.Port} was looked up on this computer"));
     }
 }

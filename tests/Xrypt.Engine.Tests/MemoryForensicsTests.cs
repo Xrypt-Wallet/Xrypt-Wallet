@@ -71,7 +71,8 @@ public class MemoryForensicsTests : IDisposable
 
     /// <summary>The request bytes equal a string-built envelope exactly, escapes included. A seed offset with quotes, a
     /// backslash, HTML characters, accents and an emoji has to reach wallet-rpc unchanged, or the same words would
-    /// restore a different wallet.</summary>
+    /// restore a different wallet. Text other than the quote, the backslash and control characters goes as raw UTF-8,
+    /// which wallet-rpc decodes as every other Monero wallet does (S3-01).</summary>
     [Fact]
     public void RpcRequestMatchesSerializerEnvelopeByteForByte()
     {
@@ -84,8 +85,8 @@ public class MemoryForensicsTests : IDisposable
             seed_offset = "p\"a\\s<s>&'+`\u00E9\u00DF\u4E2D\U0001F600\t\n end",
             autosave_current = true,
         };
-        var options = new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
-        string old = $"{{\"jsonrpc\":\"2.0\",\"id\":\"7\",\"method\":\"restore_deterministic_wallet\",\"params\":{JsonSerializer.Serialize(@params, options)}}}";
+        string old = "{\"jsonrpc\":\"2.0\",\"id\":\"7\",\"method\":\"restore_deterministic_wallet\",\"params\":{\"filename\":\"w\",\"password\":\"8F3A\",\"seed\":\"" + Seed +
+            "\",\"restore_height\":1234,\"seed_offset\":\"p\\\"a\\\\s<s>&'+`\u00E9\u00DF\u4E2D\U0001F600\\t\\n end\",\"autosave_current\":true}}";
 
         using var writer = new SensitiveWriter();
         MoneroRpcClient.WriteRequest(writer, "7", "restore_deterministic_wallet", @params);
@@ -109,7 +110,7 @@ public class MemoryForensicsTests : IDisposable
         string body = Encoding.UTF8.GetString(backend.Body!);
         Assert.Equal(
             "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"restore_deterministic_wallet\",\"params\":{\"filename\":\"w\",\"password\":\"8F3A\",\"seed\":\"" + Seed +
-            "\",\"restore_height\":5,\"seed_offset\":\"offset\\u002B1\",\"autosave_current\":true}}", body);
+            "\",\"restore_height\":5,\"seed_offset\":\"offset+1\",\"autosave_current\":true}}", body);
         Assert.Contains("Content-Type: application/json; charset=utf-8", backend.Head, StringComparison.OrdinalIgnoreCase);
     }
 

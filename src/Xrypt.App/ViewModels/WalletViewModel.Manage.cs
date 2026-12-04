@@ -265,6 +265,14 @@ public sealed partial class WalletViewModel
     private async Task<(NodeMoveResult Result, string Message)> MoveToNodeAsync(
         string address, Action commit, Action undo, Action<string>? progress, Func<bool>? stillWanted = null)
     {
+        // While the wallet is starting (or restarting), its route is being decided for the node it has, and neither a
+        // restart nor a live switch can follow a change, so the node would be saved but not used, and the checks of it
+        // would take the old route. After a failed start, Retry starts from the new node, so that case goes ahead.
+        if (!_starting.IsCompleted)
+        {
+            return (NodeMoveResult.HeldBack, "This wallet is still starting. Pick the node again once it has started.");
+        }
+
         // The backend keeps its route to nodes (see NodeSwitchNeedsRestart). When the new node needs the other
         // route, the backend is restarted for it; a live switch never bypasses Tor. Not while a payment is being
         // confirmed or sent.
@@ -343,6 +351,18 @@ public sealed partial class WalletViewModel
             {
                 undo();
                 return (NodeMoveResult.Failed, error);
+            }
+
+            // As on the restart path: a payment opened for review during the save, or a switch no longer wanted,
+            // keeps its node, so the change is reverted.
+            bool payingNow = PaymentInFlight;
+            if (payingNow || (stillWanted is not null && !stillWanted()))
+            {
+                undo();
+                await SaveProfileAsync(); // if this fails too, the saved node is still one the user approved
+                return payingNow
+                    ? (NodeMoveResult.HeldBack, "A payment is being confirmed or sent. Let it finish, then pick the node again.")
+                    : (NodeMoveResult.Canceled, string.Empty);
             }
 
             if (IsReady)
@@ -426,6 +446,21 @@ public sealed partial class WalletViewModel
     public IReadOnlyList<SeedWord> RevealedSeedWords =>
         RevealedMnemonic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select((w, i) => new SeedWord(i + 1, w)).ToList();
     [ObservableProperty] private string _revealedSeedOffset = string.Empty;
+
+    /// <summary>Gets whether this wallet's seed passphrase restores a different wallet in other Monero software (a
+    /// character above U+FFFF, stored by Xrypt 1.0.2 or earlier). Backup then says so in place of "restores anywhere".</summary>
+    public bool SeedRestoresOnlyHere => PassphrasePolicy.RestoresDifferentlyElsewhere(_secrets.SeedOffset);
+
+    /// <summary>Gets the short line of the backup note: the seed restores this wallet anywhere, or only here.</summary>
+    public string BackupNoteSummary => SeedRestoresOnlyHere
+        ? "The seed and passphrase restore this wallet only in Xrypt. Keep them offline."
+        : "The seed restores this wallet anywhere. Keep it offline.";
+
+    /// <summary>Gets the explanation behind the backup note.</summary>
+    public string BackupNoteDetail => SeedRestoresOnlyHere
+        ? "Other Monero software restores a different wallet from this seed and passphrase. Move the funds to a new wallet. Write the seed down on paper and keep it offline; never enter it on a website or in a chat."
+        : "Any Monero wallet can restore this wallet from the seed. Write it down on paper and keep it offline; never enter it on a website or in a chat.";
+
     [ObservableProperty] private string _revealedViewKey = string.Empty;
     [ObservableProperty] private string _revealedSpendKey = string.Empty;
 

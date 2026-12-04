@@ -8,7 +8,7 @@ namespace Xrypt.Engine.Memory;
 /// Holds secret characters that are not allowed to become a string: the seed passphrase typed for a wallet the
 /// vault does not store (a secure wallet) and the password for that wallet's files. The characters sit in pinned
 /// memory owned by this object and are zeroed by <see cref="Dispose"/>. A wallet-rpc request that includes one
-/// copies it directly into the request's pinned buffer (<see cref="SensitiveJson.WriteString"/>), so no string
+/// copies it directly into the request's pinned buffer (<see cref="SensitiveJson.WriteRpcString"/>), so no string
 /// copy is created along the way.
 /// </summary>
 [JsonConverter(typeof(Converter))]
@@ -82,6 +82,6 @@ public sealed class CharSecret : IDisposable
             throw new NotSupportedException("Secrets are write-only and cannot be deserialized.");
 
         public override void Write(Utf8JsonWriter writer, CharSecret value, JsonSerializerOptions options) =>
-            SensitiveJson.WriteString(writer, value.Span);
+            SensitiveJson.WriteRpcString(writer, value.Span, earlierSurrogateForm: false);
     }
 }

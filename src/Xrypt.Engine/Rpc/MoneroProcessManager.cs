@@ -347,10 +347,22 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         // local users can read (/proc/<pid>/cmdline).
         var credential = new NetworkCredential(RandomHex(8), RandomHex(32));
 
+        // The node address, the proxy and the trust and TLS flags go into the same file: on the command line any
+        // local account could read which node and which route the open wallet uses (boost reads them from the
+        // config file as from the command line). The port stays an argument, which the startup sweep reads.
+        // Wallet-rpc may treat only the user's own local node as trusted. A loopback port held by another account
+        // (for example while the user's monerod is stopped) is not trusted, and neither is any remote node.
         MoneroRpcClient? client = null;
         try
         {
-            WritePrivateFile(configFile, RpcLoginLine(credential.UserName, credential.Password));
+            bool isUntrustedDaemon = !MoneroDiagnostics.IsOwnLocalNode(daemonAddress);
+            byte[] nodeLines = ConfigFileLines(DaemonConnectionArguments(daemonAddress, _options.ProxyAddress, isUntrustedDaemon));
+            byte[] login = RpcLoginLine(credential.UserName, credential.Password);
+            byte[] config = new byte[login.Length + nodeLines.Length];
+            login.CopyTo(config, 0);
+            nodeLines.CopyTo(config, login.Length);
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(login);
+            WritePrivateFile(configFile, config); // zeroes config
 
             int port = _options.FixedPortForTesting ?? (attempt == 1 ? _options.FirstPortForTesting : null) ?? FreeLocalPort();
             _port = port;
@@ -378,13 +390,6 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             Arg("--rpc-bind-port", port.ToString(CultureInfo.InvariantCulture));
             Arg("--config-file", configFile);
             Arg("--wallet-dir", walletDir);
-            // Wallet-rpc may treat only the user's own local node as trusted. A loopback port held by another account
-            // (for example while the user's monerod is stopped) is not trusted, and neither is any remote node.
-            bool isUntrustedDaemon = !MoneroDiagnostics.IsOwnLocalNode(daemonAddress);
-            foreach (string argument in DaemonConnectionArguments(daemonAddress, _options.ProxyAddress, isUntrustedDaemon))
-            {
-                psi.ArgumentList.Add(argument);
-            }
 
             // The wallet-rpc log is limited to errors, because the default level writes a plain-text line with the
             // transaction id and amount for every output received or spent, and that would survive a crash in the
@@ -440,8 +445,16 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
 
+            // The readiness poll runs on a client of its own that is disposed before the session client exists. Its
+            // connection was made before the ownership check, so whoever accepted it (a program that held the port
+            // for a moment and gave it back to the child) could otherwise receive the seed over the pooled
+            // connection. Every connection of the session client is made after the check, while the child listens.
+            using (var probe = new MoneroRpcClient(Endpoint, credential))
+            {
+                await WaitUntilReadyAsync(probe, port, ct).ConfigureAwait(false);
+            }
+
             client = new MoneroRpcClient(Endpoint, credential);
-            await WaitUntilReadyAsync(client, port, ct).ConfigureAwait(false);
 
             // The server read its config at startup, so from here the credentials exist only in memory.
             SecureDelete.File(configFile);
@@ -482,15 +495,20 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         }
     }
 
+    /// <summary>The longest one readiness poll may take. The real server answers get_version in milliseconds.</summary>
+    internal static readonly TimeSpan ReadinessAttemptTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// Waits until the child answers an authenticated request. get_version works with or without an open wallet, and
     /// any RPC error also shows the server is up, except a 401, which means the session credentials were rejected.
     /// Only connection failures mean the server is not ready yet. Before returning, the listening socket is confirmed
-    /// to belong to the child, so nothing secret goes to a port another process took first.
+    /// to belong to the child, so nothing secret goes to a port another process took first. <paramref name="client"/>
+    /// is a throwaway that the caller disposes afterwards, since its connection was made before that check.
     /// </summary>
     private async Task WaitUntilReadyAsync(MoneroRpcClient client, int port, CancellationToken ct)
     {
-        const int maxAttempts = 120; // about 60 seconds at 500 ms each
+        // An expired attempt counts as "not ready yet" (the catch-all below), not as a cancellation by the caller.
+        const int maxAttempts = 120; // about 60 seconds when each attempt fails at once, 500 ms apart
         for (int attempt = 0; attempt < maxAttempts; attempt++)
         {
             ct.ThrowIfCancellationRequested();
@@ -508,7 +526,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             bool hasAnswered;
             try
             {
-                await client.GetVersionAsync(ct).ConfigureAwait(false);
+                // Each poll has its own short deadline, so a listener that accepts and then says nothing holds one
+                // attempt for seconds rather than the client's five-minute timeout, and the exit check above runs.
+                using var attemptDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptDeadline.CancelAfter(ReadinessAttemptTimeout);
+                await client.GetVersionAsync(attemptDeadline.Token).ConfigureAwait(false);
                 hasAnswered = true;
             }
             catch (MoneroRpcClient.MoneroRpcException ex) when (ex.Code == 401)
@@ -897,6 +919,33 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         offset += System.Text.Encoding.ASCII.GetBytes(password, line.AsSpan(offset));
         line[offset] = (byte)'\n';
         return line;
+    }
+
+    /// <summary>Turns options such as <c>--daemon-address URL --untrusted-daemon</c> into config file lines
+    /// (<c>daemon-address=URL</c>, <c>untrusted-daemon=1</c>), the form boost program_options reads from
+    /// --config-file. A value never begins with "--", and a validated address or proxy holds no line break or '#'.</summary>
+    internal static byte[] ConfigFileLines(IReadOnlyList<string> arguments)
+    {
+        var text = new System.Text.StringBuilder();
+        for (int i = 0; i < arguments.Count; i++)
+        {
+            string name = arguments[i];
+            if (!name.StartsWith("--", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("A wallet-rpc option was expected.", nameof(arguments));
+            }
+
+            bool hasValue = i + 1 < arguments.Count && !arguments[i + 1].StartsWith("--", StringComparison.Ordinal);
+            string value = hasValue ? arguments[++i] : "1";
+            if (value.AsSpan().IndexOfAny("\r\n#") >= 0)
+            {
+                throw new ArgumentException("A wallet-rpc option value cannot be written to the config file.", nameof(arguments));
+            }
+
+            text.Append(name, 2, name.Length - 2).Append('=').Append(value).Append('\n');
+        }
+
+        return System.Text.Encoding.ASCII.GetBytes(text.ToString());
     }
 
     /// <summary>Writes <paramref name="bytes"/> to a new private file and then zeroes them.</summary>

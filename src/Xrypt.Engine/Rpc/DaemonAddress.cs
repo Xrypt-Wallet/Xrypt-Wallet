@@ -36,6 +36,12 @@ public static class DaemonAddress
     /// key images offered) while wallet-rpc connects to node.example. The address is therefore rejected if it holds
     /// user info, '@', a backslash, a query, a fragment, a percent escape, white space or a control character, or if
     /// the epee host differs from the parsed one.
+    /// <para>
+    /// The port and the path have to agree too. epee reads the digits after the host and its ':' as the port, and port 0
+    /// when there are none, while System.Uri falls back to 80 or 443, so the program would check a node that wallet-rpc
+    /// never reaches. wallet-rpc also ignores a path and asks the node at its root. The address therefore needs an
+    /// explicit port from 1 to 65535, followed by nothing or a single '/'.
+    /// </para>
     /// </summary>
     private static bool IsUnambiguous(string text, Uri parsed)
     {
@@ -64,12 +70,35 @@ public static class DaemonAddress
             return parsed.HostNameType == UriHostNameType.IPv6
                    && text.IndexOf('[') == hostStart && text.LastIndexOf('[') == hostStart
                    && text.LastIndexOf(']') == closeAt
-                   && (closeAt == text.Length - 1 || text[closeAt + 1] is ':' or '/');
+                   && PortAndPathAgree(text.AsSpan(closeAt + 1), parsed);
         }
 
         int hostEnd = text.IndexOfAny([':', '/'], hostStart);
         string epeeHost = hostEnd < 0 ? text[hostStart..] : text[hostStart..hostEnd];
-        return epeeHost.Equals(parsed.Host, StringComparison.OrdinalIgnoreCase);
+        return epeeHost.Equals(parsed.Host, StringComparison.OrdinalIgnoreCase)
+               && hostEnd >= 0 && PortAndPathAgree(text.AsSpan(hostEnd), parsed);
+    }
+
+    /// <summary>Returns true when <paramref name="rest"/>, the text after the host, is ':' and a port from 1 to 65535
+    /// that System.Uri reads as well, followed by nothing or a single '/'.</summary>
+    private static bool PortAndPathAgree(ReadOnlySpan<char> rest, Uri parsed)
+    {
+        if (rest.Length < 2 || rest[0] != ':')
+        {
+            return false;
+        }
+
+        int digits = 1;
+        while (digits < rest.Length && char.IsAsciiDigit(rest[digits]))
+        {
+            digits++;
+        }
+
+        ReadOnlySpan<char> after = rest[digits..];
+        return digits > 1
+               && int.TryParse(rest[1..digits], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port)
+               && port is >= 1 and <= 65535 && port == parsed.Port
+               && (after.Length == 0 || after is "/");
     }
 
     /// <summary>

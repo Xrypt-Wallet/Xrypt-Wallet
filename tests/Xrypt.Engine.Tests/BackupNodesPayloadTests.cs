@@ -117,8 +117,8 @@ public sealed class BackupNodesPayloadTests
     }
 
     [Theory]
-    [InlineData("http://node.example.org", "http://node.example.org:80")]
-    [InlineData("https://node.example.org/", "HTTPS://Node.Example.org:443")]
+    [InlineData("http://node.example.org:80/", "http://node.example.org:80")] // an address needs its port (S1-01)
+    [InlineData("https://node.example.org:443/", "HTTPS://Node.Example.org:443")]
     [InlineData("http://localhost:18081", "http://127.0.0.1:18081/")]
     [InlineData("http://[::1]:18081", "http://[0:0:0:0:0:0:0:1]:18081")]
     public void SameNodeIgnoresDefaultPortAndLocalName(string a, string b)

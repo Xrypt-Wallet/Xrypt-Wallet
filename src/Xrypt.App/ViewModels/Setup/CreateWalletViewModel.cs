@@ -795,6 +795,11 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             Error = "Type the 25-word seed you already have.";
             return;
         }
+        else if (PassphrasePolicy.ImportOffsetProblem(RealSeedOffset) is { } offsetProblem)
+        {
+            Error = offsetProblem;
+            return;
+        }
 
         if (EnableDuress)
         {
@@ -829,6 +834,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             if (string.IsNullOrWhiteSpace(DuressMnemonic))
             {
                 Error = "The duress wallet needs a decoy seed (create one or import one).";
+                return;
+            }
+
+            if (!CreateNewDuress && PassphrasePolicy.ImportOffsetProblem(DuressSeedOffset) is { } duressOffsetProblem)
+            {
+                Error = duressOffsetProblem;
                 return;
             }
 

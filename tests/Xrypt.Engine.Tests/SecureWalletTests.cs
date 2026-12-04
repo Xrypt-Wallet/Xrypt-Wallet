@@ -87,7 +87,7 @@ public class SecureWalletTests : IDisposable
             await rpc.RestoreDeterministicWalletAsync("w", password, Seed, 5, offset);
             Assert.Equal(
                 "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"restore_deterministic_wallet\",\"params\":{\"filename\":\"w\",\"password\":\"8F3A\",\"seed\":\"" + Seed +
-                "\",\"restore_height\":5,\"seed_offset\":\"offset\\u002B1\",\"autosave_current\":true}}", Encoding.UTF8.GetString(backend.Body!));
+                "\",\"restore_height\":5,\"seed_offset\":\"offset+1\",\"autosave_current\":true}}", Encoding.UTF8.GetString(backend.Body!));
         }
 
         using (var backend = new OneShotBackend("{\"id\":\"1\",\"jsonrpc\":\"2.0\",\"error\":{\"code\":-1,\"message\":\"failed\"},\"params\":{\"seed_offset\":\"tangerine meadow\"}}"))

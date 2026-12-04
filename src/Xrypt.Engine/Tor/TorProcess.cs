@@ -104,7 +104,10 @@ public sealed partial class TorProcess : IAsyncDisposable
     /// <summary>Starts tor and waits until it has bootstrapped, failed, or <paramref name="timeout"/> has passed.</summary>
     /// <exception cref="InvalidOperationException">tor exited or reported an error; the message quotes it.</exception>
     /// <exception cref="TimeoutException">tor did not bootstrap in time.</exception>
-    public async Task StartAsync(IProgress<TorBootstrap>? progress, TimeSpan timeout, CancellationToken ct)
+    /// <param name="beforeSpawn">Runs after the binary is checked and the data folder and configuration are written,
+    /// right before tor is started, which is when a caller holding tor's ports gives them up (S1-08), so they are free
+    /// for as short a time as possible. A start that fails earlier never runs it.</param>
+    public async Task StartAsync(IProgress<TorBootstrap>? progress, TimeSpan timeout, CancellationToken ct, Action? beforeSpawn = null)
     {
         if (_process is not null)
         {
@@ -173,7 +176,7 @@ public sealed partial class TorProcess : IAsyncDisposable
                     ready.TrySetResult();
                 }
             }
-            else if (line.Contains("[err]", StringComparison.Ordinal))
+            else if (IsErrorLine(line))
             {
                 ready.TrySetException(new InvalidOperationException("Tor stopped with an error: " + Clean(line)));
             }
@@ -187,6 +190,7 @@ public sealed partial class TorProcess : IAsyncDisposable
             }
         }
 
+        beforeSpawn?.Invoke();
         Process process;
         try
         {
@@ -367,6 +371,14 @@ public sealed partial class TorProcess : IAsyncDisposable
         }
     }
 
-    [GeneratedRegex(@"Bootstrapped (?<pct>\d{1,3})%(?: \([^)]*\))?:?(?<summary>.*)$", RegexOptions.CultureInvariant)]
+    // Both are anchored on tor's own log prefix (time stamp and level), because some warn lines quote text from a
+    // relay or a directory server, such as an HTTP reason phrase, which could otherwise read as progress or an error.
+    [GeneratedRegex(@"^\w{3} \d{2} \d{2}:\d{2}:\d{2}\.\d+ \[notice\] Bootstrapped (?<pct>\d{1,3})%(?: \([^)]*\))?:?(?<summary>.*)$", RegexOptions.CultureInvariant)]
     private static partial Regex BootstrapLine();
+
+    [GeneratedRegex(@"^\w{3} \d{2} \d{2}:\d{2}:\d{2}\.\d+ \[err\] ", RegexOptions.CultureInvariant)]
+    private static partial Regex ErrorLine();
+
+    /// <summary>Returns whether <paramref name="line"/> is one of tor's own error lines, which end a start.</summary>
+    internal static bool IsErrorLine(string line) => ErrorLine().IsMatch(line);
 }

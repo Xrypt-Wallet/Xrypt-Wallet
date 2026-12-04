@@ -264,6 +264,7 @@ internal static partial class Program
             // Badly read settings are held until reviewed and saved, so Save works with nothing changed.
             settings.RequireReview("A check made these up.");
             var held = new SettingsViewModel();
+            held.NetworkMode = settings.UseBuiltInTor ? 1 : settings.ProxyAddress.Trim().Length > 0 ? 2 : 0; // the review starts from Tor (S1-06); keep the saved route here
             bool saveable = held.CanSave && !held.IsDirty;
             Run(held.SaveCommand.ExecuteAsync(null));
             if (!saveable || settings.NeedsReview || held.CanSave)

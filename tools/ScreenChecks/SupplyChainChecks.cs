@@ -31,7 +31,7 @@ internal static partial class Program
             DefaultDaemonAddress = "http://node.invalid:18081",
         };
         Run(remote.TestDaemonCommand.ExecuteAsync(null));
-        bool refused = !remote.DaemonTestOk && remote.DaemonTestResult.Contains("host:port", StringComparison.Ordinal);
+        bool refused = !remote.DaemonTestOk && remote.DaemonTestResult.Contains("IP address:port", StringComparison.Ordinal); // S1-04 wording
 
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();

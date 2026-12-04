@@ -597,6 +597,9 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
     }
 
+    /// <summary>Builds and broadcasts in one step, with no review and no address check beyond a blank one. The
+    /// program never calls it; it stays for compatibility (S2-15).</summary>
+    [Obsolete("Builds and broadcasts with no review. Use PrepareSendAsync and RelaySendAsync, after MoneroAddress.Problem and ChecksumProblem.")]
     public async Task<TransferResult> SendAsync(string address, decimal xmr, uint priority, CancellationToken ct = default)
     {
         (string destination, ulong atomic, uint level) = ValidateSendArgs(address, xmr, priority);

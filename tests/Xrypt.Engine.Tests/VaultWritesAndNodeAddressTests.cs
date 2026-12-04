@@ -321,7 +321,7 @@ public class VaultWritesAndNodeAddressTests : IDisposable
     [InlineData("https://node.example.org:18089/", false)]
     [InlineData("http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuv.onion:18081", false)]
     [InlineData("HTTP://Node.Example.org:18089", false)]
-    [InlineData("https://node.example/monero", false)]
+    [InlineData("https://node.example:443/", false)] // no path, and a port, since S1-01
     public void OrdinaryAddressesParse(string address, bool loopback)
     {
         Assert.True(DaemonAddress.IsValid(address));
