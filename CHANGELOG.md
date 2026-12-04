@@ -3,9 +3,117 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
-## 1.0.2
+## 1.0.3
 
-Still a beta and unaudited.
+Still a beta and unaudited. 1.0.2 was not released on its own, so its changes are part of this release and are
+listed here too.
+
+Before this release the code had a full internal security review. It covered the memory of the running program and
+of its wallet backend, what a disk and the operating system keep, the vault and its duress design, the wrong-password
+limit, the wallet backend, nodes and Tor, payments, the browser link, the supply chain and the release workflow. Each
+finding was checked a second time before it was fixed, and each fix was checked by the same checker. The review is
+not an independent audit.
+
+### Memory and disk traces
+What the review found to hold:
+- After a lock, an idle lock or an exit, captures of the program's memory (a test vault, on Linux) held no copy of
+  either vault password, the seeds, the private keys, the vault keys, the wallet files' passwords or the backend's
+  login. While a profile is open, the vault password exists only in its field, never as a string.
+- monero-wallet-rpc holds the open wallet's seed and keys while it runs, as SECURITY.md says, and it is gone after a
+  lock, an idle lock, a secure wallet's close and an exit. On Linux with util-linux `setpriv` it is also gone within
+  seconds when the program is killed.
+- Requests that carry a seed, a key or a password are built in pinned buffers that are zeroed after use.
+- After an exit, nothing taken from memory was left on disk.
+
+What changed:
+- On Linux and macOS the program sets its core-dump limit to zero as it starts, and monero-wallet-rpc and tor
+  inherit it. If the program still ends on an error, it ends the backends first.
+- The lock screen keeps no digest of a refused password, so a capture of its memory cannot test guesses faster than
+  the key derivation allows. Typing the same wrong password again on the lock screen therefore counts again. Inside
+  an open profile the digests are keyed for the session and forgotten at lock.
+- A buffer that holds a secret is zeroed if the runtime ever collects one that was not disposed, and the unlock
+  screen clears its copy of the password whatever happens.
+- Show seed no longer asks monero-wallet-rpc for the seed again.
+- A refused lock in RAM of the vault key's pool is written to the log, and on Windows the program asks for a larger
+  working set and tries again.
+- A duress unlock with wipe on duress no longer rewrites the sync cache at unlock, a trace a normal unlock never
+  left. The real profile's part of the cache cannot be read once its slot is destroyed, and it is replaced at the
+  next write of the cache.
+- `attempts.json` is written so that each write overwrites the version it replaces. One that cannot be read is left
+  as it is, and password checks wait until it reads again, instead of starting a new count with auto-destroy off.
+- Leftover temporary copies of the vault and of the sync cache are overwritten before they are removed, also after a
+  failed save, and on Linux and macOS the folder is flushed after a save's rename.
+- Folders created above the data folder are readable by you only.
+- Log lines written after a failure no longer say that a payment was being made, and a fatal error writes only the
+  error's type.
+- Copies to the clipboard carry the hint that keeps them out of clipboard history on Linux and macOS as well.
+- SECURITY.md now lists what still stays: earlier encrypted copies of wallet files that monero-wallet-rpc's saves
+  leave in a temporary folder on disk, the runtime's self-extraction folder, the .NET diagnostics port, crash reports
+  on Windows, and the records the operating systems keep themselves.
+
+### Security
+- The seed and the wallet passwords are sent to monero-wallet-rpc only over connections made after the program has
+  checked that the backend is its own. Before, the connection of the readiness check was reused, and on Linux another
+  account that raced for the port could receive the seed while every check passed.
+- Text goes to monero-wallet-rpc as UTF-8, so signed messages match other Monero wallets for every character. A seed
+  passphrase stored by an earlier version keeps opening the same wallet. A new one with a character above U+FFFF
+  (most emoji) is refused, because earlier versions sent such characters in a form that other wallets read
+  differently, and a wallet that already has one shows a notice to move its funds to a new wallet.
+- A seed wallet that opens to another main address than the one recorded for it stops with an error.
+- A node address must name its port and no path, as monero-wallet-rpc reads it.
+- The node address, the proxy and the node settings are passed to monero-wallet-rpc in its private configuration
+  file, not on its command line.
+- An own proxy is given as an IP address and port, and it is tested with SOCKS4a, which monero-wallet-rpc uses.
+- A second copy of the program for the same account is refused across logon sessions, and an open wallet refuses to
+  save over its slot when something else wrote it.
+- macOS: the check of which process listens on a port reads the process id only from the fixed fields of netstat's
+  output.
+- The Tor port guards are released only right before tor starts, and a port whose owner cannot be read twice counts
+  as taken.
+- A new password with an unpaired surrogate character is refused, and a vault cannot be created with an empty decoy
+  password.
+- A program you bring is refused when others can write its folder through a POSIX access list or a shared group, or
+  when it is on a network mount on Linux or macOS. A downloaded backend is location-checked before it first runs, a
+  managed install whose `install.json` is missing is refused, and tor's version must be plain ASCII digits.
+- Browser link: a payment request on a secure wallet is answered as when another screen covers the wallet, a waiting
+  request is dropped when its profile locks, the socket on Linux and macOS stays open while every connection slot is
+  busy, and the integrity check takes its reference hash first thing at start.
+- Enhanced Security reports a part Windows refused at every start, and a refused wallet backend gets its own notice.
+
+### Fixed
+- Closing a notice above Send now holds the button again for a moment, so a second click there sends nothing.
+- A payment whose record cannot be saved in the vault is not broadcast.
+- The lookalike check knows the recipients recorded in the vault from the unlock on.
+- Addresses and keys selected and copied on the wallet screen go through the guarded clipboard.
+- A pasted payment link is shown quoted, with the sentence to confirm the address, as a request from outside is.
+- More invisible characters and look-alike quotation marks are caught in requests, and paths in warnings mark
+  hidden characters.
+- The clipboard swap check also recognizes payment links that the payment parser refuses.
+- A shown password's mouse selection is kept out of the X11 PRIMARY selection, and a shown password is masked when its
+  Paste menu closes after the focus left it.
+- A lock time that would round to zero (never lock) keeps its value.
+- A fee above 0.01 XMR is pointed out whatever the amount.
+- History: a time-locked incoming payment is no longer shown as spendable, a double spend seen is named, and a date
+  past the year 9999 no longer empties the list.
+- Verify payment and payment proofs call a payment confirmed only from 10 confirmations.
+- The warning about a payment that may have left names the recorded recipients and amounts, and asks again while the
+  wallet is still scanning.
+- A payment stops when a coin listed as frozen is not frozen in the backend.
+- A seed backup file that cannot be written is reported instead of ending the program.
+- Removing a wallet says how many payment proofs and unchecked payments go with it.
+- The restore-height warning cannot be skipped by pressing Set twice, and it counts the payments it hides.
+- The create screen forgets the generated seed, its check and its backup when it is left, refuses a seed of the
+  wrong length, calls out a 24- or 12-word seed as having no checksum word, clears itself at the idle lock time, and
+  refuses a new seed passphrase that begins or ends with an invisible character.
+- Secure wallet: folders on network mounts are refused outside Windows too, and the write checks again.
+- Settings: a route change says that open wallets keep their route until a lock, a review of settings that could
+  not be read starts from Tor when the file gave no route and keeps the old file as `settings.json.bad`, a node
+  switch waits while the wallet starts, and a live switch checks again for a payment in flight after its save.
+- On Linux and macOS the switch to lock when Windows locks shows off, with a caption that only the idle time applies.
+- The price rates use the built-in Tor only once it is connected, and never start it.
+- A node whose certificate the check refuses is no longer counted as silent.
+- tor's progress and errors are read only from tor's own log lines.
+- Every entry of the common-password list can match.
 
 ### Added
 - A Monero theme in Settings, Appearance: the dark theme on a black ground, in Monero orange. The backdrop's dots,
@@ -18,16 +126,30 @@ Still a beta and unaudited.
   SDK in `global.json` is 10.0.404, and the pins in `tools/runtime-packs.sha512` match the hashes nuget.org
   publishes.
 
-### Build
+### Build and release
+- The release workflow makes a release only when CI passed on the commit (a macOS job that no runner took does not
+  count), refuses a version whose tag is on another commit, checks again with write access that no release or draft
+  of the tag exists, and checks the set of files before `SHA256SUMS` is made. The release notes list the Windows
+  toolchain versions used.
 - `build.sh`, `build.ps1`, `publish-linux.sh` and `publish-windows.ps1` were reworked. They name the .NET SDK that
   `global.json` needs when it is missing, and the publish scripts build what the release workflow builds. The
-  publish scripts also check the runtime packs against their pins, put the documents beside the program, and put
-  back the lock files that a publish restore changes. CI now runs both publish scripts.
+  publish scripts also check the runtime packs against their pins, put the documents beside the program, and check
+  and put back the lock files that a publish restore changes. CI now runs both publish scripts.
 - `tools/runtime-packs.sh` checks the packs of the version the SDK publishes with, so packs that an older SDK left
-  in a shared NuGet cache no longer fail it.
+  in a shared NuGet cache no longer fail it. It also checks the SDK's own apphost files against the pinned packages.
+- The CI integration job runs the official Monero CLI, checked by its signature, and fails when its settings are
+  missing.
+- A repository `NuGet.config` maps every package to nuget.org, and the release job's checkout keeps no token.
+- The official address is in the program's version information (Comments), and the Windows manifest declares
+  asInvoker and Windows 10 and 11.
+- `publish-linux.sh` removes the stale symbol file.
 - `Xrypt.sln` groups its projects into src, tests and tools.
 
 ### Documentation
+- SECURITY.md, PUBLIC-API.md, README.md and the guides were corrected wherever the review found them claiming more
+  or less than the program does. SECURITY.md opens its section on real funds with one rule that the other documents
+  now repeat: use Xrypt on mainnet only with an amount you can afford to lose, after a full run on stagenet, until it
+  has had an independent audit.
 - SETUP-MONERO-RPC.md: the archives come from downloads.getmonero.org. Monero's GitHub releases link to them and
   list their hashes but do not host them. `hashes.txt` is checked as Monero's own guide does it, against
   binaryFate's key fingerprint, and the Settings sections are named as the program names them.

@@ -18,7 +18,7 @@
   <!-- Assembly metadata. The desktop project sets its own release version; every other assembly carries
        this one. -->
   <PropertyGroup>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Product>Xrypt</Product>
     <Company>Xrypt contributors</Company>
     <Authors>Xrypt contributors</Authors>
