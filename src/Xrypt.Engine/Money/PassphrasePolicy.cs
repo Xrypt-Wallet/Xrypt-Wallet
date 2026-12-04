@@ -65,6 +65,15 @@ public static class PassphrasePolicy
             return "A seed passphrase cannot begin or end with a space, because the space would not show when you write it down and every character counts.";
         }
 
+        // A zero-width space, a direction mark, a soft hyphen or another control or format character, often brought
+        // along by a paste, does not show either.
+        if (System.Text.Rune.DecodeFromUtf16(passphrase, out System.Text.Rune first, out _) != System.Buffers.OperationStatus.Done
+            || System.Text.Rune.DecodeLastFromUtf16(passphrase, out System.Text.Rune last, out _) != System.Buffers.OperationStatus.Done
+            || IsInvisible(first) || IsInvisible(last))
+        {
+            return "A seed passphrase cannot begin or end with an invisible character (one that a paste can bring along), because it would not show when you write it down and every character counts.";
+        }
+
         return AboveBmpProblem(passphrase);
     }
 
@@ -93,4 +102,7 @@ public static class PassphrasePolicy
         Memory.SensitiveJson.HasCharacterAboveBmp(passphrase)
             ? "A seed passphrase cannot contain emoji or other characters of that kind, because other Monero wallets would not read them the same way. Use letters, digits and punctuation."
             : null;
+
+    private static bool IsInvisible(System.Text.Rune rune) =>
+        System.Text.Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format;
 }

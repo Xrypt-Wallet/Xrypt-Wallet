@@ -8,7 +8,8 @@ namespace Xrypt.App;
 /// <summary>Writes wallet data (addresses, keys, transaction IDs) to the clipboard. It remembers the
 /// last value it wrote as a SHA-256 hash, never as text, so lock and exit can clear it without
 /// removing something copied elsewhere. On Windows the value is also marked for exclusion from
-/// clipboard history and the cloud clipboard.</summary>
+/// clipboard history and the cloud clipboard; on Linux and macOS it carries the hints that clipboard
+/// managers there honor to keep a copy out of their history.</summary>
 internal static class GuardedClipboard
 {
     private static IClipboard? _last;
@@ -27,6 +28,34 @@ internal static class GuardedClipboard
         DataFormat.CreateBytesPlatformFormat("CanUploadToCloudClipboard"),
     ];
 
+    /// <summary>The hint that KDE's Klipper and other X11 and Wayland clipboard managers honor: a copy offered with
+    /// "x-kde-passwordManagerHint" set to "secret" is not added to their history.</summary>
+    private static readonly DataFormat<byte[]> LinuxSecretHint = DataFormat.CreateBytesPlatformFormat("x-kde-passwordManagerHint");
+
+    /// <summary>The nspasteboard.org markers that macOS clipboard managers honor: a concealed, transient copy is not
+    /// kept in their history.</summary>
+    private static readonly DataFormat<byte[]>[] MacConcealedFormats =
+    [
+        DataFormat.CreateBytesPlatformFormat("org.nspasteboard.ConcealedType"),
+        DataFormat.CreateBytesPlatformFormat("org.nspasteboard.TransientType"),
+    ];
+
+    /// <summary>Returns the formats, with their values, that mark a copy as not for history on this system.</summary>
+    internal static IEnumerable<(DataFormat<byte[]> Format, byte[] Value)> ConcealmentFormats()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsExclusionFormats.Select(f => (f, new byte[4])); // DWORD 0 means exclude
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacConcealedFormats.Select(f => (f, Array.Empty<byte>()));
+        }
+
+        return [(LinuxSecretHint, "secret"u8.ToArray())];
+    }
+
     /// <summary>Places <paramref name="text"/> on the clipboard and records it as the app's own. Returns its
     /// fingerprint for a later clear of this copy (<see cref="ClearIfStillOursAsync(byte[])"/>).</summary>
     public static async Task<byte[]> SetAsync(IClipboard clipboard, string text)
@@ -34,22 +63,39 @@ internal static class GuardedClipboard
         ArgumentNullException.ThrowIfNull(clipboard);
         ArgumentNullException.ThrowIfNull(text);
 
+        var item = new DataTransferItem();
+        item.SetText(text);
+        foreach ((DataFormat<byte[]> format, byte[] value) in ConcealmentFormats())
+        {
+            item.Set(format, value);
+        }
+
+        var data = new DataTransfer();
+        data.Add(item);
         if (OperatingSystem.IsWindows())
         {
-            var item = new DataTransferItem();
-            item.SetText(text);
-            foreach (DataFormat<byte[]> format in WindowsExclusionFormats)
-            {
-                item.Set(format, new byte[4]); // DWORD 0 means exclude
-            }
-
-            var data = new DataTransfer();
-            data.Add(item);
             await clipboard.SetDataAsync(data).ConfigureAwait(true); // owned and disposed by the clipboard from here on
         }
         else
         {
-            await clipboard.SetTextAsync(text).ConfigureAwait(true);
+            // The hints are best effort outside Windows. If the platform refuses them, or the text does not read back,
+            // the copy is made as plain text, so the address still reaches the clipboard. Other content read back is
+            // left alone: that is a swap, and the watch must see it.
+            bool placed;
+            try
+            {
+                await clipboard.SetDataAsync(data).ConfigureAwait(true);
+                placed = !string.IsNullOrEmpty(await clipboard.TryGetTextAsync().ConfigureAwait(true));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                placed = false;
+            }
+
+            if (!placed)
+            {
+                await clipboard.SetTextAsync(text).ConfigureAwait(true);
+            }
         }
 
         byte[] fingerprint = Fingerprint(text);

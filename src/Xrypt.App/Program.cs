@@ -161,11 +161,12 @@ internal static class Program
         catch (Exception ex)
         {
             // Last-resort handler, because without it an exception on the UI thread ends the
-            // process with nothing in the log. It never rethrows secrets; Log writes only the type
-            // and the message.
+            // process with nothing in the log. It never rethrows secrets. Log writes only the type,
+            // and so does stderr, which a desktop session may keep in its journal; a message can
+            // hold a path or the text of a backend error.
             Log.Initialize(AppServices.Instance.LogsDirectory);
             Log.Error("Fatal: the application crashed", ex);
-            Console.Error.WriteLine($"Xrypt stopped with an error: {ex.GetType().Name}: {ex.Message}");
+            Console.Error.WriteLine($"Xrypt stopped with an error: {ex.GetType().Name}");
             Console.Error.WriteLine("The details are in the log folder: " + AppServices.Instance.LogsDirectory);
             return 1;
         }

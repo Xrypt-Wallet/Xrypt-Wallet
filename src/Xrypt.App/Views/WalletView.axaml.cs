@@ -60,6 +60,55 @@ public partial class WalletView : UserControl
         WalletBar.SizeChanged += (_, _) => FitSwitcher();
         BarActions.SizeChanged += (_, _) => FitSwitcher();
         BarBadges.SizeChanged += (_, _) => FitSwitcher();
+
+        // Send now holds again whenever it moves in the window while the review shows: a callout above it closed (the
+        // second click of a double-click on its X would otherwise land on Send now), a late notice, a resize or a scroll.
+        ConfirmSend.LayoutUpdated += (_, _) => NoteSendNowPlace();
+
+        // A selection copied with Ctrl+C or the context menu (an address, a transaction ID or key, a proof) takes the
+        // guarded path of the Copy buttons instead of going to the clipboard directly: kept out of clipboard history,
+        // cleared after 30 s and, for an address, watched for a swap.
+        AddHandler(SelectableTextBlock.CopyingToClipboardEvent, OnSelectionCopying);
+    }
+
+    private void OnSelectionCopying(object? sender, RoutedEventArgs e)
+    {
+        if (e.Handled || e.Source is not SelectableTextBlock block)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        string selected = block.SelectedText;
+        _ = CopyToClipboardAsync(selected, MoneroAddress.AddressIn(selected) is not null ? "Address" : "Text");
+    }
+
+    /// <summary>Where Send now was laid out last while the review showed, in window coordinates, or null when it has
+    /// not been laid out since the review appeared.</summary>
+    private Point? _sendNowPlace;
+
+    private void NoteSendNowPlace()
+    {
+        if (_vm is not { ShowSendConfirm: true } || !ConfirmSend.IsEffectivelyVisible)
+        {
+            _sendNowPlace = null;
+            return;
+        }
+
+        // The layout position alone, without render transforms, so the entrance motion of the sheet is not a move.
+        double x = 0, y = 0;
+        for (Visual? v = ConfirmSend; v is not null; v = v.GetVisualParent())
+        {
+            x += v.Bounds.X;
+            y += v.Bounds.Y;
+        }
+
+        if (_sendNowPlace is { } before && (Math.Abs(before.X - x) > 0.5 || Math.Abs(before.Y - y) > 0.5))
+        {
+            _vm.SendNowMoved();
+        }
+
+        _sendNowPlace = new Point(x, y);
     }
 
     private void FitSwitcher()
@@ -296,6 +345,7 @@ public partial class WalletView : UserControl
                 _balanceShown = true;
                 break;
             case nameof(WalletViewModel.ShowSendConfirm) when _vm.ShowSendConfirm:
+                _sendNowPlace = null; // the first layout of a new review is where Send now starts, not a move
                 _ = Motion.FadeInAsync(ConfirmScrim, 180);
                 _ = Motion.RiseInAsync(ConfirmSheet, distance: 16, milliseconds: 300);
 

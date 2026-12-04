@@ -418,6 +418,9 @@
                         <TextBlock Text="Is this the right wallet?" Classes="h2"/>
                         <TextBlock Classes="muted" TextWrapping="Wrap"
                                    Text="Your imported seed opens this address. Compare it with the wallet you wanted to import. A wrong seed or passphrase opens a real but different wallet, an empty one: the app cannot notice, only you can."/>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Confirm.NoChecksum"
+                                   IsVisible="{Binding ConfirmSeedHasNoChecksum}"
+                                   Text="This seed has no checksum word, so a mistyped word cannot be noticed: compare the address with your wallet carefully."/>
                     </StackPanel>
 
                     <Border Classes="inset" Padding="14,12" IsVisible="{Binding HasConfirmRealAddress}">

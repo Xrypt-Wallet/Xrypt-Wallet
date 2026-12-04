@@ -52,10 +52,35 @@ public sealed class SecretTextBox : TextBox
         var paste = new MenuItem { Header = "Paste", InputGesture = PasteGesture };
         paste.Click += (_, _) => Paste();
         paste.Bind(IsEnabledProperty, this.GetObservable(CanPasteProperty));
-        ContextFlyout = new MenuFlyout { Items = { paste } };
+        var menu = new MenuFlyout { Items = { paste } };
+        ContextFlyout = menu;
+
+        // TextBox masks a shown field when it loses the focus only while its menu is closed, so a focus that left
+        // while the Paste menu was open (another window, another control) is checked once the menu closes. The check
+        // waits for the focus to return to the field, which happens after Closed.
+        menu.Closed += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (RevealPassword && !IsKeyboardFocusWithin)
+            {
+                RevealPassword = false;
+            }
+        }, DispatcherPriority.Input);
     }
 
     private static void Refuse(object? sender, RoutedEventArgs e) => e.Handled = true;
+
+    /// <summary>Collapses a selection made with the mouse in a shown field before TextBox publishes it. On X11 a
+    /// selection made with the mouse goes to the PRIMARY selection, which any program of the session can read, and
+    /// TextBox skips that only while the field is masked. Windows and macOS have no PRIMARY selection.</summary>
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        if (RevealPassword && !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS() && SelectionStart != SelectionEnd)
+        {
+            SelectionStart = SelectionEnd = CaretIndex;
+        }
+
+        base.OnPointerReleased(e);
+    }
 
     /// <summary>Gets or sets the holder of the typed characters (see the class summary); null for a field bound
     /// to Text.</summary>

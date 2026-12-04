@@ -46,8 +46,18 @@ public sealed partial class WalletViewModel
     /// <summary>Replaces the transfer list (also used by the UI previews).</summary>
     internal void SetHistory(IReadOnlyList<TransferEntry> entries)
     {
+        IReadOnlyList<TransferEntry> before = _entries;
         _entries = WithKeptDestinations(entries);
-        RebuildHistoryRows();
+        try
+        {
+            RebuildHistoryRows();
+        }
+        catch
+        {
+            // The list stays as it was, and the next refresh compares against what is shown, so it tries again.
+            _entries = before;
+            throw;
+        }
     }
 
     /// <summary>Gets the recipient of each sent payment from the vault record where wallet-rpc no longer has
@@ -81,7 +91,7 @@ public sealed partial class WalletViewModel
         (string, bool, uint, uint)? openId = open is null ? null : RowIdentity(open.Entry);
         int openPlace = open is null ? -1 : History.TakeWhile(r => !ReferenceEquals(r, open)).Count(r => RowIdentity(r.Entry) == openId);
         int place = 0;
-        History.Clear();
+        var rows = new List<HistoryRow>(); // built first, so a row that fails leaves the list as it was
         string query = HistorySearch.Trim();
         Dictionary<TransferEntry, decimal> balances = RunningBalances(_entries);
         foreach (TransferEntry t in _entries)
@@ -102,8 +112,14 @@ public sealed partial class WalletViewModel
                     row.NoteDraft = open.NoteDraft;
                 }
 
-                History.Add(row);
+                rows.Add(row);
             }
+        }
+
+        History.Clear();
+        foreach (HistoryRow row in rows)
+        {
+            History.Add(row);
         }
 
         HasHistory = _entries.Count > 0;

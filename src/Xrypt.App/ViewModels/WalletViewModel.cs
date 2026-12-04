@@ -635,9 +635,13 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             _scanFrom = _wallet.Resumed ? await _wallet.GetHeightAsync(ct) : 0;
             IsLocalTestChain = _wallet.IsLocalTestChain;
             _profile.NoteLocalTestChain(WalletId, IsLocalTestChain);
-            PrimaryAddress = await _wallet.GetPrimaryAddressAsync(ct);
-            _ = _profile.NoteAddressAsync(WalletId, PrimaryAddress);
-            ReceiveAddress = PrimaryAddress;
+            if (!AcceptOpenedAddress(await _wallet.GetPrimaryAddressAsync(ct)))
+            {
+                // The backend holds another wallet than the one recorded, so it does not keep scanning it.
+                try { await _wallet.DisposeAsync(); } catch { /* best effort, the failure is already shown */ }
+                return;
+            }
+
             IsReady = true;
             Status = "Syncing in the background…";
 
@@ -661,6 +665,34 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             Log.ErrorOnce("wallet-startup", "Wallet did not start", ex); // once per run, never a count per wallet
             ShowStartupFailure("The wallet could not start. " + Friendly(ex));
         }
+    }
+
+    /// <summary>The startup failure shown when a seed wallet opens to another main address than the one recorded
+    /// for it.</summary>
+    internal const string OtherAddressText =
+        "This wallet now opens to a different address than the one recorded for it. Do not receive or send. Check monero-wallet-rpc in Settings.";
+
+    /// <summary>
+    /// Takes the main address the backend reported after opening. A seed wallet whose address is recorded must open
+    /// to that address: the same seed and offset restored to another wallet (a monero-wallet-rpc that decodes the
+    /// seed or passphrase differently, or a wrong one) would otherwise show an empty wallet and a new receive address.
+    /// Then nothing is published and the failure is shown instead. A wallet with no address recorded yet records it.
+    /// Returns whether the wallet may go on.
+    /// </summary>
+    internal bool AcceptOpenedAddress(string opened)
+    {
+        string recorded = _secrets.Address.Trim();
+        if (_secrets.Kind == WalletKind.Seed && recorded.Length > 0 && !string.Equals(opened, recorded, StringComparison.Ordinal))
+        {
+            IsReady = false;
+            ShowStartupFailure(OtherAddressText);
+            return false;
+        }
+
+        PrimaryAddress = opened;
+        _ = _profile.NoteAddressAsync(WalletId, PrimaryAddress);
+        ReceiveAddress = PrimaryAddress;
+        return true;
     }
 
     /// <summary>Gets whether a restart is in progress. Retry in the callout and Refresh in the header are

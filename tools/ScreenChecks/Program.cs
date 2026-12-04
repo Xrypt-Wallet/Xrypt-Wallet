@@ -275,6 +275,7 @@ internal static partial class Program
         CheckRowsStylesAndContrast(outDir);
         CheckWrongPasswords();
         CheckAutoDestroy(outDir);
+        CheckReview103SendAndWallet(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {
@@ -756,6 +757,7 @@ internal static partial class Program
             vm.RealSeedWords.Add(new SeedWord(i + 1, words[i]));
         }
 
+        vm.RealMnemonic = string.Join(' ', words); // as a generation sets it; the backup file is written from it
         vm.RealSeedGenerated = true;
         vm.RealVerified = true;
         vm.MainPassword.Set("granite-otter-lantern-41");

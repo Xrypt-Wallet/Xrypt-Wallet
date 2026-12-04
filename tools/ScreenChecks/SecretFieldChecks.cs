@@ -1056,7 +1056,7 @@ internal static partial class Program
 
         vm.SendAddress = "monero:" + SampleAddress('4', 53) + "?recipient_name=Shop";
         string[] lines = vm.PaymentRequestNote.Split('\n');
-        bool ownLine = vm.PaymentRequestIsProblem && lines.Length == 2 && lines[0].EndsWith("Shop", StringComparison.Ordinal) && lines[1].Length > 0;
+        bool ownLine = vm.PaymentRequestIsProblem && lines.Length == 3 && lines[1].Contains("Shop", StringComparison.Ordinal) && lines[2].Length > 0;
         Expect(rejected && goneWhenEmptied && goodAfter && ownLine,
             "Payment link note ok: the note on a rejected link goes when the box is emptied or a good link follows, and a wrong network gets its own line.",
             $"Payment link note: rejected={rejected}, gone when emptied={goneWhenEmptied}, good after={goodAfter}, wrong network on its own line={ownLine} ('{vm.PaymentRequestNote}')");

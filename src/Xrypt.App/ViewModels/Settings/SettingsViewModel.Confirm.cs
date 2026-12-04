@@ -174,7 +174,7 @@ public sealed partial class SettingsViewModel
                 });
             DestroyIfDue(check);
             return check.IsRight ? null
-                : WrongPasswords.Refusal("Wrong password.", check) + NotSaved;
+                : (_profile is not null ? WrongPasswords.Refusal("Wrong password.", check) : WrongPasswords.SharedCountRefusal("Wrong password.", check)) + NotSaved;
         }
         catch (ObjectDisposedException)
         {

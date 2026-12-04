@@ -118,7 +118,8 @@ an address book, and each wallet's subaddress labels, account names and transact
 every payment it sent (the transaction key that proves it, and who it paid). The wallet file that also holds
 these is shredded at lock, and a transaction key cannot be computed again from the seed. A wallet keeps its
 last 300 payments. Past that the oldest record is dropped, but never one whose broadcast was interrupted and
-that still waits to be checked.
+that still waits to be checked. The record is sealed before the payment is broadcast, and a payment the vault
+cannot record (a full vault, a file that cannot be written) is not sent.
 
 All of it is sealed together in that password's slot. Every slot is 256 KiB of encrypted data however much
 it holds, so the file has the same size for one wallet or twenty, with or without contacts. A profile that
@@ -420,14 +421,18 @@ garbage collections.
   that pool once they are used or the form is left.
 - **Kept out of strings.** What is typed into a vault password field (unlock, create, Settings, the Settings
   gate, Manage) goes into pinned memory that is zeroed when the field is cleared, once the password is used,
-  and at every lock. The field's own text holds only as many mask characters. No string of the password is
-  made for each key, Avalonia's editing buffer never holds it, and password fields keep no undo history. A
-  string of it exists only while it is shown (Show password), when it is pasted (the clipboard's own copy)
-  and when it is set through UI Automation. On the create, add-wallet and Manage screens every masked field
+  and at every lock. The field's own text holds only as many mask characters. The field builds no string of
+  the password, Avalonia's editing buffer never holds it, and password fields keep no undo history. A string
+  of it exists only while it is shown (Show password), when it is pasted (the clipboard's own copy) and when
+  it is set through UI Automation. Before the field sees a key, though, the windowing layer hands it over as a
+  one-character string (on Windows, one per typed character), and an input method passes its composition and
+  its result as strings; those are left in freed memory like other freed text, one character or one
+  composition at a time. On the create, add-wallet and Manage screens every masked field
   (a password, a passphrase, a key) has its own Show password eye, and a shown field is masked again when the
-  focus leaves it and its eye, or when it goes out of sight (a closed sheet, another section or screen). Shown
+  focus leaves it and its eye (if its Paste menu was open then, once the menu closes), or when it goes out of sight (a closed sheet, another section or screen). Shown
   or not, it is never copied or cut out of the field, neither by a key nor by the field's menu, which offers
-  only Paste. Measured on Linux, with a UI check that reads the process's own memory, a password typed into
+  only Paste. On Linux (X11), a selection made with the mouse in a shown field is collapsed when the button is
+  released, so it never reaches the PRIMARY selection that other programs of the session can read. Measured on Linux, with a UI check that reads the process's own memory, a password typed into
   the unlock screen is in memory once, in the field's characters, and after the lock nowhere.
 - **Wiped.** At lock the program wipes the vault key's pool, the password fields' characters, and the
   text-editing buffer behind the other fields that take a secret (a seed passphrase, a key). That buffer is
@@ -443,7 +448,9 @@ garbage collections.
   memory is reused.
 - **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
   wallets' file passwords) are ordinary strings in the program while it is unlocked, and the seed or keys are
-  shown as text on Show seed and on Wallet info. Those are the same fields, so there is no second copy.
+  shown as text on Show seed and on Wallet info. The seed shown is the vault's own string, never asked of
+  wallet-rpc again. The private keys of a seed wallet are not kept by the program: showing them reads them from
+  wallet-rpc, so they exist as text while shown and until memory is reused after they are hidden.
   Wallet info is behind the same password check and has the same rows for a decoy as for a real wallet.
   monero-wallet-rpc, a separate process, holds the open wallet's seed and private keys in its own memory for
   as long as the wallet is open, and nothing in the program can protect that. A capture of the unlocked
@@ -630,7 +637,9 @@ comes during that step waits for it, and Windows can be answered before the key 
 
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
-and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock. Sleep
+and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock, with the
+recipients and amounts the vault recorded for it. Until the wallet shows Synced, History may not list it yet, so
+*I checked it* then asks to be pressed a second time. Sleep
 does not wait, and the backends are ended first. The sync progress that *Remember sync progress* would have kept is
 not saved for such a lock, and those wallets scan again from their restore height at the next unlock. A session
 lock (Win+L) keeps the computer running, so it takes the full lock, sync progress included.
@@ -877,8 +886,11 @@ between the exit relay and the node, and nothing proves that a clearnet node is 
 A node also supplies the chain height a new seed starts scanning from. A height above the block that holds a
 payment would hide that payment until the wallet is restored with an earlier height, so the program never
 accepts more than the clock-based estimate that monero's own wallet uses
-(`wallet2::get_approximate_blockchain_height`), minus a one-day margin. A node can still lie in many other ways
-(balances, history, fees), and a node you do not run is trusted for all of them.
+(`wallet2::get_approximate_blockchain_height`), minus a one-day margin. That estimate is only as good as the
+computer's clock: one set more than about six weeks ahead puts it above the real tip, and a lying node can then
+set a start height past the chain (a clock set back only makes the wallet scan more). A node can still lie in many other ways
+(balances, history, fees), and a node you do not run is trusted for all of them. The review points out a fee
+above 1% of the amount or above 0.01 XMR; an inflated fee below both is shown only as its figure.
 
 ### Backup nodes
 
@@ -925,12 +937,14 @@ Some malware and scams go after the address rather than the wallet.
 
 A clipper watches the clipboard and, the moment an address is copied, puts its own in place, so the address
 pasted into a chat or a payer's wallet is the attacker's. For four seconds after an address (or a payment link)
-is copied from Xrypt, the program reads the clipboard ten times a second. A different address in its place is
-cleared away, and a warning stays on screen until it is dismissed. The "copied, the clipboard clears in 30 s"
+is copied from Xrypt, the program reads the clipboard ten times a second. A different address in its place (bare
+or in a payment link, even a link Xrypt itself would refuse to pay) is cleared away, and a warning stays on screen until it is dismissed. The "copied, the clipboard clears in 30 s"
 message that was showing goes at once, so it cannot contradict the warning.
 
 - Copied addresses are kept out of the Windows clipboard history and cloud clipboard, and cleared after 30
-  seconds if they are still there.
+  seconds if they are still there. On Linux and macOS a copy carries the hints that clipboard managers there
+  honor (`x-kde-passwordManagerHint`, read by Klipper and others, and the nspasteboard.org concealed and
+  transient types on macOS). A manager that ignores them keeps the copy in its history, possibly on disk.
 - The Browser link's *Copy* button asks the program to do the copy (only for an address the program gave
   that browser since the unlock), so it gets the same protection. The extension does not write the clipboard
   itself.
@@ -939,6 +953,8 @@ message that was showing goes at once, so it cannot contradict the warning.
 - A clear that failed is remembered and tried again at the next lock, exit or timer.
 - The seed, its offset, the view and spend keys and a decoy's seed are shown as plain text that cannot be
   selected, since a selection copy would bypass all of this. The view key has its own copy button.
+- On the wallet screen, a selection copied with Ctrl+C or the context menu (an address, a transaction ID or key,
+  a proof) goes through the same copy as the Copy buttons, with the same protection.
 
 What happens to an address copied from another program (a web page, an email) before it is pasted into Send is
 out of Xrypt's sight. The next check covers that case.
@@ -950,12 +966,17 @@ and last few characters. The Send form and the confirmation call out an address 
 same three characters as a contact's, one of this wallet's addresses, or one paid before, without being it.
 
 - "This wallet's addresses" and "paid before" cover every account of the wallet, not only the one on screen,
-  and are kept across a switch of account (the other accounts are read again every couple of minutes).
+  and are kept across a switch of account (the other accounts are read again every couple of minutes). "Paid
+  before" also holds the recipients of the payments recorded in the vault, so they are known from the unlock on,
+  before the scan has found those payments again.
 - A payment cannot be reviewed until the account's addresses have been read once after an unlock or a switch.
 - Every recipient that looks like a known address is named on the confirmation, and *Send now* looks once more,
   so a lookalike that only became known after the review stops the click once (and holds the button again).
 - Two unrelated addresses share both ends by chance about once in a hundred million.
 - Paying a lookalike once does not make it trusted. Only contacts and this wallet's own addresses count as known.
+  A contact's address is checked for its shape when saved, not for its checksum, so a mistyped one is kept and
+  counts as known (paying it is refused at *Review*, which checks the checksum). Contact names and notes are shown
+  as you typed them.
 - On the Send form and in the review, the warning sets the address beside the known one (a recipient's at its
   own row, or under its own heading), with the characters that differ in bold and underlined (not by color
   alone), and the first and last six characters of every recipient are set apart in the form and in the review.
@@ -1006,7 +1027,9 @@ or while the wallet is starting.
 ## Remember sync progress
 
 Settings, Security, *Remember sync progress between unlocks* is off by default. Without it nothing of a wallet but
-its seed (or keys) and restore height outlives a lock, so every unlock scans again from that height. With it on,
+its seed (or keys) and restore height outlives a lock, so every unlock scans again from that height. A seed wallet
+restored this way must open to the main address recorded for it; otherwise it stops with a failure and shows no
+receive address. With it on,
 each open wallet's monero-wallet-rpc files are taken as the vault locks: its keys file (encrypted by wallet-rpc
 under the wallet's own random password) and its wallet file (the scan, the coins, the history). They are kept in
 `wallets.cache` beside the vault, and the next unlock opens them, so the wallet continues where it stopped.
@@ -1059,9 +1082,13 @@ or a stolen seed, does not reach it without the passphrase.
   and proofs last only for the session, and new addresses start again from the first subaddress.
 - **Its files can optionally be kept** in a folder you choose, under a name you type. The wallet files' password
   is derived from the passphrase with Argon2id (at vault strength, salted with the seed words and the network), so
-  the passphrase must be at least 12 characters. Network folders and Xrypt's own folders are refused. The files
-  are written back at close or lock. A failed write at close keeps the wallet open and offers *Close and
-  do not keep its files*, and a failure at a lock is reported only at the next unlock with the same password. Closing
+  the passphrase must be at least 12 characters. Network folders and Xrypt's own folders are refused (on Linux and
+  macOS, a folder whose mount .NET reports as a network file system: NFS, SMB, 9p, sshfs, WebDAV and the like; a
+  mount of a type it does not know is not refused). The files are written back at close or lock, after the same
+  network check. A failed write at close keeps the wallet open and offers *Close and
+  do not keep its files*, and a failure at a lock is reported only at the next unlock with the same password, and
+  only while the program keeps running: it is held in memory, so quitting the program loses the report (the folder
+  keeps its earlier files and the wallet scans again, so the funds are safe). Closing
   is refused while a payment is being confirmed or sent, and asks once more when a payment may be unchecked.
 - **Copies Xrypt cannot wipe** are the HTTP write buffer, wallet-rpc's own memory, strings made while the
   passphrase is shown, and a passphrase pasted or set through UI Automation.
@@ -1095,7 +1122,8 @@ dictionary model (`zxcvbn` would be better).
 
 **What you export or share.** History CSV exports include transaction notes in plain text. A payment proof (a
 transaction key) proves one payment and nothing else. A reserve proof tells whoever checks it how much was proven
-(at least the amount given, or everything the wallet holds when no amount was given). A signed message proves
+(at least the amount given, or everything the wallet holds when no amount was given), and also which transactions
+paid the proven coins and their key images, so the checker can recognize the transaction that later spends them. A signed message proves
 control of the address. A watch-only wallet's private view key is sealed in the vault like a seed, and anyone
 holding it sees every payment the wallet receives.
 
@@ -1161,7 +1189,9 @@ program raising the window therefore cannot land on *Send now*, *Review* (while 
 *Open it*, *Share address* or *Allow*. A second launch's activation signal brings the window forward at most every
 two seconds. The click that activates the window is ignored when it lands on one of these buttons. This is by
 design, because an activation starts the hold and the click that caused it is the one a program would time, so the
-first click into a window that was behind another may need repeating.
+first click into a window that was behind another may need repeating. *Send now* also holds again whenever it moves
+in the window while the review shows (a callout above it closed, a notice added, the window resized or the review
+scrolled), so the second click of a double-click on a close button cannot land on it.
 
 Two things are not done. A guarded button does not require the pointer to rest on it before its click counts, and
 the hold does not start when a window that covers Xrypt without taking focus is removed (that removal raises no
@@ -1252,7 +1282,9 @@ Settings, *Enhanced Security* (Windows, off by default). While it is on, the fol
   a field without a key press (typed characters, pasted text sent as a window message) is refused too, unless
   Windows says it came from a device or it follows a key press from a device within two seconds. A program cannot
   press Enter or click. Mouse moves are not checked, but only moves from a device keep the wallet from locking
-  itself when you are away (pen hover counts as a move, so injected hover does not keep it open either).
+  itself when you are away (pen hover counts as a move, so injected hover does not keep it open either). Windows'
+  own file dialogs are separate windows outside this filter: once you open one (to save a seed backup, for
+  example), a program can drive it with injected input and choose where the file goes.
 - **Accessibility.** The window answers no UI Automation or MSAA requests, so other programs can neither read its
   text (addresses, balances, a seed being shown) nor press its buttons that way.
 - **Memory.** Xrypt and the monero-wallet-rpc it starts get an access list that stops other programs of your account

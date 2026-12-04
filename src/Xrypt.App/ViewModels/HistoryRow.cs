@@ -23,6 +23,9 @@ public sealed partial class HistoryRow : ObservableObject
 
     private const string Masked = "●●●●●";
 
+    /// <summary>The last Unix time with a date (9999-12-31 23:59:59 UTC).</summary>
+    private const ulong MaxTimestamp = 253_402_300_799UL;
+
     /// <param name="entry">The transfer as wallet-rpc reports it.</param> <param name="walletHeight">The scanned
     /// height of the wallet, for confirmations.</param> <param name="hideAmounts">Whether amounts are masked.</param>
     /// <param name="note">The user note for this transaction.</param> <param name="receivedAt">For incoming transfers,
@@ -60,22 +63,36 @@ public sealed partial class HistoryRow : ObservableObject
         LedgerAmountText = hideAmounts ? Masked : $"{sign}{XmrAmount.Format(entry.Amount)}";
         FeeText = !IsIncoming && entry.Fee > 0 && !hideAmounts ? $"fee {XmrAmount.Format(entry.Fee)}" : string.Empty;
 
+        // The time comes from the node, and one past the year 9999 has no date, so it is shown as unknown instead of
+        // throwing (which would leave the list empty).
+        bool dated = entry.Timestamp is > 0 and <= MaxTimestamp;
         string when = entry.Timestamp == 0
             ? "just now"
-            : DateTimeOffset.FromUnixTimeSeconds((long)entry.Timestamp).ToLocalTime().ToString("MMM d, yyyy · HH:mm", CultureInfo.InvariantCulture);
+            : dated ? DateTimeOffset.FromUnixTimeSeconds((long)entry.Timestamp).ToLocalTime().ToString("MMM d, yyyy · HH:mm", CultureInfo.InvariantCulture)
+            : "date unknown";
         DateText = entry.Timestamp == 0
             ? "just now"
-            : DateTimeOffset.FromUnixTimeSeconds((long)entry.Timestamp).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            : dated ? DateTimeOffset.FromUnixTimeSeconds((long)entry.Timestamp).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : string.Empty;
         ulong toUnlock = ConfirmationsToUnlock(entry);
-        IsUnlocked = !unconfirmed && !IsPending && !IsFailed && Confirmations >= toUnlock;
+
+        // An incoming output its sender gave an unlock time stays locked after the usual confirmations (wallet-rpc
+        // reports it as locked), so it gets no check mark. A mining payout's unlock time is its usual window, counted
+        // above. A payment in the mempool that the node saw spent twice may never be mined, and says so.
+        bool timeLocked = entry.Type == "in" && !unconfirmed && entry.Locked && entry.UnlockTime != 0 && Confirmations >= toUnlock;
+        string waiting = entry.DoubleSpendSeen ? "waiting to be mined, double spend seen" : "waiting to be mined";
+        IsUnlocked = !unconfirmed && !IsPending && !IsFailed && Confirmations >= toUnlock && !timeLocked;
         StatusTip = IsFailed ? "Failed: it never made it into the chain"
-            : unconfirmed ? "Waiting to be mined"
+            : unconfirmed ? (entry.DoubleSpendSeen ? "Waiting to be mined. The node saw another transaction spend the same coins, so this one may never be mined." : "Waiting to be mined")
+            : timeLocked ? "Mined, but locked by its sender: it cannot be spent yet"
             : IsUnlocked ? "Confirmed"
             : $"Confirming: {Confirmations}/{toUnlock} confirmations";
         Subtitle = IsFailed
             ? $"{when} · failed"
             : unconfirmed
-            ? $"{when} · waiting to be mined"
+            ? $"{when} · {waiting}"
+            : timeLocked
+            ? $"{when} · locked by its sender"
             : Confirmations < ConfirmationsToUnlock(entry)
                 ? $"{when} · {Confirmations}/{ConfirmationsToUnlock(entry)} confirmations"
                 : $"{when} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}";
@@ -84,7 +101,8 @@ public sealed partial class HistoryRow : ObservableObject
         // confirmations
         Who = Labels.Count > 0 ? string.Join(", ", Labels) : string.Empty;
         string state = IsFailed ? "failed"
-            : unconfirmed ? "waiting to be mined"
+            : unconfirmed ? waiting
+            : timeLocked ? "locked by its sender"
             : Confirmations < toUnlock ? $"{Confirmations}/{toUnlock} confirmations"
             : string.Empty;
         _when = when;
@@ -94,8 +112,9 @@ public sealed partial class HistoryRow : ObservableObject
         ConfirmationsText = IsFailed
             ? "Not in a block: it never made it into the chain"
             : unconfirmed
-            ? "Not mined yet (in the mempool)"
-            : $"{Confirmations.ToString("N0", CultureInfo.InvariantCulture)} confirmation{(Confirmations == 1 ? "" : "s")} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}";
+            ? (entry.DoubleSpendSeen ? "Not mined yet (in the mempool). The node saw a double spend of it." : "Not mined yet (in the mempool)")
+            : $"{Confirmations.ToString("N0", CultureInfo.InvariantCulture)} confirmation{(Confirmations == 1 ? "" : "s")} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}"
+              + (timeLocked ? " · locked by its sender" : string.Empty);
         ReceivedAt = receivedAt;
         Destinations = destinations ?? Array.Empty<string>();
         FeeLine = entry.Fee > 0 && !IsIncoming ? (hideAmounts ? Masked : XmrAmount.Format(entry.Fee) + " XMR") : string.Empty;

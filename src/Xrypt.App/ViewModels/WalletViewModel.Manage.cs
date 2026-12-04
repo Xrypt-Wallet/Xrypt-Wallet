@@ -35,6 +35,7 @@ public sealed partial class WalletViewModel
     [RelayCommand]
     private void OpenManage()
     {
+        OnPropertyChanged(nameof(RemoveWarning)); // payments may have been recorded since it was last shown
         ManageSection = 0; // and on its first section
         WipeRevealedSecrets(); // the sheet always opens with the seed and keys hidden
         RevealPassword.Clear();
@@ -519,9 +520,10 @@ public sealed partial class WalletViewModel
             string mnemonic = string.Empty;
             string viewKey;
             string spendKey;
-            if (info)
+            if (info || _secrets.Kind == WalletKind.Seed)
             {
-                // The seed is not requested, because this view does not use it.
+                // The seed is not requested from wallet-rpc: this view does not use it, or (for a seed wallet) the vault's
+                // own copy is shown, so a second copy would only cross the connection and linger in memory.
                 (viewKey, spendKey) = IsReady ? await _wallet.GetPrivateKeysAsync(_cts.Token) : (_secrets.ViewKey, _secrets.SpendKey);
             }
             else
@@ -656,6 +658,12 @@ public sealed partial class WalletViewModel
 
     partial void OnNewRestoreHeightTextChanged(string value) => _raiseAccepted = null;
 
+    /// <summary>When the warning for the raise now accepted was shown.</summary>
+    private DateTimeOffset _raiseWarnedAt;
+
+    /// <summary>How long after the raise warning a second Set is ignored.</summary>
+    internal static readonly TimeSpan RaiseConfirmDelay = TimeSpan.FromSeconds(1.5);
+
     /// <summary>Gets or sets the time at which the clock-based chain estimate is read (for the checks; the
     /// current time otherwise).</summary>
     internal Func<DateTimeOffset> NowForCheck { get; set; } = () => DateTimeOffset.UtcNow;
@@ -755,9 +763,21 @@ public sealed partial class WalletViewModel
             if (_raiseAccepted != height)
             {
                 _raiseAccepted = height;
+                _raiseWarnedAt = NowForCheck();
+                int older = _entries.Count(e => e.Type is "in" or "block" && e.Height != 0 && e.Height < height);
+                string known = older == 0 ? string.Empty
+                    : older == 1 ? "1 payment already in History is older than that block. "
+                    : $"{older} payments already in History are older than that block. ";
                 RestoreHeightSays($"Raising it to {heightText} hides each payment this wallet received before that block: " +
-                                  "History, Coins and the balance leave them out until you lower it again. " +
+                                  "History, Coins and the balance leave them out until you lower it again. " + known +
                                   "The funds remain yours, and the seed still restores them. Press Set again to raise it.", warning: true);
+                return;
+            }
+
+            // A second press that follows the warning at once (a double click, a held Enter) is not a decision made
+            // after reading it.
+            if (NowForCheck() - _raiseWarnedAt < RaiseConfirmDelay)
+            {
                 return;
             }
         }
@@ -916,6 +936,33 @@ public sealed partial class WalletViewModel
     public SecretText RemovePassword { get; } = new();
 
     [ObservableProperty] private string _removeConfirmName = string.Empty;
+
+    /// <summary>Gets what removing the wallet loses. Its payment records go with it, and their proof keys cannot be
+    /// computed again from the seed, so the warning counts them, and the payments still waiting to be checked.</summary>
+    public string RemoveWarning
+    {
+        get
+        {
+            string text = "The wallet is taken out of this vault. Its funds remain on the blockchain, but you can only reach them again with the seed written down.";
+            int records = _secrets.Payments.Count;
+            int toCheck = _secrets.Payments.Values.Count(p => p.NeedsCheck);
+            if (records > 0)
+            {
+                text += records == 1
+                    ? " The proof key of the 1 payment it recorded goes with it, and the seed cannot recreate it."
+                    : $" The proof keys of the {records} payments it recorded go with it, and the seed cannot recreate them.";
+            }
+
+            if (toCheck > 0)
+            {
+                text += toCheck == 1
+                    ? " 1 payment may have left and is not checked yet: check it in History first."
+                    : $" {toCheck} payments may have left and are not checked yet: check them in History first.";
+            }
+
+            return text + " The last wallet in a vault cannot be removed.";
+        }
+    }
 
     /// <summary>Removes this wallet from the vault. It needs both the password and the typed name,
     /// because the seed is lost for good unless it was written down somewhere.</summary>

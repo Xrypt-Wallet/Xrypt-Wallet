@@ -267,6 +267,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// and their gate close and their input is discarded. Returns true when they were closed.</summary>
     internal bool CloseIdleLockedSettings()
     {
+        // The first-vault create screen can show new seeds and the passwords being chosen, so the idle time clears it
+        // as a lock would (the screen stays, empty). A vault being created finishes first.
+        if (Current is CreateWalletViewModel create && _profile is null)
+        {
+            int idleMinutes = AppServices.Instance.AutoLockMinutes;
+            if (idleMinutes <= 0 || create.Busy
+                || SteadyClock.ElapsedSince(_lockedSettingsActivity, _lockedSettingsActivityUtc, Clock(), DateTime.UtcNow) < TimeSpan.FromMinutes(idleMinutes))
+            {
+                return false;
+            }
+
+            ScrubUiSecretsForLock(closeLockedSettings: false);
+            NotifyActivity(); // cleared once, then again only after another idle period
+            return true;
+        }
+
         if (!LockedSettingsOpen)
         {
             _lockedSettingsTimer?.Stop();
@@ -389,6 +405,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             AppServices.Instance.AttemptLimiter.VaultCreated();
             Current = BuildUnlock();
         };
+        WatchLockedSettings(); // the same idle watch clears the create screen
         return vm;
     }
 

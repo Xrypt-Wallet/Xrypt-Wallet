@@ -607,7 +607,7 @@
                                 MinHeight="42" AutomationProperties.AutomationId="SendConfirm.Cancel" Command="{Binding CancelSendCommand}"/>
                         <!-- Sending needs a click (mouse, touchpad, touchscreen or pen). The button never takes
                              keyboard focus, so no key press, typed or faked, can send a payment. -->
-                        <Button Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        <Button x:Name="ConfirmSend" Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 MinHeight="42" AutomationProperties.AutomationId="SendConfirm.Send" AutomationProperties.Name="Send now"
                                 AutomationProperties.HelpText="Needs a click. No key press can send a payment, on purpose."
                                 Command="{Binding ConfirmSendCommand}"

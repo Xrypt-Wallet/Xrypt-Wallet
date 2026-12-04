@@ -37,6 +37,13 @@ public static class WrongPasswords
     public static string Refusal(string wrong, PasswordCheck check) => check.Verdict == CheckVerdict.Waiting
         ? TooMany + " " + TryAgainIn(check.Wait)
         : check.Wait > TimeSpan.Zero ? wrong + " " + TryAgainIn(check.Wait) : wrong;
+
+    /// <summary>Returns the message for a refused password checked against the count the lock screen and the Settings
+    /// gate share (Settings opened from the lock screen): <paramref name="wrong"/>, or <see cref="TooMany"/> during a
+    /// wait, never the wait itself, which would show whoever passed the gate how many wrong passwords were typed
+    /// recently and which slowdown is set.</summary>
+    public static string SharedCountRefusal(string wrong, PasswordCheck check) =>
+        check.Verdict == CheckVerdict.Waiting ? TooMany : wrong;
 }
 
 /// <summary>Tracks whether a password screen is in a wait after wrong passwords, refreshed every second while it is,

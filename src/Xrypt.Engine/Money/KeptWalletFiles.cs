@@ -161,7 +161,7 @@ public static class KeptWalletFiles
             return "No folder exists at that path. Choose it again, or check the path.";
         }
 
-        if (OperatingSystem.IsWindows() && Path.GetPathRoot(Path.GetFullPath(path)) is { Length: > 0 } root && new DriveInfo(root).DriveType == DriveType.Network)
+        if (IsOnNetworkMount(path))
         {
             return NotLocalText;
         }
@@ -180,6 +180,36 @@ public static class KeptWalletFiles
         return null;
     }
 
+    /// <summary>
+    /// Returns true when <paramref name="folder"/> lies on a network file system: on Windows a drive letter mapped to a
+    /// share, elsewhere the mount that holds the folder (the longest mount point above its real path) when .NET reports
+    /// its file system type as a network one (NFS, SMB and CIFS, 9p, Ceph, AFS, sshfs, WebDAV, AFP and others). A mount
+    /// whose type is not known is not refused. The disk is consulted.
+    /// </summary>
+    public static bool IsOnNetworkMount(string folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                // A typed \\?\C:\x folder is read as C:\x, as FolderProblem reads it: DriveInfo refuses a \\?\C:\ root.
+                return Path.GetPathRoot(Path.GetFullPath(WithoutLongPrefix(folder))) is { Length: > 0 } root
+                       && new DriveInfo(root).DriveType == DriveType.Network;
+            }
+
+            string real = RealPath(folder);
+            DriveInfo? mount = DriveInfo.GetDrives()
+                .Where(d => real == d.Name || real.StartsWith(d.Name.EndsWith('/') ? d.Name : d.Name + "/", StringComparison.Ordinal))
+                .MaxBy(d => d.Name.Length);
+            return mount?.DriveType == DriveType.Network;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false; // not a network drive: the folder checks that follow report a folder that cannot be read
+        }
+    }
+
     /// <summary>Returns true when the text of <paramref name="path"/> names a share or a device (<c>\\server</c>,
     /// <c>//server</c>, <c>\\?\UNC\</c>, <c>\\.\</c> or <c>\\?\GLOBALROOT</c>). The disk is not consulted.</summary>
     public static bool IsNetworkPath(string path)
@@ -196,7 +226,7 @@ public static class KeptWalletFiles
     }
 
     /// <summary>Rewrites <c>\\?\C:\x</c> as <c>C:\x</c>, the form the other checks compare.</summary>
-    private static string WithoutLongPrefix(string path)
+    internal static string WithoutLongPrefix(string path)
     {
         string p = path.Trim();
         return p.StartsWith(@"\\?\", StringComparison.Ordinal) && p.Length > 6 && p[5] == ':' ? p[4..] : p;
@@ -313,6 +343,13 @@ public static class KeptWalletFiles
             throw new ArgumentException(problem, nameof(name));
         }
 
+        // Checked again at the write: the folder was checked when the wallet opened, but a share can be mounted
+        // over it since.
+        if (IsNetworkPath(folder) || IsOnNetworkMount(folder))
+        {
+            throw new NotLocalFolderException();
+        }
+
         WriteOne(CachePath(folder, name), files.Cache);
         WriteOne(KeysPath(folder, name), files.Keys);
     }
@@ -331,6 +368,7 @@ public static class KeptWalletFiles
         const int DiskFull = unchecked((int)0x80070070);
         return ex switch
         {
+            NotLocalFolderException => "the folder is now on a network share",
             DirectoryNotFoundException => "the folder is not there anymore",
             PathTooLongException => "the path of the folder is too long",
             UnauthorizedAccessException or IOException { HResult: AccessDenied } => "this account may not write to that folder",
@@ -367,5 +405,15 @@ public static class KeptWalletFiles
 
             throw;
         }
+    }
+}
+
+/// <summary>Thrown by <see cref="KeptWalletFiles.Write"/> when the folder has come to lie on a network share since it was
+/// checked.</summary>
+public sealed class NotLocalFolderException : IOException
+{
+    public NotLocalFolderException()
+        : base(KeptWalletFiles.NotLocalText)
+    {
     }
 }

@@ -268,6 +268,13 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     private string _confirmDuressAddress = string.Empty;
 
     public bool HasConfirmRealAddress => !string.IsNullOrEmpty(ConfirmRealAddress);
+
+    /// <summary>Gets whether an imported seed on the address sheet has 24 or 12 words. Those carry no checksum word, so
+    /// monero-wallet-rpc opens a mistyped one as another wallet, and comparing the address is the only check.</summary>
+    [ObservableProperty] private bool _confirmSeedHasNoChecksum;
+
+    /// <summary>Returns the number of words of a seed.</summary>
+    internal static int SeedWordCount(string mnemonic) => mnemonic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
     public bool HasConfirmDuressAddress => !string.IsNullOrEmpty(ConfirmDuressAddress);
 
     // Everything needed to seal, captured in the first phase, so nothing the user touches under the
@@ -365,6 +372,18 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         RealSeedOffset = DuressSeedOffset = string.Empty;
         RealPassphrase = RealPassphraseConfirm = string.Empty;
         RealSeedWords.Clear();
+
+        // With the words gone, nothing may still say that a seed was created, checked or saved: the form would let
+        // a vault be sealed with an empty seed, or save a backup file without words.
+        RealSeedGenerated = RealVerified = RealBackedUp = false;
+        DuressSeedGenerated = false;
+        _generatedRestoreHeight = _duressRestoreHeight = 0;
+        GeneratedRealAddress = GeneratedDuressAddress = null;
+        ShowVerifyOverlay = false;
+        _verifyIndices = System.Array.Empty<int>();
+        VerifyInput1 = VerifyInput2 = VerifyInput3 = string.Empty;
+        VerifyMessage = string.Empty;
+        BackupNotice = string.Empty;
     }
 
     // --- status ---
@@ -594,7 +613,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     [RelayCommand]
     private void OpenVerify()
     {
-        if (!RealSeedGenerated)
+        if (!RealSeedGenerated || RealMnemonic.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 3)
         {
             return;
         }
@@ -665,9 +684,19 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(RealMnemonic))
+        {
+            return; // no words to save (the form was cleared)
+        }
+
         string content = BackupText(RealMnemonic, _generatedRestoreHeight, Network, needsPassphrase: RealPassphrase.Length > 0);
-        bool saved = await SaveBackupHandler(content, SeedBackupFile.SuggestedName(DateTime.Now));
-        if (saved)
+        bool? saved = await SaveBackupFileAsync(SaveBackupHandler, content);
+        if (saved is null)
+        {
+            Error = string.Empty; // shows a closed callout again when the same text returns
+            Error = BackupNotSavedText;
+        }
+        else if (saved.Value)
         {
             RealBackedUp = true;
             BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";
@@ -678,7 +707,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     [RelayCommand]
     private async Task DownloadDuressBackupAsync()
     {
-        if (SaveBackupHandler is null)
+        if (SaveBackupHandler is null || string.IsNullOrWhiteSpace(DuressMnemonic))
         {
             return;
         }
@@ -687,7 +716,30 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         // suggested file name follows the same scheme as the real one, because a name must not
         // reveal a decoy.
         string content = BackupText(DuressMnemonic, _duressRestoreHeight, Network);
-        await SaveBackupHandler(content, SeedBackupFile.SuggestedName(DateTime.Now));
+        if (await SaveBackupFileAsync(SaveBackupHandler, content) is null)
+        {
+            Error = string.Empty;
+            Error = BackupNotSavedText;
+        }
+    }
+
+    /// <summary>Said when the backup file could not be written where the user chose.</summary>
+    internal const string BackupNotSavedText =
+        "The backup file could not be saved there. Choose another place: the drive may be full, read-only or unplugged.";
+
+    /// <summary>Saves a seed backup through <paramref name="save"/>. Returns whether it was saved (false when the dialog
+    /// was canceled), or null when writing failed, so the seed stays on screen and another place can be chosen instead
+    /// of the failure ending the program.</summary>
+    internal static async Task<bool?> SaveBackupFileAsync(Func<string, string, Task<bool>> save, string content)
+    {
+        try
+        {
+            return await save(content, SeedBackupFile.SuggestedName(DateTime.Now));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     internal static string BackupText(string mnemonic, ulong restoreHeight, MoneroNetwork network, bool needsPassphrase = false) =>
@@ -772,7 +824,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         // The real seed must be present and, when newly generated, backed up.
         if (CreateNewReal)
         {
-            if (!RealSeedGenerated)
+            if (!RealSeedGenerated || string.IsNullOrWhiteSpace(RealMnemonic))
             {
                 Error = "Create the seed first.";
                 return;
@@ -793,6 +845,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         else if (string.IsNullOrWhiteSpace(RealMnemonic))
         {
             Error = "Type the 25-word seed you already have.";
+            return;
+        }
+        else if (SeedWordCount(RealMnemonic) is not (25 or 24 or 12) and var words)
+        {
+            // What the restore of monero-wallet-rpc accepts, said as Add wallet says it.
+            Error = $"A Monero seed has 25 words; this one has {words}.";
             return;
         }
         else if (PassphrasePolicy.ImportOffsetProblem(RealSeedOffset) is { } offsetProblem)
@@ -834,6 +892,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             if (string.IsNullOrWhiteSpace(DuressMnemonic))
             {
                 Error = "The duress wallet needs a decoy seed (create one or import one).";
+                return;
+            }
+
+            if (!CreateNewDuress && SeedWordCount(DuressMnemonic) is not (25 or 24 or 12) and var decoyWords)
+            {
+                Error = $"A Monero seed has 25 words; the decoy seed has {decoyWords}.";
                 return;
             }
 
@@ -882,6 +946,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             ulong genDuressHeight = _duressRestoreHeight;
             (string mnemonic, string address)? genDuressAddr = GeneratedDuressAddress;
 
+            CancellationToken leaving = _leaving.Token; // canceled by Leave; a network change is covered by the snapshot
             var passwordSnapshot = new PendingPasswords(MainPassword.Span, enableDuress ? DuressPassword.Span : default);
             bool snapshotTransferred = false;
             try
@@ -1016,6 +1081,14 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                     }
                 }
 
+                // The screen was left (a lock, Settings) while the seeds were checked: the seeds and the passwords
+                // captured before the wait are not kept for a confirmation nobody will see, and nothing is sealed.
+                if (leaving.IsCancellationRequested)
+                {
+                    Error = "Nothing was created, because the form was left while the seed was checked. Press Create again.";
+                    return;
+                }
+
                 // Every seed wallet is sealed with its primary address: an imported one has just been
                 // derived, and a generated one came with the seed. Sealed without it, a decoy that is never
                 // opened would show whoever opens it that nobody uses this profile, although the vault has
@@ -1057,6 +1130,8 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                     ClearPasswords();
 
                     ConfirmRealAddress = realAddr ?? string.Empty;
+                    ConfirmSeedHasNoChecksum = (realAddr is not null && SeedWordCount(main.Mnemonic) != 25)
+                                               || (duressAddr is not null && duress is not null && SeedWordCount(duress.Mnemonic) != 25);
                     ConfirmDuressAddress = duressAddr ?? string.Empty;
                     ShowAddressConfirm = true;
                     return; // waits for ConfirmAddresses or CancelAddressConfirm
@@ -1130,6 +1205,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             _pendingMain = null;
             _pendingDuress = null;
             ConfirmRealAddress = ConfirmDuressAddress = string.Empty;
+            ConfirmSeedHasNoChecksum = false;
         }
     }
 
@@ -1145,6 +1221,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         _pendingPasswords?.Dispose();
         _pendingPasswords = null;
         ConfirmRealAddress = ConfirmDuressAddress = string.Empty;
+        ConfirmSeedHasNoChecksum = false;
     }
 
     /// <summary>Seals the validated secrets into the vault and signals completion. This is the only path to
@@ -1188,14 +1265,19 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     /// binary.</summary>
     internal async Task<(bool ok, string? address)> ValidateImportedSeedAddressAsync(WalletCredentials secrets, string what)
     {
+        CancellationToken leaving = _leaving.Token; // Leave replaces the source, so the token of this check is read now
         try
         {
             string address = await AppServices.Instance.ScratchBackends.RunAsync(async ct =>
             {
                 await using var svc = AppServices.Instance.CreateWalletService(await AppServices.Instance.GetNetworkProxyAsync(secrets.DaemonAddress, ct));
                 return await svc.ValidateSeedOpensAsync(secrets, ct);
-            });
+            }, leaving);
             return (true, address);
+        }
+        catch (OperationCanceledException) when (leaving.IsCancellationRequested)
+        {
+            return (false, null); // the screen was left, so there is nothing to say
         }
         catch (FileNotFoundException)
         {

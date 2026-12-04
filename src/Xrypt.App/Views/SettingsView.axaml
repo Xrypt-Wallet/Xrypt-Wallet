@@ -432,7 +432,7 @@
                                     <Grid ColumnDefinitions="*,Auto" AutomationProperties.AutomationId="Settings.SystemLockPanel">
                                         <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center"
                                                       AutomationProperties.AutomationId="Settings.LockWhenSystemLocks" AutomationProperties.Name="Lock when Windows locks or goes to sleep"
-                                                      IsChecked="{Binding LockWhenSystemLocks}" IsEnabled="{x:Static vm:SettingsViewModel.SystemLockSupported}"/>
+                                                      IsChecked="{Binding LockWhenSystemLocksShown}" IsEnabled="{x:Static vm:SettingsViewModel.SystemLockSupported}"/>
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Lock when Windows locks or goes to sleep" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.LockWhenSystemLocks.Info" Title="Lock when Windows locks or goes to sleep"

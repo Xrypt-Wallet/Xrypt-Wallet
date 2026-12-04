@@ -157,7 +157,7 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _sendAmountPreview = string.Empty;
     [ObservableProperty] private bool _sendAmountPreviewIsError;
 
-    /// <summary>Gets what a pasted payment link asked for ("Payment request: Rent July"), or why it cannot be
+    /// <summary>Gets what a pasted payment link asked for (its words quoted after where it came from), or why it cannot be
     /// paid.</summary>
     [ObservableProperty] private string _paymentRequestNote = string.Empty;
     [ObservableProperty] private bool _paymentRequestIsProblem;
@@ -303,10 +303,18 @@ public sealed partial class WalletViewModel
 
     /// <summary>Records that the user checked a payment that may have left: its warning goes and outside
     /// requests are accepted again. The vault mark goes first, because a warning dismissed but still marked
-    /// there would return after the next lock, while one unmarked but still on screen would not.</summary>
+    /// there would return after the next lock, while one unmarked but still on screen would not. While the wallet is
+    /// not synced, History may not list the payment yet, so the first press says so and only a second one records the
+    /// check (a node that never syncs must not block sending for good).</summary>
     [RelayCommand]
     private async Task DismissSendResultAsync()
     {
+        if (SendNeedsCheck && !IsSynced && !SendResultDetail.EndsWith(StillScanningText, StringComparison.Ordinal))
+        {
+            SendResultDetail = SendResultDetail.Length > 0 ? SendResultDetail + " " + StillScanningText : StillScanningText;
+            return;
+        }
+
         List<SentPayment> marked = _secrets.Payments.Values.Where(p => p.NeedsCheck).ToList();
         foreach (SentPayment p in marked)
         {
@@ -353,7 +361,20 @@ public sealed partial class WalletViewModel
             : "The send was cut off, and these transactions might still have been broadcast. " +
               $"Look for txids {string.Join(", ", marked)} in History before you send again.";
         SendOutcome = SendOutcome.NeedsCheck; // after the text, because a new message on its own reads as not sent
+
+        // What the vault recorded, so the payment can be compared with the payee or found by its txid elsewhere.
+        var paid = marked.SelectMany(id => _secrets.Payments[id].Destinations)
+            .Select(d => $"{(d.Address.Length > 16 ? d.Address[..6] + "…" + d.Address[^6..] : d.Address)} {XmrAmount.Format(d.Amount)} XMR")
+            .ToList();
+        if (paid.Count > 0)
+        {
+            SendResultDetail = (marked.Count == 1 ? "It paid " : "They paid ") + string.Join(", ", paid) + ".";
+        }
     }
+
+    /// <summary>Said at the first press of I checked it while the wallet is not synced.</summary>
+    internal const string StillScanningText =
+        "The wallet is still scanning, so History may not show the payment yet. Wait for Synced, or press I checked it again.";
 
     /// <summary>Gets or sets the contact picked from the address book, which fills the
     /// address.</summary>
@@ -442,6 +463,7 @@ public sealed partial class WalletViewModel
             .Concat(otherWallets)
             .Concat(Addresses.Select(r => (r.Address, OwnAddress)))
             .Concat(_entries.SelectMany(e => e.Destinations ?? []).Select(d => (d.Address, PaidBefore)))
+            .Concat(KeptRecipients())
             .Concat(_knownByAccount.Values.SelectMany(list => list)); // every account, not only the one on screen
         foreach ((string knownAddress, string whose) in known)
         {
@@ -561,7 +583,13 @@ public sealed partial class WalletViewModel
     /// <summary>Records the account on screen: its addresses and the people it paid.</summary>
     private void NoteKnownOnScreen() =>
         NoteKnown(AccountIndex, Addresses.Select(r => (r.Address, OwnAddress))
-            .Concat(_entries.SelectMany(e => e.Destinations ?? []).Select(d => (d.Address, PaidBefore))));
+            .Concat(_entries.SelectMany(e => e.Destinations ?? []).Select(d => (d.Address, PaidBefore)))
+            .Concat(KeptRecipients()));
+
+    /// <summary>Returns the recipients of the payments recorded in the vault, of every account. They are known from the
+    /// unlock on, while wallet-rpc lists a payment only once its scan has reached the payment's block.</summary>
+    private IEnumerable<(string Address, string Whose)> KeptRecipients() =>
+        _secrets.Payments.Values.SelectMany(p => p.Destinations).Select(d => (d.Address, PaidBefore));
 
     private bool _readingElsewhere;
 
@@ -693,12 +721,21 @@ public sealed partial class WalletViewModel
     internal static string InsideQuotes(string words)
     {
         var sb = new System.Text.StringBuilder(words.Length);
-        foreach (char c in words)
+        foreach (System.Text.Rune r in words.EnumerateRunes())
         {
-            sb.Append(c is '"' or '\u201C' or '\u201D' or '\u201E' or '\u201F' or '\u00AB' or '\u00BB' or '\u2033' or '\u2036' or '\uFF02'
-                or '\u275D' or '\u275E' or '\u301D' or '\u301E' or '\u301F'
-                ? '\''
-                : c);
+            // Every opening and closing quotation mark, and the other marks that can pass for one.
+            bool quote = r.Value is '"' or 0x201C or 0x201D or 0x201E or 0x201F or 0x00AB or 0x00BB or 0x2033 or 0x2036 or 0xFF02
+                             or 0x275D or 0x275E or 0x301D or 0x301E or 0x301F
+                             or 0x2E42 or 0x02DD or 0x02BA or 0x3003 or (>= 0x1F676 and <= 0x1F678)
+                         || System.Text.Rune.GetUnicodeCategory(r) is UnicodeCategory.InitialQuotePunctuation or UnicodeCategory.FinalQuotePunctuation;
+            if (quote)
+            {
+                sb.Append('\'');
+            }
+            else
+            {
+                sb.Append(r.ToString());
+            }
         }
 
         return sb.ToString();
@@ -730,20 +767,12 @@ public sealed partial class WalletViewModel
                 SendAmountText = XmrAmount.Format(amount);
             }
 
-            // A request from outside shows its source first, then its text, quoted, on a line of its own.
-            string note;
-            if (_paymentRequestSource.Length > 0)
-            {
-                string words = string.Join(": ", new[] { request.RecipientName, request.Description }.Where(w => w.Length > 0));
-                note = $"Opened from {_paymentRequestSource}. Confirm the address with the page or person asking before you pay."
-                       + (words.Length > 0 ? "\nThe request says: “" + InsideQuotes(words) + "”" : string.Empty);
-            }
-            else
-            {
-                string who = request.RecipientName.Length > 0 ? " from " + request.RecipientName : string.Empty;
-                string what = request.Description.Length > 0 ? ": " + request.Description : string.Empty;
-                note = $"Payment request{who}{what}";
-            }
+            // A request shows where it came from (outside, or a link pasted here) first, then its text, quoted, on a
+            // line of its own, so its words never read as the app speaking.
+            string words = string.Join(": ", new[] { request.RecipientName, request.Description }.Where(w => w.Length > 0));
+            string note = (_paymentRequestSource.Length > 0 ? $"Opened from {_paymentRequestSource}." : "A pasted payment link.")
+                          + " Confirm the address with the page or person asking before you pay."
+                          + (words.Length > 0 ? "\nThe request says: “" + InsideQuotes(words) + "”" : string.Empty);
 
             // A link for another network cannot be paid from this wallet, so say so now rather than
             // at Review.
@@ -1348,6 +1377,17 @@ public sealed partial class WalletViewModel
         }
     }
 
+    /// <summary>Handles Send now moving in the window while the confirmation shows (a callout above it closed, a late
+    /// notice, a resize or a scroll): it holds again, so a click meant for what was under the pointer before, such as the
+    /// second click of a double-click on a close button, cannot land on it.</summary>
+    internal void SendNowMoved()
+    {
+        if (ShowSendConfirm)
+        {
+            HoldConfirm();
+        }
+    }
+
     /// <summary>Makes Send now ignore clicks for <see cref="ConfirmHoldTime"/> from now.</summary>
     private void HoldConfirm()
     {
@@ -1362,13 +1402,18 @@ public sealed partial class WalletViewModel
         _confirmHold.Start();
     }
 
-    /// <summary>Gets whether the fee is far out of proportion to the amount, which usually means a
-    /// faulty fee estimate from the node (or a unit mistake), so it is pointed out instead of
-    /// clicked through out of habit.</summary>
-    private static string FeeWarning(decimal fee, decimal amount) =>
+    /// <summary>Gets whether the fee is far out of proportion to the amount, or far above a usual fee whatever the
+    /// amount, which usually means a faulty or hostile fee estimate from the node (or a unit mistake), so it is pointed
+    /// out instead of clicked through out of habit. A large payment would otherwise hide an inflated fee below 1%.</summary>
+    internal static string FeeWarning(decimal fee, decimal amount) =>
         amount > 0m && fee > 0.001m && fee > amount * 0.01m
             ? $"This fee is unusually high ({(fee / amount).ToString("P1", CultureInfo.InvariantCulture)} of the amount). Unless you picked a high priority deliberately, cancel and check your node."
+            : fee > FeeCeiling
+            ? $"This fee is unusually high ({XmrAmount.Format(fee)} XMR, many times a usual fee). Unless you picked a high priority deliberately, cancel and check your node."
             : string.Empty;
+
+    /// <summary>The fee above which the review always warns: about a hundred times a usual fee.</summary>
+    internal const decimal FeeCeiling = 0.01m;
 
     /// <summary>Places a prepared payment on the confirmation without a backend (for the checks).</summary>
     internal void PreparedForCheck(TransferResult prepared, List<SentDestination> to)
@@ -1455,7 +1500,14 @@ public sealed partial class WalletViewModel
             // The proof key of the payment and its recipients go into the vault before anything is broadcast (the
             // wallet file that also holds them is shredded at a lock), marked as needing a check until the
             // broadcast returns, so a lock or crash in between brings the warning back on the next wallet screen.
-            notKept = await KeepPaymentsAsync([(prepared.TxHash, prepared.TxKey, paid)]);
+            // Without that record nothing is broadcast.
+            if (await KeepPaymentsAsync([(prepared.TxHash, prepared.TxKey, paid)]) is { Kept: false } refused)
+            {
+                SendResult = refused.Note;
+                return;
+            }
+
+            notKept = SecureProofNote;
             string txHash = await _wallet.RelaySendAsync(prepared.TxMetadata, _cts.Token);
             await SettleAsync([prepared.TxHash]);
             decimal fee = MoneroRpcClient.AtomicToXmr(prepared.Fee);
@@ -1539,17 +1591,18 @@ public sealed partial class WalletViewModel
     }
 
     /// <summary>Stores the proof key and recipients of each payment in the vault (see <see
-    /// cref="WalletCredentials.Payments"/>) and saves. Returns an empty string when they were saved (or nothing
-    /// well formed needed storing), otherwise the sentence added to the outcome. A payment that could not be saved
-    /// is not kept in memory either, because it would ride along on every later save and make each one fail in a
-    /// full vault. The backend of this session still has its key.</summary>
-    private async Task<string> KeepPaymentsAsync(IReadOnlyList<(string TxId, string TxKey, List<SentDestination> To)> payments)
+    /// cref="WalletCredentials.Payments"/>), marked as needing a check, and saves. Returns whether every payment was
+    /// stored; when not, the note says why nothing was sent, and the caller broadcasts nothing (fail closed), because
+    /// the key cannot be computed again and without the mark a lock during the broadcast would leave no warning. A
+    /// payment that could not be saved is not kept in memory either, because it would ride along on every later save
+    /// and make each one fail in a full vault.</summary>
+    private async Task<(bool Kept, string Note)> KeepPaymentsAsync(IReadOnlyList<(string TxId, string TxKey, List<SentDestination> To)> payments)
     {
         var before = new Dictionary<string, SentPayment>(_secrets.Payments, StringComparer.Ordinal);
-        bool any = false;
+        bool all = payments.Count > 0;
         foreach ((string txId, string txKey, List<SentDestination> to) in payments)
         {
-            any |= _secrets.RecordPayment(txId, new SentPayment
+            all &= _secrets.RecordPayment(txId, new SentPayment
             {
                 TxKey = txKey,
                 Destinations = to.Select(d => new SentDestination { Address = d.Address, Amount = d.Amount }).ToList(),
@@ -1557,14 +1610,25 @@ public sealed partial class WalletViewModel
             });
         }
 
-        if (!any || await SaveProfileAsync() is not { } error)
+        if (!all)
         {
-            return any ? SecureProofNote : string.Empty;
+            _secrets.Payments = before;
+            return (false, NotRecordedText);
         }
 
-        _secrets.Payments = before;
-        return " The vault could not store its proof key: copy it from History (open the payment, then Prove this payment) before you lock. " + error;
+        if (await SaveProfileAsync() is { } error)
+        {
+            _secrets.Payments = before;
+            return (false, "Nothing was sent, because the vault could not record this payment. " + error +
+                           " Make room in the vault or fix the problem, then review the payment again.");
+        }
+
+        return (true, string.Empty);
     }
+
+    /// <summary>Said when monero-wallet-rpc gave no valid transaction ID or proof key for a payment.</summary>
+    internal const string NotRecordedText =
+        "Nothing was sent, because monero-wallet-rpc gave no valid proof key for this payment, so the vault could not record it. Review the payment again.";
 
     private void ClearSendForm()
     {
@@ -1600,10 +1664,17 @@ public sealed partial class WalletViewModel
         try
         {
             // Every transaction of the send-all, with its key and what it pays, is stored before the first one
-            // is broadcast.
-            notKept = await KeepPaymentsAsync(sweep.TxHashList.Select((txid, i) => (txid,
-                i < sweep.TxKeyList.Count ? sweep.TxKeyList[i] : string.Empty,
-                new List<SentDestination> { new() { Address = destination, Amount = i < sweep.AmountList.Count ? sweep.AmountList[i] : 0 } })).ToList());
+            // is broadcast. Without that record nothing is broadcast.
+            if (await KeepPaymentsAsync(sweep.TxHashList.Select((txid, i) => (txid,
+                    i < sweep.TxKeyList.Count ? sweep.TxKeyList[i] : string.Empty,
+                    new List<SentDestination> { new() { Address = destination, Amount = i < sweep.AmountList.Count ? sweep.AmountList[i] : 0 } })).ToList())
+                is { Kept: false } refused)
+            {
+                SendResult = refused.Note;
+                return;
+            }
+
+            notKept = SecureProofNote;
             for (int i = 0; i < sweep.TxMetadataList.Count; i++)
             {
                 string txHash = await _wallet.RelaySendAsync(sweep.TxMetadataList[i], _cts.Token);

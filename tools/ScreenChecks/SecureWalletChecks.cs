@@ -709,6 +709,7 @@ internal static partial class Program
                 var address = new AddressRow(0, 1, SampleAddress('7', 5), string.Empty, used: false) { LabelDraft = "Shop" };
                 secure.Addresses.Add(address);
                 Run(secure.SaveLabelCommand.ExecuteAsync(address));
+                secure.IsSynced = true; // History is complete, so one press records the check
                 Run(secure.DismissSendResultCommand.ExecuteAsync(null));
                 profile.Switch(parent.Id);
                 profile.Switch(wallet.Id);

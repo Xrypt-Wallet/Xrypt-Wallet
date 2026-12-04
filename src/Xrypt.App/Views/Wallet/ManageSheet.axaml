@@ -377,8 +377,8 @@
                         <Border Classes="callout danger" Padding="16,14">
                             <StackPanel Spacing="9">
                                 <TextBlock Text="REMOVE THIS WALLET" Classes="eyebrow" Foreground="{DynamicResource DangerBrush}"/>
-                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextOnDanger}"
-                                           Text="The wallet is taken out of this vault. Its funds remain on the blockchain, but you can only reach them again with the seed written down. The last wallet in a vault cannot be removed."/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="Manage.RemoveWarning"
+                                           Text="{Binding RemoveWarning}"/>
                                 <Grid ColumnDefinitions="*,8,*,8,Auto">
                                     <TextBox MaxLength="40" PlaceholderText="Type the name of the wallet" AutomationProperties.AutomationId="Manage.RemoveName"
                                              AutomationProperties.Name="Wallet name, as confirmation" Text="{Binding RemoveConfirmName}"/>

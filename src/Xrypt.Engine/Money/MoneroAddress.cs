@@ -88,10 +88,34 @@ public static class MoneroAddress
     /// <summary>
     /// Returns true when an address placed on the clipboard has since been replaced by a different address. That is
     /// the signature of clipboard-swapping malware, which substitutes its own address the moment one is copied so the
-    /// payer pastes the wrong one. Anything that is not an address (text, an image) does not count as a swap.
+    /// payer pastes the wrong one. Anything that is not an address (text, an image) does not count as a swap. What is on
+    /// the clipboard now is read leniently (<see cref="AddressForSwapTest"/>), so a link the strict parser refuses but
+    /// another wallet would pay still counts.
     /// </summary>
     public static bool IsSwap(string? copied, string? now) =>
-        AddressIn(copied) is { } before && AddressIn(now) is { } after && !string.Equals(before, after, StringComparison.Ordinal);
+        AddressIn(copied) is { } before && AddressForSwapTest(now) is { } after && !string.Equals(before, after, StringComparison.Ordinal);
+
+    /// <summary>Returns the address that <paramref name="text"/> carries for the swap test: a bare address, or the
+    /// address part of anything shaped like a monero: link (after the scheme and an optional "//", up to the first '?'
+    /// or '#'), even a link that <see cref="MoneroUri.TryParse"/> refuses, such as one with a payment ID or a repeated
+    /// parameter. Paying still uses the strict parser.</summary>
+    public static string? AddressForSwapTest(string? text)
+    {
+        string candidate = (text ?? string.Empty).Trim();
+        if (MoneroUri.IsUri(candidate))
+        {
+            string rest = candidate[(candidate.IndexOf(':', StringComparison.Ordinal) + 1)..];
+            if (rest.StartsWith("//", StringComparison.Ordinal))
+            {
+                rest = rest[2..];
+            }
+
+            int end = rest.IndexOfAny(['?', '#']);
+            candidate = (end >= 0 ? rest[..end] : rest).Trim();
+        }
+
+        return LooksLikeAny(candidate) ? candidate : null;
+    }
 
     /// <summary>The number of characters at each end that <see cref="IsLookalike"/> compares, matching what people check by eye.</summary>
     public const int LookalikeEnds = 3;

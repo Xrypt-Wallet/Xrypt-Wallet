@@ -92,24 +92,39 @@ public sealed partial class WalletViewModel
         {
             (ulong received, ulong confirmations, bool inPool) =
                 await _wallet.CheckTxKeyAsync(VerifyTxId, VerifyTxKey, VerifyAddress, _cts.Token);
-
-            if (received == 0)
-            {
-                VerifyOk = false;
-                VerifyResult = "This transaction pays nothing to that address.";
-            }
-            else
-            {
-                VerifyOk = true;
-                string status = inPool ? "in the mempool, not confirmed yet" : confirmations == 1 ? "1 confirmation" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{confirmations:N0} confirmations");
-                VerifyResult = $"Confirmed: that address received {XmrAmount.Format(received)} XMR, {status}.";
-            }
+            (VerifyOk, VerifyResult) = DescribeVerifiedPayment(received, confirmations, inPool);
         }
         catch (Exception ex)
         {
             VerifyOk = false;
             VerifyResult = "The payment could not be checked: " + Friendly(ex);
         }
+    }
+
+    /// <summary>The confirmations after which a checked payment shows as confirmed, in the success style: the depth at
+    /// which Monero lets outputs be spent.</summary>
+    internal const ulong VerifiedDepth = 10;
+
+    /// <summary>Words the result of a payment check. Only a mined payment with <see cref="VerifiedDepth"/> confirmations
+    /// reads as confirmed; one in the mempool, which can still be dropped, or with fewer confirmations, says so first
+    /// and is not shown as a success.</summary>
+    internal static (bool Ok, string Text) DescribeVerifiedPayment(ulong received, ulong confirmations, bool inPool)
+    {
+        if (received == 0)
+        {
+            return (false, "This transaction pays nothing to that address.");
+        }
+
+        string amount = XmrAmount.Format(received);
+        if (inPool || confirmations == 0)
+        {
+            return (false, $"Not confirmed yet: the key matches and the transaction pays {amount} XMR to that address, but it is in the mempool and can still be dropped.");
+        }
+
+        string count = confirmations == 1 ? "1 confirmation" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{confirmations:N0} confirmations");
+        return confirmations < VerifiedDepth
+            ? (false, $"Not confirmed enough yet: the key matches and that address received {amount} XMR, {count}. Wait for {VerifiedDepth} confirmations before relying on it.")
+            : (true, $"Confirmed: that address received {amount} XMR, {count}.");
     }
 
     [RelayCommand]
@@ -319,7 +334,7 @@ public sealed partial class WalletViewModel
             CheckReserveResult = !good
                 ? "Invalid: the proof does not match this address and message."
                 : spent == 0m
-                    ? $"Valid: that wallet holds {XmrAmount.Format(total)} XMR, all of it unspent."
+                    ? $"Valid: that wallet holds at least {XmrAmount.Format(total)} XMR, all of it unspent."
                     : $"The proof is valid, but {XmrAmount.Format(spent)} of the {XmrAmount.Format(total)} XMR it covers was spent after it was made.";
         }
         catch (Exception ex)

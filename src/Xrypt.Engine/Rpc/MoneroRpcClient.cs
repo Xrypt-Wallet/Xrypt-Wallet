@@ -727,6 +727,14 @@ public sealed class TransferEntry
     [JsonPropertyName("confirmations")] public ulong Confirmations { get; set; }
     [JsonPropertyName("double_spend_seen")] public bool DoubleSpendSeen { get; set; }
 
+    /// <summary>Gets whether wallet-rpc counts the transfer as not yet spendable: the usual confirmations, or a later
+    /// unlock time that its sender set.</summary>
+    [JsonPropertyName("locked")] public bool Locked { get; set; }
+
+    /// <summary>Gets the unlock time its sender set: a block height below 500,000,000, otherwise a Unix time; 0 for
+    /// none.</summary>
+    [JsonPropertyName("unlock_time")] public ulong UnlockTime { get; set; }
+
     /// <summary>Gets the local date and time for display, or an empty string when there is no timestamp or it is out of range.</summary>
     [JsonIgnore]
     public string Date => Timestamp is 0 or > 253_402_300_799UL

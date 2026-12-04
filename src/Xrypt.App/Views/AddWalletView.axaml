@@ -401,6 +401,9 @@
                         <TextBlock Text="Is this the right wallet?" Classes="h2"/>
                         <TextBlock Classes="muted" TextWrapping="Wrap"
                                    Text="What you typed opens the wallet with this main address. Compare it with your records: a wrong seed or passphrase opens a real but different wallet, an empty one, and only you can tell."/>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Confirm.NoChecksum"
+                                   IsVisible="{Binding ConfirmSeedHasNoChecksum}"
+                                   Text="This seed has no checksum word, so a mistyped word cannot be noticed: compare the address with your wallet carefully."/>
                     </StackPanel>
                     <Border Classes="inset" Padding="14,12">
                         <StackPanel Spacing="5">

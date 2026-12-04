@@ -397,7 +397,13 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         }
 
         string content = CreateWalletViewModel.BackupText(_mnemonic, _generatedHeight, Network, needsPassphrase: NewPassphrase.Length > 0);
-        if (await SaveBackupHandler(content, SeedBackupFile.SuggestedName(DateTime.Now)))
+        bool? saved = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, content);
+        if (saved is null)
+        {
+            Error = string.Empty; // shows a closed callout again when the same text returns
+            Error = CreateWalletViewModel.BackupNotSavedText;
+        }
+        else if (saved.Value)
         {
             SeedBackedUp = true;
             BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";
@@ -442,6 +448,10 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     /// sheet.</summary>
     [ObservableProperty] private bool _showConfirm;
     [ObservableProperty] private string _confirmAddress = string.Empty;
+
+    /// <summary>Gets whether the imported seed on the address sheet has 24 or 12 words, which carry no checksum word, so
+    /// comparing the address is the only check of a mistyped word.</summary>
+    [ObservableProperty] private bool _confirmSeedHasNoChecksum;
     private WalletCredentials? _pending;
 
     [RelayCommand]
@@ -555,6 +565,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             wallet.Address = address;
             _pending = wallet;
             ConfirmAddress = address;
+            ConfirmSeedHasNoChecksum = wallet.Kind == WalletKind.Seed && CreateWalletViewModel.SeedWordCount(wallet.Mnemonic) != 25;
             ShowConfirm = true;
         }
         catch (FileNotFoundException)

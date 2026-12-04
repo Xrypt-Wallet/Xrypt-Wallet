@@ -23,7 +23,24 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>Gets or sets whether the wallet locks when Windows locks the session or goes to
     /// sleep (Windows only).</summary>
-    [ObservableProperty] private bool _lockWhenSystemLocks;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LockWhenSystemLocksShown))]
+    private bool _lockWhenSystemLocks;
+
+    /// <summary>Gets or sets the switch as shown: on only where the setting can work, so a system that never reports a
+    /// lock or a sleep (Linux, macOS) does not show a disabled switch in the on position. The saved setting itself is
+    /// left as it is.</summary>
+    public bool LockWhenSystemLocksShown
+    {
+        get => SystemLockSupported && LockWhenSystemLocks;
+        set
+        {
+            if (SystemLockSupported)
+            {
+                LockWhenSystemLocks = value;
+            }
+        }
+    }
 
     /// <summary>Gets whether the switch works: unless Windows refused both registrations, it still locks for the one
     /// that works.</summary>
@@ -31,9 +48,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>Gets what Windows refused (to report session locks, sleep, or both), or an empty string; shown below
     /// the setting.</summary>
-    public static bool SystemLockFailed => ScreenLockMonitor.Failed;
+    public static bool SystemLockFailed => ScreenLockMonitor.Failed || !OperatingSystem.IsWindows();
 
-    public static string SystemLockProblem => ScreenLockMonitor.Problem ?? string.Empty;
+    public static string SystemLockProblem => !OperatingSystem.IsWindows() ? NotWindowsLockText : ScreenLockMonitor.Problem ?? string.Empty;
+
+    /// <summary>Shown below the setting on systems other than Windows, where nothing reports a lock or a sleep.</summary>
+    internal const string NotWindowsLockText = "Windows only. On this system Xrypt locks only after the idle time set above.";
 
     /// <summary>Gets or sets the appearance: 0 dark (the default), 1 light, 2 as set in the operating
     /// system, 3 Monero (black and orange).</summary>
@@ -740,7 +760,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
             else
             {
                 ChangePasswordOk = false;
-                ChangePasswordResult = WrongPasswords.Refusal("Wrong password.", changed);
+                ChangePasswordResult = _profile is not null
+                    ? WrongPasswords.Refusal("Wrong password.", changed)
+                    : WrongPasswords.SharedCountRefusal("Wrong password.", changed); // the lock screen's count, told as the gate tells it
             }
         }
         catch (ArgumentException ex)

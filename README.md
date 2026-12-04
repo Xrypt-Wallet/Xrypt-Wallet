@@ -104,7 +104,7 @@ address.
 | Clipboard hijackers | For four seconds after an address or payment link is copied, Xrypt watches the clipboard. An address put in its place is cleared, and a warning stays until it is dismissed. Copies stay out of the Windows clipboard history and cloud clipboard and are cleared after 30 seconds. |
 | Address poisoning and lookalikes | Send and the confirmation call out an address that begins and ends like a contact's, one of the wallet's own, or one paid before, without being it. |
 | Screen capture, Recall, screen sharing | With [Enhanced Security](#enhanced-security) on, the window is left out of screenshots, recordings, Windows Recall and screen sharing. |
-| Hidden-VNC remote control | With Enhanced Security on, only input that Windows reports as coming from a device acts. Injected keys and clicks and faked window messages are dropped, and Xrypt refuses to start on a hidden desktop. In every mode, no key press sends a payment, because *Send now* takes a click. |
+| Hidden-VNC remote control | With Enhanced Security on, only input that Windows reports as coming from a device acts in Xrypt's window. Injected keys and clicks and faked window messages are dropped (Windows' own file dialogs are separate windows and take them), and Xrypt refuses to start on a hidden desktop. In every mode, no key press sends a payment, because *Send now* takes a click. |
 | Programs that read the window or its memory | With Enhanced Security on, the window answers no UI Automation requests, and other programs of your account cannot open Xrypt or its monero-wallet-rpc to read their memory. |
 | A fake or tampered monero-wallet-rpc or tor | *Download & install* checks the release's signature against a key pinned in the program (binaryFate's for Monero, the Tor Browser Developers' for Tor) and the download against its signed SHA-256, or installs nothing. Before every start, an installed copy must still match the hashes recorded at install. The backend is only ever started from a full path. |
 | An impostor on the wallet's port | monero-wallet-rpc listens on 127.0.0.1 only, on a random port, behind per-session credentials that never appear on a command line. Every call first checks that the port is still held by the process the program started, so no seed goes anywhere else. Web pages (cross-site requests, DNS rebinding) are refused. |
@@ -340,14 +340,16 @@ older payment, open it in History and choose *Prove this payment*, or use *Fetch
 The vault keeps the key of each payment sent, so this works after a lock too (a wallet keeps its last 300
 payments). The transaction key proves that one payment and cannot spend anything. Never share the seed or the spend
 key. To check someone else's payment, enter their transaction id, transaction key and the address that was paid,
-and the wallet reports how much that address received and how many confirmations it has.
+and the wallet reports how much that address received and how many confirmations it has. It reads as confirmed
+only from 10 confirmations; a payment still in the mempool can be dropped and is reported as not confirmed yet.
 
 Tools also offers the following.
 
 - Sign a message with the main address (which proves control of it and moves nothing), and check someone else's
   signed message.
 - Prove a balance with a reserve proof (at least an amount, or everything in the account except frozen coins), and
-  check someone else's. Whoever checks it learns the total proven.
+  check someone else's. Whoever checks it learns the total proven, the transactions that paid those coins and
+  their key images.
 - Check spent outputs again, if a misbehaving node left the balance wrong.
 
 <p align="center"><img src="docs/screenshots/wallet-tools.png" width="60%" alt="Tools for proving and checking payments and signing messages" /></p>

@@ -108,6 +108,7 @@ internal static partial class Program
                     bool warnedFirst = warned.Contains("hides each payment this wallet received before that block", StringComparison.Ordinal)
                                        && vm.RestoreHeightNoticeIsWarning && restarts == 0 && wallet.RestoreHeight == start;
                     string passwordBefore = wallet.EphemeralWalletPassword;
+                    vm.NowForCheck = () => DateTimeOffset.UtcNow + WalletViewModel.RaiseConfirmDelay; // read the warning first
                     bool raised = Says(raiseTo).StartsWith("The restore height is now", StringComparison.Ordinal) && wallet.RestoreHeight == start + 2_000
                                   && restarts == 1 && wallet.EphemeralWalletPassword != passwordBefore && !vm.EditingRestoreHeight
                                   && InfoText(window, "Manage.Info.RestoreHeight") == (start + 2_000).ToString("N0", inv);

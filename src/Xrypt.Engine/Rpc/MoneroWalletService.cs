@@ -1009,7 +1009,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             }
         }
 
-        Log.WarnOnce("auto-refresh-resume", "The wallet refresh was not turned back on after a payment was built. Refresh on the wallet screen syncs it.");
+        Log.WarnOnce("auto-refresh-resume", "The wallet refresh was not turned back on. Refresh on the wallet screen syncs it.");
     }
 
     // Choosing the coins a payment spends.
@@ -1223,7 +1223,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Log.WarnOnce("coin-choice-thaw", "A coin held back for a payment is still frozen. The next refresh thaws it.");
+                Log.WarnOnce("coin-choice-thaw", "A coin frozen for a moment is still frozen. The next refresh thaws it.");
                 if (BackendGone())
                 {
                     return; // the freezes ended with the backend

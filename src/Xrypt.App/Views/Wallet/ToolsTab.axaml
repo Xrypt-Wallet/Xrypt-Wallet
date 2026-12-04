@@ -130,13 +130,16 @@
                             <TextBlock Text="Prove your balance" Classes="h2" VerticalAlignment="Center"/>
                         </StackPanel>
                         <c:HelpNote InfoId="Tools.Reserve.Info" Title="reserve proofs" Summary="Shows that this account holds at least some amount."
-                                    Detail="A reserve proof shows that this account holds at least some amount. Leave the amount empty to prove the whole account apart from frozen coins. The checker learns the total, not your history."/>
+                                    Detail="A reserve proof shows that this account holds at least some amount. Leave the amount empty to prove the whole account apart from frozen coins. The checker learns the total, the transactions that paid the proven coins and their key images, so it can recognize when they are spent."/>
                         <Grid ColumnDefinitions="150,10,*">
                             <TextBox Grid.Column="0" Classes="mono" PlaceholderText="Amount (optional)" AutomationProperties.AutomationId="Tools.ReserveAmount"
                                      AutomationProperties.Name="Amount to prove" Text="{Binding ReserveAmountText}"/>
                             <TextBox Grid.Column="2" PlaceholderText="Message (for example who asked, and when)" AutomationProperties.AutomationId="Tools.ReserveMessage"
                                      AutomationProperties.Name="Proof message" Text="{Binding ReserveMessage}"/>
                         </Grid>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Tools.ReserveWholeAccount"
+                                   IsVisible="{Binding ReserveAmountText, Converter={x:Static StringConverters.IsNullOrEmpty}}"
+                                   Text="With no amount the proof covers every coin of this account apart from frozen ones, and shows the checker the transactions that paid them."/>
                         <Button HorizontalAlignment="Left" Classes="accent" AutomationProperties.AutomationId="Tools.CreateReserve" AutomationProperties.Name="Create proof" Command="{Binding CreateReserveProofCommand}" IsEnabled="{Binding CanSpend}">
                             <TextBlock Text="Create proof"/>
                         </Button>

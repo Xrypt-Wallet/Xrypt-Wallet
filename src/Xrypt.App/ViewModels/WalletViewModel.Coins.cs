@@ -388,7 +388,7 @@ public sealed partial class WalletViewModel
                 _secrets.FrozenKeyImages.Add(keyImage);
             }
 
-            try { await _wallet.SetFrozenAsync(keyImage, !freeze, _cts.Token); } catch (Exception ex) { Log.WarnOnce("coin-revert", "Coin freeze revert failed: " + ex.GetType().Name); }
+            try { await _wallet.SetFrozenAsync(keyImage, !freeze, _cts.Token); } catch (Exception ex) { Log.WarnOnce("coin-revert", "A coin state could not be restored: " + ex.GetType().Name); }
             CoinsNotice = error;
             return;
         }
