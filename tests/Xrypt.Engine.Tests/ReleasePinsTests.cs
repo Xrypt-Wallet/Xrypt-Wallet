@@ -114,6 +114,20 @@ public class ReleasePinsTests
     }
 
     [Fact]
+    public void TheVersionIsTheSameEverywhereItIsWritten()
+    {
+        // A release writes its version by hand in four files, so one left behind fails here.
+        string project = Read("src", "Xrypt.App", "Xrypt.App.csproj");
+        string release = Regex.Match(project, "<ReleaseVersion>([^<]*)</ReleaseVersion>").Groups[1].Value;
+        Assert.Matches(@"^\d+\.\d+\.\d+$", release);
+        Assert.Contains($"<Version>{release}</Version>", project, StringComparison.Ordinal);
+        Assert.Contains($"<FileVersion>{release}.0</FileVersion>", project, StringComparison.Ordinal);
+        Assert.Contains($"<Version>{release}</Version>", Read("Directory.Build.props"), StringComparison.Ordinal);
+        Assert.Contains($"<assemblyIdentity version=\"{release}.0\" name=\"Xrypt.App\" />", Read("src", "Xrypt.App", "app.manifest"), StringComparison.Ordinal);
+        Assert.Contains($"\n## {release}\n", Read("CHANGELOG.md").Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheMsiAsksARunningCopyToCloseAndNeverKillsIt()
     {
         string wxs = Read("installer", "Xrypt.wxs");

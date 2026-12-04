@@ -3,6 +3,39 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.0.2
+
+Still a beta and unaudited.
+
+### Added
+- A Monero theme in Settings, Appearance: the dark theme on a black ground, in Monero orange. The backdrop's dots,
+  the accent, the glow and the mark turn orange, warnings turn yellow so they stay apart from it, and danger stays
+  red. The dark theme is unchanged.
+
+### Updated
+- .NET 10.0.15 (from 10.0.12), with the fixes of the .NET security releases 10.0.13 to 10.0.15 (October and
+  November 2026). A release carries its own .NET runtime, so these fixes reach Xrypt only through a new release. The
+  SDK in `global.json` is 10.0.404, and the pins in `tools/runtime-packs.sha512` match the hashes nuget.org
+  publishes.
+
+### Build
+- `build.sh`, `build.ps1`, `publish-linux.sh` and `publish-windows.ps1` were reworked. They name the .NET SDK that
+  `global.json` needs when it is missing, and the publish scripts build what the release workflow builds. The
+  publish scripts also check the runtime packs against their pins, put the documents beside the program, and put
+  back the lock files that a publish restore changes. CI now runs both publish scripts.
+- `tools/runtime-packs.sh` checks the packs of the version the SDK publishes with, so packs that an older SDK left
+  in a shared NuGet cache no longer fail it.
+- `Xrypt.sln` groups its projects into src, tests and tools.
+
+### Documentation
+- SETUP-MONERO-RPC.md: the archives come from downloads.getmonero.org. Monero's GitHub releases link to them and
+  list their hashes but do not host them. `hashes.txt` is checked as Monero's own guide does it, against
+  binaryFate's key fingerprint, and the Settings sections are named as the program names them.
+- STAGENET-TESTING.md: points to SETUP-MONERO-RPC.md for checking the archive, and names the Settings sections as the
+  program does.
+- THIRD-PARTY-NOTICES.md: the notices of the .NET 10.0.15 runtime. The texts of the runtime's notices and of the
+  SkiaSharp and HarfBuzzSharp notices are now exactly as their packages ship them (some blank lines were missing).
+
 ## 1.0.1
 
 A fix release, still a beta and unaudited.
