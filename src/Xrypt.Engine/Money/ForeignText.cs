@@ -85,6 +85,57 @@ public static class ForeignText
         return output.ToString(0, cutAt).TrimEnd() + "...";
     }
 
+    /// <summary>
+    /// Returns a file path from outside the program for a warning about where something leads. Unlike
+    /// <see cref="Clean"/>, nothing is removed without a mark: each hidden character, and each whitespace character
+    /// other than a plain space, is shown as [U+XXXX], so a path that differs from another only by an invisible
+    /// character does not look the same. A result longer than <paramref name="maxLength"/> UTF-16 units is cut in the
+    /// middle, never inside a surrogate pair, so the end of the path (the file name) stays visible.
+    /// </summary>
+    public static string ShowPath(string? text, int maxLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxLength, 12);
+        var output = new StringBuilder();
+        ReadOnlySpan<char> remaining = text;
+        while (!remaining.IsEmpty)
+        {
+            OperationStatus status = Rune.DecodeFromUtf16(remaining, out Rune rune, out int consumed);
+            if (status != OperationStatus.Done)
+            {
+                output.Append(CultureInfo.InvariantCulture, $"[U+{(int)remaining[0]:X4}]"); // lone surrogate
+            }
+            else if (IsHidden(rune) || (Rune.IsWhiteSpace(rune) && rune.Value != ' '))
+            {
+                output.Append(CultureInfo.InvariantCulture, $"[U+{rune.Value:X4}]");
+            }
+            else
+            {
+                output.Append(rune.ToString());
+            }
+
+            remaining = remaining[consumed..];
+        }
+
+        if (output.Length <= maxLength)
+        {
+            return output.ToString();
+        }
+
+        int head = (maxLength - 3) / 3;
+        if (char.IsLowSurrogate(output[head]))
+        {
+            head--; // the pair stays together
+        }
+
+        int tailStart = output.Length - (maxLength - 3 - head);
+        if (char.IsLowSurrogate(output[tailStart]))
+        {
+            tailStart++;
+        }
+
+        return output.ToString(0, head) + "..." + output.ToString(tailStart, output.Length - tailStart);
+    }
+
     private static bool IsHidden(Rune rune) =>
         Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
             or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator

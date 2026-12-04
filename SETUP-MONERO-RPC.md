@@ -41,18 +41,22 @@ Monero's step-by-step guides:
 - Windows, for beginners: <https://www.getmonero.org/resources/user-guides/verification-windows-beginner.html>
 - Command line, all platforms: <https://www.getmonero.org/resources/user-guides/verification-allos-advanced.html>
 
-The short version:
+The short version, with the key from
+<https://raw.githubusercontent.com/monero-project/monero/master/utils/gpg_keys/binaryfate.asc>:
 
 ```bash
-gpg --import binaryfate.asc
-gpg --keyid-format long --with-fingerprint binaryfate.asc   # must show the fingerprint above
-gpg --verify hashes.txt                                     # must report "Good signature" from binaryFate
+gpg --keyid-format long --with-fingerprint binaryfate.asc   # check first: must show the fingerprint above, or stop
+gpg --import binaryfate.asc                                 # only after the fingerprint matched
+gpg --verify hashes.txt                                     # must report "Good signature" from binaryFate, and its
+                                                            # "using RSA key" or "Primary key fingerprint" line must
+                                                            # be 81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92
 # then confirm that the archive's hash is the one listed in hashes.txt:
 #   Windows PowerShell:  Get-FileHash .\monero-win-x64-v*.zip -Algorithm SHA256
 #   Linux and macOS:     shasum -a 256 monero-*-v*.tar.bz2
 ```
 
-Continue only if the signature is good, the fingerprint matches, and the archive's hash appears in `hashes.txt`.
+Continue only if the fingerprint matches before the import, the signature is good and was made by that key (a
+"Good signature" from another key with the same name means stop), and the archive's hash appears in `hashes.txt`.
 
 ## 3. Extract it and point Xrypt at it
 
@@ -63,7 +67,9 @@ computer can write to. Xrypt refuses a program in a folder that other accounts c
 
 In Xrypt, open Settings, Backend, and paste the full path to `monero-wallet-rpc` (`monero-wallet-rpc.exe` on Windows)
 into Wallet backend, or leave the field empty when the program is on your PATH. Press Test, which reports the version,
-then Save changes. Xrypt records the file's SHA-256 when its path is saved, and from then on it starts only that exact
+then Save changes. A copy you bring is not held to a minimum version, but the in-program Download & install refuses
+a release older than 0.18.5.1 (`WalletRpcInstaller.MinimumVersion`), so use at least that one. Xrypt records the
+file's SHA-256 when its path is saved, and from then on it starts only that exact
 file. After you replace the file yourself (an update, for example), enter its full path in Settings again and save with
 your password.
 
@@ -94,8 +100,8 @@ Before using mainnet:
 
 - Complete the whole flow on stagenet at least once (receive, send, restart, restore).
 - Keep an independent written backup of every seed generated.
-- Start with a small amount you can afford to lose.
-- Have the program professionally audited before it holds meaningful funds (see [SECURITY.md](SECURITY.md)).
+- Xrypt is an unaudited beta: use it on mainnet only with an amount you can afford to lose, after a full run on
+  stagenet, until it has had an independent audit (see [SECURITY.md](SECURITY.md#before-you-trust-it-with-real-funds)).
 
 A remote node is convenient, but its operator sees your IP address and when your transactions are sent. For privacy
 on mainnet, run your own node, or reach nodes over Tor (see [SECURITY.md](SECURITY.md#choosing-a-node)).

@@ -617,7 +617,8 @@ public static class CompanionErrors
     /// to check), and the request changed nothing.</summary>
     public const string Busy = "busy";
 
-    /// <summary>The wallet on screen is watch-only and cannot pay.</summary>
+    /// <summary>Never sent: a watch-only wallet gets <see cref="Busy"/>, so the reply does not tell it from a payment
+    /// under confirmation. Kept so that a reply from an older version still passes the host's check.</summary>
     public const string WatchOnly = "watch-only";
 
     /// <summary>Too many requests of this type arrived in a short time.</summary>

@@ -16,7 +16,7 @@ namespace Xrypt.Engine.Tests.Tor;
 /// folder. Every failure must leave nothing installed.
 /// </summary>
 [Collection(PinPolicyCollection.Name)]
-public sealed class TorInstallerTests : IDisposable
+public sealed partial class TorInstallerTests : IDisposable
 {
     private const string Version = "15.0.30";
     private const string Platform = "linux-x86_64";

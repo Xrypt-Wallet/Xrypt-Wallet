@@ -73,6 +73,10 @@ internal static class Program
             return RemoveRegistrations();
         }
 
+        // The integrity check's reference is this program's file as read now, before settings and the window load,
+        // so the time in which a swapped file could become the reference is as short as it can be.
+        ViewModels.MainWindowViewModel.FingerprintOwnBinary();
+
         // Loading the settings reports whether the file was damaged (the next save clears that
         // state).
         AppSettings settings = AppServices.Instance.Settings;

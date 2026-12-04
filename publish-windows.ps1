@@ -5,10 +5,12 @@
 #
 # Needs the .NET SDK named in global.json, and Git for Windows, whose bash and openssl run tools/runtime-packs.sh.
 #
-# Two checks guard what goes into the executable:
-#   - the restore is locked, so every NuGet package is the one in the committed packages.lock.json files;
+# Three checks guard what goes into the executable:
+#   - the restore before publishing is locked, so every NuGet package is the one in the committed packages.lock.json
+#     files (the publish restore itself is not locked, and reuses what that restore put in the cache);
 #   - the .NET runtime packs that the publish downloads, which no lock file can describe, must match the hashes in
-#     tools\runtime-packs.sha512.
+#     tools\runtime-packs.sha512;
+#   - the publish restore may add only the single-file analyzer tasks to the lock files, nothing else.
 # The publish restore writes entries into the lock files of src\Xrypt.App and src\Xrypt.Engine that are not
 # committed. The script puts those files back when it ends, whether it succeeded or not.
 #
@@ -68,6 +70,10 @@ try {
     Write-Host "==> Checking the runtime packs against tools\runtime-packs.sha512"
     & $bash tools/runtime-packs.sh check
     if ($LASTEXITCODE -ne 0) { throw "A runtime pack in the NuGet cache is not the pinned one (see above). Do not use this build." }
+
+    Write-Host "==> Checking what the publish restore added to the lock files"
+    & $bash tools/runtime-packs.sh locks $backup
+    if ($LASTEXITCODE -ne 0) { throw "The publish restore added a package to a lock file (see above). Do not use this build." }
 }
 finally {
     foreach ($f in $locks) { Copy-Item (Join-Path $backup $f) $f -Force }

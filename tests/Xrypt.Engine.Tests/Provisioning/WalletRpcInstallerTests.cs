@@ -15,7 +15,7 @@ namespace Xrypt.Engine.Tests.Provisioning;
 /// must leave nothing installed and no download behind.
 /// </summary>
 [Collection(PinPolicyCollection.Name)]
-public sealed class WalletRpcInstallerTests : IDisposable
+public sealed partial class WalletRpcInstallerTests : IDisposable
 {
     private const string Version = "0.18.9.9";
     private static readonly byte[] RpcBytes = Encoding.ASCII.GetBytes("#!/bin/sh\necho 'Monero wallet-rpc test build'\n");

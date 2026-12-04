@@ -39,6 +39,9 @@ jobs:
         run: dotnet run -c Release --no-build --project tools/UnitRunner
       - name: Unit tests (xUnit)
         run: dotnet test tests/Xrypt.Engine.Tests -c Release --no-build
+      - name: Location tests that need root (a folder owned by another account)
+        if: matrix.os == 'ubuntu-24.04'
+        run: sudo -E env "PATH=$PATH" dotnet run -c Release --no-build --project tools/UnitRunner -- ReleaseVerifierAncestorTests
       # The publish scripts check the runtime packs a release would embed against tools/runtime-packs.sha512, and
       # put back the lock files that the publish restore writes to.
       - name: publish-linux.sh publishes, the runtime packs match their pins, and the lock files stay as committed
@@ -62,11 +65,36 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json # the exact SDK, so the runtime packs it brings are fixed too
-      - name: Install Monero from the Ubuntu archive
+      # The official CLI rather than Ubuntu's older package, so the tests run the release the in-app installer
+      # would install, checked the way e2e-windows.yml checks its download.
+      - name: monero-wallet-rpc and monerod (official CLI, checked against binaryFate's signed hashes.txt)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends monero
-          monero-wallet-rpc --version
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o hashes.txt https://www.getmonero.org/downloads/hashes.txt
+          curl -fsSL --retry 3 -o binaryfate.asc https://raw.githubusercontent.com/monero-project/monero/master/utils/gpg_keys/binaryfate.asc
+          GNUPGHOME="$(mktemp -d)" && export GNUPGHOME
+          gpg --batch --quiet --import binaryfate.asc
+          # Only the signed text is used, and the signer must be binaryFate's key, 81AC 591F E9C4 B65C 5806 AFC3 F0AF 4D46 2A0B DF92.
+          gpg --batch --status-fd 3 --output signed.txt --decrypt hashes.txt 3>status.txt
+          grep -Eq '^\[GNUPG:\] VALIDSIG .*\b81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92\b' status.txt \
+            || { cat status.txt; echo "::error::hashes.txt is not signed by binaryFate's key"; exit 1; }
+          entry=$(grep -oE '\b[0-9a-f]{64}  monero-linux-x64-v[0-9.]+\.tar\.bz2\b' signed.txt | head -n 1 || true)
+          [ -n "$entry" ] || { echo "::error::no Linux x64 CLI entry in the signed hashes"; exit 1; }
+          sha=${entry%% *} && file=${entry##* }
+          echo "Monero CLI: $file"
+          curl -fsSL --retry 3 -o "$file" "https://downloads.getmonero.org/cli/$file"
+          echo "$sha  $file" | sha256sum -c -
+          mkdir monero && tar -xjf "$file" -C monero --strip-components=1
+          "$RUNNER_TEMP/monero/monero-wallet-rpc" --version
+          # The tests must run a release the program itself accepts (WalletRpcInstaller.MinimumVersion).
+          have=$("$RUNNER_TEMP/monero/monero-wallet-rpc" --version | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -n 1 | tr -d v)
+          min=$(sed -n 's/.*MinimumVersion = new(\([0-9]*\), \([0-9]*\), \([0-9]*\), \([0-9]*\)).*/\1.\2.\3.\4/p' "$GITHUB_WORKSPACE/src/Xrypt.Engine/Provisioning/WalletRpcInstaller.cs" | head -n 1)
+          [ -n "$have" ] && [ -n "$min" ] || { echo "::error::could not read the versions (have '$have', minimum '$min')"; exit 1; }
+          if [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -n 1)" != "$min" ]; then
+            echo "::error::monero-wallet-rpc $have is older than the minimum the program accepts ($min)"; exit 1
+          fi
+          echo "$RUNNER_TEMP/monero" >> "$GITHUB_PATH"
       - name: Start a private regtest node (no network, instant mining)
         run: |
           monerod --regtest --offline --fixed-difficulty 1 --data-dir "$RUNNER_TEMP/regtest" \
@@ -76,7 +104,7 @@ jobs:
           echo "monerod did not come up" >&2; exit 1
       - name: Integration tests (RPC auth, artifact containment, funds flow, duress)
         env:
-          XRYPT_WALLET_RPC: /usr/bin/monero-wallet-rpc
+          XRYPT_WALLET_RPC: ${{ runner.temp }}/monero/monero-wallet-rpc
           XRYPT_DAEMON: http://127.0.0.1:18081
           XRYPT_NETWORK: regtest
         run: dotnet test tests/Xrypt.Chain.Tests -c Release --logger "console;verbosity=normal"

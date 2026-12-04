@@ -140,6 +140,7 @@ public sealed class WalletRpcInstaller
         try
         {
             RestrictedFiles.EnsureDirectory(_root);
+            RemoveLeftoverStaging(_root);
             RestrictedFiles.EnsureDirectory(staging);
 
             string archivePath = System.IO.Path.Combine(staging, archive.FileName);
@@ -169,6 +170,13 @@ public sealed class WalletRpcInstaller
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(stagedBinary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            // The staged copy is run below, so its folders get the check a launch makes first: another account that
+            // could rename a folder above it could swap the file between the hash and the run.
+            if (StagedLocationReason(stagedBinary) is { } unsafeReason)
+            {
+                throw new WalletRpcInstallException($"The download was not run and nothing was installed: {unsafeReason} " + UnsafeInstallHelp);
             }
 
             progress?.Report(new InstallProgress(InstallStage.Testing));
@@ -343,11 +351,21 @@ public sealed class WalletRpcInstaller
     /// in an unsafe location, or the user's own copy is not the file that was chosen.</exception>
     public static void EnsureMatchesManifest(string binaryPath, bool checkOwnCopy = true)
     {
-        bool? matches = ManagedRoots.Contains(binaryPath) ? MatchesManifest(binaryPath) : null;
+        bool managed = ManagedRoots.Contains(binaryPath);
+        bool? matches = managed ? MatchesManifest(binaryPath) : null;
         if (matches == false)
         {
             throw new InvalidOperationException(
                 "monero-wallet-rpc no longer matches what Xrypt installed and verified, so it was not started. " +
+                "Reinstall it from Settings.");
+        }
+
+        // A program in the install folder whose install.json is gone is not taken for the user's own copy, which
+        // would be pinned on first use whatever its bytes are now.
+        if (managed && matches is null && checkOwnCopy)
+        {
+            throw new InvalidOperationException(
+                "monero-wallet-rpc in Xrypt's install folder has lost its record of what was installed, so it was not started. " +
                 "Reinstall it from Settings.");
         }
 
@@ -362,6 +380,51 @@ public sealed class WalletRpcInstaller
         {
             // The user's own copy must match the hash chosen in Settings when the host app set up a policy.
             ReleaseVerifier.EnsureTrusted(binaryPath, "monero-wallet-rpc");
+        }
+    }
+
+    /// <summary>Returns why another account could swap a staged download before it is run, or null. The check follows
+    /// the host's rule for programs it runs (<see cref="BinaryTrustPolicy.RequireSafeLocation"/>), on by default.</summary>
+    internal static string? StagedLocationReason(string stagedBinary) =>
+        (ReleaseVerifier.Policy?.RequireSafeLocation ?? true) ? ReleaseVerifier.UnsafeLocationReason(stagedBinary) : null;
+
+    /// <summary>How old a staging folder must be before a new install removes it: older than any install takes.</summary>
+    private static readonly TimeSpan LeftoverStagingAge = TimeSpan.FromHours(1);
+
+    /// <summary>Removes staging folders that a crashed or killed install left under <paramref name="root"/> (the
+    /// download and the unpacked program), which would otherwise record what was downloaded and when. A folder that
+    /// changed within the last hour may belong to an install still running and is left. Best effort.</summary>
+    internal static void RemoveLeftoverStaging(string root)
+    {
+        try
+        {
+            foreach (string dir in Directory.EnumerateDirectories(root, ".staging-*"))
+            {
+                try
+                {
+                    var info = new DirectoryInfo(dir);
+                    if (DateTime.UtcNow - info.LastWriteTimeUtc < LeftoverStagingAge)
+                    {
+                        continue;
+                    }
+
+                    if (info.LinkTarget is not null)
+                    {
+                        info.Delete(); // the link itself, never what it leads to
+                    }
+                    else
+                    {
+                        info.Delete(recursive: true);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // tried again at the next install
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

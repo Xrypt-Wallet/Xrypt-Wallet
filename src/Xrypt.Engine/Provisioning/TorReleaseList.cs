@@ -115,7 +115,8 @@ public static partial class TorReleaseList
         };
     }
 
-    [GeneratedRegex(@"^\d{1,3}(\.\d{1,3}){1,3}$", RegexOptions.CultureInvariant)]
+    // ASCII digits only, since \d also takes the digits of other scripts, and \z, since $ also matches before a final newline.
+    [GeneratedRegex(@"^[0-9]{1,3}(\.[0-9]{1,3}){1,3}\z", RegexOptions.CultureInvariant)]
     private static partial Regex PlainVersion();
 
     // "<sha256>  <file>" in sha256sum format, where the second space may be "*" for binary mode.

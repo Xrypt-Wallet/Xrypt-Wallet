@@ -138,14 +138,17 @@ A successful reply is `{"v":1,"id":...,"ok":true,...}` with these fields:
   Nothing else, so not the version, the network or whether the wallet is watch-only. The extension still accepts
   replies that carry those fields.
 - `pay`: `"result"`, one of `shown`, `after-unlock` (it waits for the unlock), `waiting` (it opens when Settings
-  closes) or `held` (the Send form is in use, so it waits behind *Open it* in the program).
+  closes, or when you switch from a secure wallet to another) or `held` (the Send form is in use, so it waits behind
+  *Open it* in the program).
 - `receive`: `"address"` and `"network"`.
 - `copy`: nothing more, since the address is on the clipboard.
 
 A `monero:` link hand-off from a second launch of the program is always answered `{"ok":true}`, whatever became of
 the request (locked, a payment being confirmed, a watch-only wallet). The program tells the user the rest, so a
 program sending links cannot read the program's state from the reply. A browser gets the same `busy` refusal for a
-payment being confirmed and for a watch-only wallet.
+payment being confirmed and for a watch-only wallet, so a browser can tell a wallet that can pay from one that
+cannot, but not which of the two refusals it got. A secure wallet on screen is answered like another screen
+(`waiting`).
 
 A refusal is `{"v":1,"id":...,"ok":false,"error":{"code":...,"message":...}}` with one of these codes:
 
@@ -155,12 +158,13 @@ A refusal is `{"v":1,"id":...,"ok":false,"error":{"code":...,"message":...}}` wi
 | `not-running`, `no-vault`, `locked` | The program is not running, has no vault, or is locked. |
 | `not-ready` | The wallet is still starting, or the program is busy. |
 | `busy` | A payment is being confirmed in the program, or another screen covers the wallet. |
-| `watch-only` | The wallet on screen cannot pay. |
 | `too-many` | More than 6 payment requests, 5 new addresses, 10 *show*, 10 *copy*, 3 pairing questions or 60 *status* requests a minute from one sender (Chrome, Firefox, a link). |
 | `failed` | The request failed. |
 | `not-connected` | This browser is not connected in Xrypt's Settings. |
 
-Messages are fixed sentences, so no error text from inside the program reaches the browser.
+Messages are fixed sentences, so no error text from inside the program reaches the browser. The code `watch-only`
+is never sent (a watch-only wallet gets `busy`); the extension and the native host still accept it from older
+versions.
 
 ## Threat model
 
@@ -175,9 +179,11 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
 - **Web pages.** A page cannot talk to the extension. It has no content scripts, no `externally_connectable` and no
   web-accessible resources (so a page cannot even detect it), and its pages forbid network access
   (`connect-src 'none'`). The popup reads the page only when it is opened, taking the page's text and the contents of
-  its form fields, from which it keeps only `monero:` links and Monero addresses. It leaves out what a person cannot
-  see (hidden text, text painted or faded to almost nothing, text clipped away or in a box too small to show it, text
-  off the page, hidden and password fields), names the site it read, and shows the page's own words in quotes.
+  its form fields, from which it keeps only `monero:` links and Monero addresses. It leaves out, as best it can, what
+  a person cannot see (hidden text, text painted or faded to almost nothing, text clipped away almost entirely by a
+  clip-path or a box around it, text off the page, hidden and password fields), names the site it read, and shows the
+  page's own words in quotes. Text cut short by its own box, covered by another element, masked, blurred, very small
+  or the color of its background is still listed.
   Nothing goes to Xrypt until Pay is pressed. Names and descriptions in the list come from the page, so check the
   address itself. A right-click payment names the frame the selection is in, not the page around it.
 - **Other extensions.** The native host answers only the Browser link's id (Chrome checks the origin, Firefox the
@@ -200,7 +206,8 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   your computer can claim any page.
 - **Being repointed.** At every start, and when its window comes back to the front, Xrypt checks that each browser
   connection it made still leads to it, comparing the exact path it wrote and the program file there (SHA-256,
-  against the running program as it started, so a file replaced at the same path is reported too). If another program
+  against the program file as read first thing at start, so a file replaced at the same path later is reported too).
+  If another program
   rewrote one, to stand in for Xrypt and hand the browser its own "receive" address for example, a warning across the
   top of the window names the program it now leads to. A connection that was removed is mentioned once, then
   forgotten. The same applies to `monero:` links. On Windows, a program that takes the channel's name before Xrypt

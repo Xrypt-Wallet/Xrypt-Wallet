@@ -178,7 +178,8 @@ internal static partial class Program
             failed.Add($"frozen coins: stored thaws={stored.ThawsUnlistedCoins}, secure thaws={secure.ThawsUnlistedCoins}, kept=[{string.Join(", ", list)}]");
         }
 
-        // The browser link gets the same reply for a payment to a secure wallet as for one being confirmed.
+        // The browser link gets the same reply for a payment to a secure wallet as while another screen covers the
+        // wallet, which is also what a request for an address hears in both cases (review 103, S4-01).
         AppSettings settings = AppServices.Instance.Settings;
         string vaultPath = AppServices.Instance.VaultPath;
         bool hadVault = File.Exists(vaultPath);
@@ -199,14 +200,15 @@ internal static partial class Program
             var shell = new MainWindowViewModel(new UnlockViewModel());
             ProfileViewModel onScreen = SecureDemoProfile();
             shell.AttachProfile(onScreen);
-            onScreen.Active!.ShowSendConfirm = true;
-            string confirming = Ask(new CompanionHandler(shell, () => { }), request);
-            onScreen.Active!.ShowSendConfirm = false;
+            var otherShell = new MainWindowViewModel(new UnlockViewModel());
+            otherShell.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
+            otherShell.Current = new UnlockViewModel(); // stands in for Settings or another screen over the wallet
+            string covered = Ask(new CompanionHandler(otherShell, () => { }), request);
             OpenSecureForPreview(onScreen);
             string toSecure = Ask(new CompanionHandler(shell, () => { }), request);
-            if (confirming != toSecure || !toSecure.Contains("\"busy\"", StringComparison.Ordinal) || toSecure.Contains("secure", StringComparison.OrdinalIgnoreCase))
+            if (covered != toSecure || !toSecure.Contains("\"waiting\"", StringComparison.Ordinal) || toSecure.Contains("secure", StringComparison.OrdinalIgnoreCase))
             {
-                failed.Add($"the browser link tells a secure wallet apart: '{toSecure}' vs '{confirming}'");
+                failed.Add($"the browser link tells a secure wallet apart: '{toSecure}' vs '{covered}'");
             }
         }
         finally
@@ -571,9 +573,9 @@ internal static partial class Program
             "Secure wallet form: " + string.Join("; ", failed));
     }
 
-    /// <summary>Checks that a secure wallet on screen takes nothing from outside. A payment request is refused, with the
-    /// browser hearing the refusal given for a payment being confirmed, and a request for an address gets the answer the
-    /// browser gets while another screen is open, with no address created.</summary>
+    /// <summary>Checks that a secure wallet on screen takes nothing from outside. A payment request stays out of its form,
+    /// with the browser hearing what it hears while another screen is open, and a request for an address gets the answer
+    /// the browser gets while another screen is open, with no address created.</summary>
     private static void CheckSecureWalletTakesNothingFromOutside()
     {
         string vaultPath = AppServices.Instance.VaultPath;
@@ -597,7 +599,7 @@ internal static partial class Program
             var ask = shell.AddressForCompanionAsync(CompanionCaller.Chrome, string.Empty, "https://shop.example");
             Run(ask);
             CompanionAddress answer = ask.Result;
-            Expect(onScreen && offer == PaymentOffer.SecureWallet && untouched && answer.Address is null && answer.Error?.Code == CompanionErrors.Busy
+            Expect(onScreen && offer == PaymentOffer.Waiting && untouched && answer.Address is null && answer.Error?.Code == CompanionErrors.Busy
                    && secure.Addresses.Count == before && !shell.HasReceiveAsk,
                 "Secure wallet ok: a payment request is refused, the browser receives no address, and no question is asked.",
                 $"Secure wallet and the Browser link: on screen={onScreen}, offer={offer}, form untouched={untouched}, address={answer.Address ?? "(none)"}, error={answer.Error?.Code}, ask={shell.HasReceiveAsk}");

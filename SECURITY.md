@@ -43,9 +43,10 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 
 **Where Xrypt comes from.** The only official source is https://github.com/Xrypt-Wallet/Xrypt-Wallet (releases at
 `/releases`, and the Browser link in its `extension/` folder). The program shows that address in
-Settings, under About, and it is fixed in the code, in both installers and in the program's file properties, so a
-setting or a file cannot change it. A wallet built or repackaged by anyone else can hold code that sends your seed
-away, and no check inside a copy can tell you it is honest, so download only from the address above and check the
+Settings, under About, and it is fixed in the code, in both installers and in the Comments entry of the program's
+version information, which PowerShell shows with `(Get-Item .\Xrypt.exe).VersionInfo.Comments`, so a setting or a
+file cannot change it. A wallet built or repackaged by anyone else can hold code that sends your seed away,
+and no check inside a copy can tell you it is honest, so download only from the address above and check the
 archive against `SHA256SUMS` from the same release page.
 
 ## The vault
@@ -316,9 +317,11 @@ planted wherever the program was started from could be run and handed the seed.
 The in-app installers keep a hash list beside what they install (`install.json`). It covers every file in
 the folder, so a file planted beside the program makes the check fail, and reinstalling removes it. That
 list counts only for a program under the two folders the installers write to (`monero-cli` and `tor` in the
-program's local data folder), and a link there that leads out of the folder does not count either. An
+program's local data folder), and a link below them that leads out of the folder does not count either. An
 `install.json` anywhere else is ignored, because it is not signed and whoever can write the folder could
-have put it there.
+have put it there. A program in those two folders whose `install.json` is missing is not started until it is
+reinstalled from Settings. A download is checked the same way before it is first run, and a staging folder at least
+an hour old, left by an install that crashed, is removed by the next install.
 
 A copy of monero-wallet-rpc or tor that you brought is held to the file you chose instead. The program
 records its SHA-256 when you save its path in Settings (or, for one found on `PATH` or saved without a hash,
@@ -331,15 +334,21 @@ under `C:\` is writable by every account, so keep the Monero tools in a folder o
 `%LOCALAPPDATA%\monero`. A copy in such a folder (`C:\monero`, for example) is refused until you move it and
 choose it again. On Linux and macOS every folder from the one holding the file up to the root must belong to
 root or to you and must not be open to others. A sticky folder that root owns, such as `/tmp`, is accepted
-above it but not as the folder holding the file, and group write counts only on something another account
-owns.
+above it but not as the folder holding the file. Group write is accepted only on something you own whose group
+is your own private group (named after your account, with no other account in it in `/etc/group` or
+`/etc/passwd`), and on Linux only when no access list (`setfacl`) stands behind the group bits. Access lists on
+macOS are not read. On Linux and macOS a network share is a file system the runtime reports as one (NFS, SMB,
+9p and the like); a FUSE mount such as sshfs may not be recognized.
 
 A folder on the way that is a link (a symbolic link, or a junction on Windows) is checked where it leads,
 together with every folder above that place, as well as along the path you typed. The link itself counts as
 well. On Linux and macOS it must belong to root or to you, because whoever owns a link in a sticky folder such
 as `/tmp` can remove it and create it again pointing anywhere. On Windows the access list of the junction or
 link itself is read without following it. When the owner of a file or folder cannot be read (no `stat` in
-`/usr/bin` or `/bin`), the location is refused instead of being taken as safe. The Settings *Test* and *Save*
+`/usr/bin` or `/bin`), the location is refused instead of being taken as safe. On Windows the folders are walked
+from the path as typed: a `subst` drive is checked from its own root, not from the folder it stands for, so keep
+the tools off `subst` drives, and a folder that is a mounted volume is refused when its target cannot be read. The
+Settings *Test* and *Save*
 buttons make the same location check before anything runs the file you typed. A system tor found on `PATH` is
 held to the same rules.
 
@@ -468,8 +477,9 @@ garbage collections.
   reason every key derivation (an unlock, a password check or change, a new vault) ends with the runtime
   returning to the system all the memory it can (a full, compacting collection that releases what is free),
   and so does every lock. The program's own buffers for keys and passwords live where they do not keep that
-  collection from compacting the memory around them. A unit test reads its own process's memory after a
-  derivation and finds no copy of the key. Freed memory that lies between memory still in use can stay.
+  collection from compacting the memory around them. On Linux, a unit test reads its own process's memory
+  after a derivation and finds no copy of the key; no such test runs on Windows or macOS. Freed memory that lies
+  between memory still in use can stay.
 - **What it does not stop.** Code running inside the program's process can unseal whatever the program can.
   Memory paged to disk (swap, the page file, hibernation) holds whatever was in it, apart from the pool when
   its pages are locked, and only full-disk encryption covers that.
@@ -551,6 +561,20 @@ record lost that way cannot be computed again. An open wallet also refuses to sa
 wrote that slot since, and says so.
 
 A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk.
+
+Other traces that show the program was used, none of them secret:
+
+- The single-file program unpacks its native libraries at its first start, to `%TEMP%\.net\Xrypt\<hash>` on
+  Windows and `~/.net/Xrypt/<hash>` on Linux and macOS, one folder per version. It stays after the program exits
+  and after an uninstall, and its date shows when that version first ran.
+- After a crash or a kill, the Browser link's socket (`xrypt-<tag>.sock` in `$XDG_RUNTIME_DIR` on Linux,
+  `bridge.sock` in the data folder on macOS) stays until the next start with the same data folder removes it. The
+  .NET runtime's own diagnostic socket (`dotnet-diagnostic-<pid>-<start>-socket`) and debugger pipes can stay in the
+  temporary folder, naming the process id and its start time.
+- The built-in Tor keeps its state in `tor-data` in the local data folder between runs.
+- Uninstalling keeps `%APPDATA%\Xrypt` and `%LOCALAPPDATA%\Xrypt`. An uninstall for all users does not remove the
+  per-user Browser link manifests and registry keys; Settings, Browser link, Disconnect (or
+  `Xrypt.exe --remove-registrations`) before uninstalling removes them.
 
 ### When settings.json cannot be read
 
@@ -692,8 +716,8 @@ make that folder changeable by you alone, or reinstall from Settings.
 monero-wallet-rpc installer and installs nothing unless every step succeeds.
 
 1. It asks Tor Project's update channel (`aus1.torproject.org`) which Tor Browser release is current. That
-   answer is not signed, so it is used only to pick a folder. It must be a plain version number (no letters,
-   no slashes), not older than the built-in minimum (`TorInstaller.MinimumVersion`, 15.0), and not older than
+   answer is not signed, so it is used only to pick a folder. It must be a plain version number (ASCII
+   digits and dots only), not older than the built-in minimum (`TorInstaller.MinimumVersion`, 15.0), and not older than
    a Tor already installed.
 2. It fetches that release's `sha256sums-signed-build.txt` and its detached signature from
    `dist.torproject.org`, and checks the signature against the Tor Browser Developers key, which ships inside
@@ -718,9 +742,12 @@ Tor. Settings can also point at a tor you installed yourself.
 The release workflow builds only from a commit on the default branch, with the one .NET SDK that `global.json`
 names, and holds the runtime and apphost packs it embeds to the hashes committed in
 `tools/runtime-packs.sha512`, which no lock file can describe. The pack check hashes each downloaded package
-itself, and NuGet's checksum beside it must agree. The files a release carries have a build attestation:
-`gh attestation verify <file> --repo <owner>/<repo>` says which workflow, commit and run made a file, which a
-`SHA256SUMS` made in the same run cannot. The binaries and installers are unsigned. The Linux and macOS
+itself, and NuGet's checksum beside it must agree. The SDK brings its own copy of the apphost pack for the system it
+runs on, which is where the start of that system's executable comes from, so every file of that copy must equal the
+same file in the pinned package. A publish restore may add nothing to the lock files beyond the single-file analyzer
+tasks. The files a release carries have a build attestation when GitHub can store one for the repository (the
+release notes say so): `gh attestation verify <file> --repo <owner>/<repo>` says which workflow, commit and run made
+a file, which a `SHA256SUMS` made in the same run cannot. The binaries and installers are unsigned. The Linux and macOS
 archives are packed with root as the owner, so extracting them with `sudo` gives no local account the program.
 
 ## Network and Tor
@@ -1158,7 +1185,10 @@ starts the host only for the extension ids in its manifest (`allowed_origins`). 
 public key in the extension's manifest, so it is not a secret. An extension loaded unpacked with that key copied
 gets the same id and can talk to the program, as can anything running as you, which can use the channel directly
 anyway. The check keeps other installed extensions out, not a deliberate copy. Once the Browser link is in the Chrome
-Web Store, a release will allow only the store's id.
+Web Store, a release will allow only the store's id. For Firefox the host allows the add-on id `bridge@xrypt.invalid`,
+a plain name that any signed or temporary add-on can carry and that is not yet reserved on addons.mozilla.org (see
+[docs/BROWSER-LINK.md](docs/BROWSER-LINK.md)). There the *Allow* question is the only barrier, and an earlier *Allow*
+for Firefox also covers another add-on with that id.
 
 ### What the browser gets
 
@@ -1172,7 +1202,10 @@ shows changes nothing, so it neither raises the window nor restarts the hold on 
 hand-off gets one reply, `{"ok":true}`, whatever became of it (locked, a payment being confirmed, a watch-only
 wallet). The program tells the user the rest, so a program sending links cannot read which state the program is in
 or which kind of wallet is open. A browser gets the same refusal (*busy*) for a payment being confirmed and for a
-watch-only wallet.
+watch-only wallet. A browser can still tell a wallet that can pay from one that cannot: a watch-only wallet answers
+*busy* to every payment request, while a wallet that can pay opens it. While a secure wallet is on screen, a payment
+request gets the answer given while another screen covers the wallet (*waiting*), as a request for an address does,
+and it waits for the next wallet you open.
 
 ### Requests in the program
 
@@ -1209,7 +1242,9 @@ http://shop.example:8443) and one address. It is labeled *Browser* unless *Name 
 is turned on in Settings, and with that off the vault does not record which sites got addresses.
 
 While the program is locked, the lock screen says only that a request waits, not where it came from, and a request
-waits at most 10 minutes. Notices built from the open profile (an address given to a site, a request that was not
+waits at most 10 minutes. A request that arrived while a profile was open and still waits (behind Settings or
+another screen) is dropped when that profile locks, so it never reaches the next profile. Notices built from the open
+profile (an address given to a site, a request that was not
 opened) are removed when it locks and again when the next profile opens, so neither the lock screen nor the next
 profile shows them. Notices about the program itself (its setup, the integrity check, the clipboard) stay.
 
@@ -1226,8 +1261,10 @@ reveal the program, not the decoy.
 
 At every start, and when the window comes back to the front, the program checks that each browser connection it
 set up still leads to it, comparing the exact path it wrote, and that the program file there is still, byte for
-byte (SHA-256), the one that was running when the program started. A file replaced at the same path is reported
-too, so restart the program after an update. The file is read in full at every check, and a size and modification
+byte (SHA-256), the program file as it was read first thing when the program started. A file swapped in before
+that moment becomes the reference, and the running file is not locked against renaming, since installers replace
+it that way. A file replaced at the same path later is reported too, so restart the program after an update. The file
+is read in full at every check, and a size and modification
 time that look unchanged are never taken for the same bytes. A connection that leads elsewhere says whether that
 program is an identical copy of Xrypt. Release builds are not Authenticode-signed, so there is no signature to
 compare, and a file that cannot be read is not reported (the check warns and never blocks). A connection repointed
@@ -1249,8 +1286,12 @@ What is allowed for Chrome does not serve Firefox, and the question names the br
 browser in Settings ends its questions on screen, and Allow on a question left over for a browser that is no longer
 connected records nothing. A connection whose manifest was changed beyond the program it names (another extension
 let in, another name or type) is reported as changed, never as a copy of Xrypt. A manifest that gives a key twice
-counts as changed, and a program file on a network share or a mapped network drive is never read for comparison. A
-connection that still leads to this Xrypt but was changed outside it is reported as such, and connecting the browser
+counts as changed, and on Windows a program file named by a share path (`\\server\...`) or on a mapped network
+drive is never read for comparison. A path that reaches a share through a linked folder, and a network mount on Linux
+and macOS, are not recognized, so such a file is read; the check runs in the background with a time limit. The path
+a warning names is shown with any invisible character marked as [U+XXXX], and a long one is shortened in the middle
+so its end stays visible. A connection that still leads to this Xrypt but was changed outside it is reported as such,
+and connecting the browser
 again in Settings restores it.
 
 ### What the popup reads
@@ -1259,9 +1300,10 @@ A link pasted into the popup is sent without a site. Only a link found on the pa
 findings are shown only for the page that was actually read. Plain http pages count as being on this computer only
 for localhost, names under .localhost, 127.x.x.x and [::1], in the program and the popup alike. The popup leaves out
 text it cannot be sure a person sees: hidden or transparent elements, elements faded or filtered to almost nothing,
-clipped by any clip-path, cut off by their box, or fixed outside the window. It does not compare text color with the
-background, so text the same color as what is behind it is still offered. Check what the popup lists against the
-page.
+clipped by any clip-path, inside a box above them that leaves almost nothing of them showing, or fixed outside the
+window. It is best effort. Text that its own box cuts short, text covered by another element, masked, turned away by
+a 3D transform, blurred or very small is still offered, and so is text the same color as what is behind it. Check
+what the popup lists against the page.
 
 ## Enhanced Security
 
@@ -1339,7 +1381,11 @@ cannot make an infected computer safe.
 
 ## Before you trust it with real funds
 
-1. Have the cryptographic core and the duress logic audited independently.
+Xrypt is an unaudited beta: use it on mainnet only with an amount you can afford to lose, after a full run on
+stagenet, until it has had an independent audit. The other documents point here for that rule.
+
+1. Until the cryptographic core and the duress logic have been audited independently, keep in it only what you can
+   afford to lose.
 2. Test the full send and receive flow on stagenet first.
 3. Keep an offline backup of every 25-word seed. The vault is a convenience layer, and the seed is the source of
    truth.

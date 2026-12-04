@@ -45,6 +45,9 @@ jobs:
   plan:
     name: Plan
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: read # the CI results of the commit being released
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       build: ${{ steps.plan.outputs.build }}
@@ -53,6 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the whole history, because the commit being released must be on the default branch
+          # The token stays for the git fetch below, which a private repository needs; this job's token only reads.
       - name: Decide what this run does (and fail early on a bad release)
         id: plan
         env:
@@ -92,6 +96,15 @@ jobs:
               echo "::error::Commit ${GITHUB_SHA::7} is not on $DEFAULT_BRANCH. Releases are made from the default branch only."; exit 1
             fi
 
+            # Publishing keeps a tag that already exists, wherever it points (--target is then ignored), so a tag
+            # of this name on another commit would put the release on a commit that was not built.
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              tagged=$(git rev-parse "refs/tags/$tag^{commit}")
+              if [ "$tagged" != "$GITHUB_SHA" ]; then
+                echo "::error::The tag $tag already exists on ${tagged::7}, not on this commit (${GITHUB_SHA::7}). Delete the tag, or release from ${tagged::7}."; exit 1
+              fi
+            fi
+
             # Drafts count too. They cannot be found by tag name, only by listing every page (a failed call
             # stops the job). The first match says whether it is a draft and which commit it was built from.
             existing=$(TAG="$tag" gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -106,6 +119,28 @@ jobs:
               build=false
             else
               publish=true
+            fi
+
+            # A draft is made only for a commit on which CI has finished and passed. The integration suite (the
+            # byte-for-byte proxy test among them), the headless end-to-end and the screen checks run there, not here.
+            # A job still running counts as not passed, so wait for CI and run again. The macOS jobs count only when
+            # they ran: GitHub's Apple Silicon runners do not always pick them up, and a job no runner took ends
+            # cancelled, so cancelled and skipped pass there and only a macOS job that ran and failed stops the release.
+            if [ "$publish" = "true" ]; then
+              runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+                --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
+              for job in "Build + unit tests (ubuntu-24.04)" "Build + unit tests (windows-2025)" \
+                         "Integration + end-to-end vs real monero-wallet-rpc (private regtest chain)" \
+                         "Browser link extension (unit tests + build)" "UI smoke test + screenshots"; do
+                if ! awk -F'\t' -v j="$job" '$1 == j && $2 == "completed" && $3 == "success" { ok = 1 } END { exit !ok }' <<<"$runs"; then
+                  echo "::error::CI has not passed '$job' on ${GITHUB_SHA::7} (still running, failed or not run). Wait for CI to pass, then run again."; exit 1
+                fi
+              done
+              for job in "Build + unit tests (macos-15)" "Integration vs real monero-wallet-rpc on macOS (private regtest chain)"; do
+                if awk -F'\t' -v j="$job" '$1 == j && $2 == "completed" && $3 != "success" && $3 != "skipped" && $3 != "cancelled" { bad = 1 } END { exit !bad }' <<<"$runs"; then
+                  echo "::error::CI failed '$job' on ${GITHUB_SHA::7}."; exit 1
+                fi
+              done
             fi
           else
             echo "::notice::No version was given, so this run only builds (a dry run). Nothing will be published."
@@ -142,7 +177,16 @@ jobs:
         run: dotnet publish src/Xrypt.App/Xrypt.App.csproj -c Release -r ${{ matrix.rid }} -o out
       - name: The runtime packs inside it are the pinned ones
         shell: bash
-        run: bash tools/runtime-packs.sh check # hashes in tools/runtime-packs.sha512, since the lock files cannot describe these packs
+        run: |
+          bash tools/runtime-packs.sh check # hashes in tools/runtime-packs.sha512, since the lock files cannot describe these packs
+          bash tools/runtime-packs.sh locks # the publish restore added nothing beyond the single-file analyzer tasks
+      - name: The Linux package starts (it removes browser registrations under a throwaway home, and opens no window)
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          home=$(mktemp -d)
+          HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" out/Xrypt --remove-registrations
+          rm -rf "$home"
       - name: Package
         shell: bash
         run: |
@@ -174,6 +218,9 @@ jobs:
             $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           }
           Write-Host "Inno Setup used: $((Get-Item $iscc).VersionInfo.ProductVersion) ($iscc)"
+          # The release notes name the tools that built the installers, since the runner image decides which ones.
+          "- .NET SDK $(dotnet --version)" | Out-File -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'toolchain.md')
+          "- Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion) (pinned: 6.7.1)" | Out-File -Append -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'toolchain.md')
           $props = ([xml](Get-Content src/Xrypt.App/Xrypt.App.csproj)).Project.PropertyGroup
           $version = @($props.ReleaseVersion | Where-Object { $_ })[0]
           if (-not $version) { $version = @($props.Version | Where-Object { $_ })[0] }
@@ -219,6 +266,7 @@ jobs:
             $wix = @(Get-ChildItem ${env:ProgramFiles(x86)} -Directory -Filter 'WiX Toolset v3*' | Sort-Object Name -Descending)[0].FullName
           }
           Write-Host "WiX used: $wix"
+          "- WiX Toolset $((Get-Item (Join-Path $wix 'bin\candle.exe')).VersionInfo.ProductVersion) (pinned: 3.14.1)" | Out-File -Append -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'toolchain.md')
           $bin = Join-Path $wix 'bin'
           $props = ([xml](Get-Content src/Xrypt.App/Xrypt.App.csproj)).Project.PropertyGroup
           $version = @($props.ReleaseVersion | Where-Object { $_ })[0]
@@ -261,6 +309,11 @@ jobs:
         with:
           name: dist-${{ matrix.rid }}
           path: dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.rid == 'win-x64'
+        with:
+          name: toolchain-win-x64 # for the release notes only; not a dist- artifact, so never attached
+          path: ${{ runner.temp }}/toolchain.md
 
   e2e-windows:
     name: Windows end-to-end on the exact zip being released
@@ -305,11 +358,26 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # this job only reads CHANGELOG.md, so its write token stays out of .git/config
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: dist-*   # the packages only, never the end-to-end screenshots
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: toolchain-win-x64
+          path: toolchain
+      - name: The release holds exactly the expected files
+        run: |
+          expected=$(printf '%s\n' "Xrypt-$TAG-win-x64.zip" "Xrypt-$TAG-win-x64-setup.exe" "Xrypt-$TAG-win-x64.msi" \
+            "Xrypt-$TAG-linux-x64.tar.gz" "Xrypt-$TAG-osx-arm64.tar.gz" "Xrypt-$TAG-browser-chrome.zip" "Xrypt-$TAG-browser-firefox.zip" | sort)
+          actual=$(ls -1 dist | sort)
+          if [ "$expected" != "$actual" ]; then
+            diff <(echo "$expected") <(echo "$actual") || true
+            echo "::error::dist/ does not hold exactly the seven expected files"; exit 1
+          fi
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       - name: Build attestation (which workflow, commit and run made these files)
@@ -333,11 +401,21 @@ jobs:
             # Relative links (docs/..., SECURITY.md#...) would resolve against the releases page, so they are
             # pinned to the exact commit being released, which exists even while the tag does not (a draft).
             perl -pe 's{\]\((?!https?://|#|mailto:)([^)\s]+)\)}{](https://github.com/$ENV{GITHUB_REPOSITORY}/blob/$ENV{GITHUB_SHA}/$1)}g' section.md
+            echo
+            echo "Built with:"
+            tr -d '\r' < toolchain/toolchain.md | sed 's/^\xEF\xBB\xBF//'
           } > notes.md
       - name: Draft release (unsigned binaries; review before publishing)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The plan job's token cannot list drafts (only an account with push access sees them), so the check that
+          # no release of this tag exists yet is made again here, with this job's write access.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | [.draft, .target_commitish] | @tsv')
+          if [ -n "$existing" ]; then
+            echo "::error::A release for $TAG already exists ($(head -n 1 <<<"$existing" | tr '\t' ' ')). Delete that draft, or run again from its commit."; exit 1
+          fi
           # A pre-release version (v0.2.0-rc.1) is never shown as the repository's latest release.
           pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
           # --target pins the tag that GitHub creates on Publish to the commit that was built. It is

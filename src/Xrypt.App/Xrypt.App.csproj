@@ -56,7 +56,8 @@
     <ProjectReference Include="..\Xrypt.Engine\Xrypt.Engine.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- Not in a published program, which no test assembly loads. -->
+  <ItemGroup Condition="'$(_IsPublishing)' != 'true'">
     <!-- The headless screen checks and view smoke tests call the preview constructors. -->
     <InternalsVisibleTo Include="ScreenChecks" />
     <!-- The in-process end-to-end test keeps its profile in a throwaway folder (AppServices.TestProfile). -->

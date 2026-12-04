@@ -217,60 +217,76 @@ internal sealed class CompanionServer : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Serves the Unix socket. All instances share one listening socket, which .NET closes and unlinks when the
+    /// last instance is disposed. With every slot busy no instance waits, so when the busy connections ended
+    /// together the socket would be closed and created again, resetting every client still queued on it (a
+    /// browser request, or a second launch handing over a link). One extra instance that never accepts is
+    /// therefore held for the life of the loop, which keeps the socket open.
+    /// </summary>
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
         bool first = true;
         int failures = 0;
-        while (!ct.IsCancellationRequested)
+        NamedPipeServerStream? keeper = null;
+        try
         {
-            try
+            while (!ct.IsCancellationRequested)
             {
-                await _slots.WaitAsync(ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            // The slot stays taken until the connection is served or until GiveBack releases it.
-            NamedPipeServerStream? pipe = null;
-            try
-            {
-                pipe = _endpoint.CreateServer(MaxConnections, first);
-                first = false;
-                await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                failures = 0;
-                NamedPipeServerStream connected = pipe;
-                pipe = null;
-                _ = Task.Run(() => ServeAsync(connected, ct), CancellationToken.None);
-            }
-            catch (OperationCanceledException)
-            {
-                GiveBack(pipe);
-                return;
-            }
-            catch (UnauthorizedAccessException) when (first)
-            {
-                GiveBack(pipe);
-                Log.Warn("Another program holds the browser link channel name, so browser requests and monero: links are refused until the next start.");
-                NameTaken?.Invoke();
-                return;
-            }
-            catch (Exception ex)
-            {
-                // For any other failure the channel keeps retrying, more slowly, instead of going silent until restart.
-                GiveBack(pipe);
-                Log.WarnOnce("browser-link-listen-" + ex.GetType().Name, "The browser link channel paused listening briefly: " + ex.GetType().Name);
-                failures++;
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(failures, MaxBackoff.TotalSeconds)), ct).ConfigureAwait(false);
+                    await _slots.WaitAsync(ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
                     return;
                 }
+
+                // The slot stays taken until the connection is served or until GiveBack releases it.
+                NamedPipeServerStream? pipe = null;
+                try
+                {
+                    keeper ??= _endpoint.CreateServer(MaxConnections + 1, first);
+                    pipe = _endpoint.CreateServer(MaxConnections + 1, first);
+                    first = false;
+                    await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                    failures = 0;
+                    NamedPipeServerStream connected = pipe;
+                    pipe = null;
+                    _ = Task.Run(() => ServeAsync(connected, ct), CancellationToken.None);
+                }
+                catch (OperationCanceledException)
+                {
+                    GiveBack(pipe);
+                    return;
+                }
+                catch (UnauthorizedAccessException) when (first)
+                {
+                    GiveBack(pipe);
+                    Log.Warn("Another program holds the browser link channel name, so browser requests and monero: links are refused until the next start.");
+                    NameTaken?.Invoke();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // For any other failure the channel keeps retrying, more slowly, instead of going silent until restart.
+                    GiveBack(pipe);
+                    Log.WarnOnce("browser-link-listen-" + ex.GetType().Name, "The browser link channel paused listening briefly: " + ex.GetType().Name);
+                    failures++;
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(Math.Min(failures, MaxBackoff.TotalSeconds)), ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                }
             }
+        }
+        finally
+        {
+            try { keeper?.Dispose(); } catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
         }
     }
 

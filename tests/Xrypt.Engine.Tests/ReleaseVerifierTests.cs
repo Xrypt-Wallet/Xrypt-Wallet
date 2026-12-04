@@ -128,6 +128,7 @@ public sealed class ReleaseVerifierTests : IDisposable
         string ownGroup = Rpc.SessionSweeper.EffectiveGid().ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + Environment.UserName;
         try
         {
+            ReleaseVerifier.UnixGroupSharedForTesting.Value = _ => false; // no other account in the group
             ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? ownGroup : null;
             Assert.Null(ReleaseVerifier.UnsafeLocationReason(bin));
             ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? "20:staff" : null;
@@ -140,6 +141,7 @@ public sealed class ReleaseVerifierTests : IDisposable
         finally
         {
             ReleaseVerifier.UnixGroupForTesting.Value = null;
+            ReleaseVerifier.UnixGroupSharedForTesting.Value = null;
         }
 
         File.SetUnixFileMode(own, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite);
@@ -163,7 +165,13 @@ public sealed class ReleaseVerifierTests : IDisposable
     [Fact]
     public void ANetworkPathIsRefused()
     {
-        Assert.Contains("network", ReleaseVerifier.UnsafeLocationReason(@"\\server\share\monero-wallet-rpc.exe") ?? string.Empty);
+        // A share name means a share only on Windows; elsewhere it is a relative name that is refused anyway.
+        string? reason = ReleaseVerifier.UnsafeLocationReason(@"\\server\share\monero-wallet-rpc.exe");
+        Assert.NotNull(reason);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Contains("network", reason);
+        }
     }
 
     // The pinned hash.

@@ -99,6 +99,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private long _pendingSince;
     private WalletViewModel? _pendingWallet;
 
+    /// <summary>Whether the waiting request arrived while a profile was open, so it is dropped when that profile locks.</summary>
+    private bool _pendingFromSession;
+
     /// <summary>A waiting or held request older than this is dropped instead of opened, because by then it
     /// is no longer what the user just clicked.</summary>
     internal static readonly TimeSpan PendingLifetime = TimeSpan.FromMinutes(10);
@@ -451,9 +454,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             AppServices.Instance.AttemptLimiter.ForgetRefused(); // the counter of the session goes with the profile
 
             // A held request names its page, so it does not stay on the lock screen. A waiting one
-            // stays (the lock screen only says that one is waiting) and goes to whichever wallet
-            // opens next.
+            // that arrived while this profile was open goes too, or it would turn up in whichever
+            // profile is unlocked next, the decoy included. Only one that arrived while the program
+            // was locked stays (the lock screen only says that one is waiting).
             ClearHeld();
+            if (_pendingFromSession)
+            {
+                _pendingPayment = null;
+                _pendingFromSession = false;
+            }
+
             DismissReceiveRequest(); // it names its site as well
             ClearSessionNotices();   // as do the notices about an address, a site or a payment
             _givenToBrowser.Clear(); // and what was handed to the browser
@@ -755,6 +765,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
         if (Current is WalletViewModel wallet && ReferenceEquals(_profile.Active, wallet))
         {
+            if (wallet.IsSecureWallet)
+            {
+                // Answered as when another screen covers the wallet, the same as a request for an address, so the
+                // browser cannot tell that a secure wallet is on screen. The request waits for the next wallet the
+                // user opens instead, since it was never meant for the secure one.
+                SetPending(payment, forAnyWallet: true);
+                ShowNotice($"A payment request from {payment.Source} is waiting. A secure wallet accepts no payment requests from outside: switch to a different wallet to review it.", warning: false, session: true);
+                return PaymentOffer.Waiting;
+            }
+
             return Deliver(wallet, payment);
         }
 
@@ -782,7 +802,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         return offer;
     }
 
-    private void SetPending(OutsidePayment payment)
+    private void SetPending(OutsidePayment payment, bool forAnyWallet = false)
     {
         if (_pendingPayment is not null)
         {
@@ -791,7 +811,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
         _pendingPayment = payment;
         _pendingSince = Environment.TickCount64;
-        _pendingWallet = _profile?.Active;
+        _pendingWallet = forAnyWallet ? null : _profile?.Active;
+        _pendingFromSession = _profile is not null;
         if (Current is UnlockViewModel unlock)
         {
             unlock.PendingRequestNote = PendingNote();
@@ -1346,7 +1367,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// <summary>What the integrity check read: the registration of each watched browser, the link
     /// handler, and whether the Windows choice of app for monero: links overrides it.</summary>
     private sealed record RegistrationReport(
-        List<(string Browser, string Key, RegistrationCheck Check, FingerprintMatch File)> Browsers,
+        List<(string Browser, string Key, RegistrationCheck Check, FingerprintMatch File, string? Elsewhere)> Browsers,
         RegistrationState Links,
         bool LinksOverridden,
         bool OwnKnown,
@@ -1388,11 +1409,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
 
         var gone = new List<string>();
-        foreach ((string browser, string key, RegistrationCheck check, FingerprintMatch file) in report.Browsers)
+        foreach ((string browser, string key, RegistrationCheck check, FingerprintMatch file, string? elsewhere) in report.Browsers)
         {
-            if (check.State == RegistrationState.Elsewhere)
+            if (check.State == RegistrationState.Elsewhere && elsewhere is not null)
             {
-                IntegrityNotice(Changed(browser, check, file), warning: true);
+                IntegrityNotice(elsewhere, warning: true);
             }
             else if (check.State == RegistrationState.Registered && OwnFileChanged(report.OwnKnown, file))
             {
@@ -1469,7 +1490,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 RegistrationState.Elsewhere => FileAt(check.Target),
                 _ => FingerprintMatch.Unknown,
             };
-            return (kind.ToString(), key, check, file);
+            // Worded here, in the background and within the time limit, because it looks at the file the manifest
+            // names, which may sit on a mount that never answers.
+            string? elsewhere = check.State == RegistrationState.Elsewhere ? Changed(kind.ToString(), check, file) : null;
+            return (kind.ToString(), key, check, file, elsewhere);
         }).ToList();
         RegistrationState linkState = links ? MoneroLinkRegistration.Status(exe, app.BrowserPaths, app.UserRegistry) : RegistrationState.Unsupported;
         bool overridden = linkState == RegistrationState.Registered && MoneroLinkRegistration.WindowsUserChoiceOverrides(app.UserRegistry);
@@ -1506,7 +1530,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 : $"Your {browser} connection to Xrypt was changed and does not point to Xrypt anymore. {StandIn}";
         }
 
-        string shown = ForeignText.Clean(target, 120);
+        string shown = ForeignText.ShowPath(target, 120);
         if (BinaryIdentity.LocalPath(target) is { } local && !File.Exists(local))
         {
             return $"Your {browser} connection points to a program that is gone ({shown}). Connect it again in Settings, so nothing placed there later can answer instead of Xrypt.";

@@ -274,6 +274,7 @@ internal static partial class Program
         CheckSecureWallet(outDir);
         CheckRowsStylesAndContrast(outDir);
         CheckWrongPasswords();
+        CheckReview103Browser();
         CheckAutoDestroy(outDir);
         CheckReview103SendAndWallet(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);

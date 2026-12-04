@@ -140,6 +140,7 @@ public sealed class TorInstaller
         try
         {
             RestrictedFiles.EnsureDirectory(_root);
+            WalletRpcInstaller.RemoveLeftoverStaging(_root);
             RestrictedFiles.EnsureDirectory(staging);
 
             string archivePath = System.IO.Path.Combine(staging, archive.FileName);
@@ -183,6 +184,12 @@ public sealed class TorInstaller
                         ? RestrictedFiles.OwnerFile | UnixFileMode.UserExecute
                         : RestrictedFiles.OwnerFile);
                 }
+            }
+
+            // The same location check a launch makes, before the staged tor is run.
+            if (WalletRpcInstaller.StagedLocationReason(stagedBinary) is { } unsafeReason)
+            {
+                throw new TorInstallException($"The download was not run and nothing was installed: {unsafeReason} " + Provisioning.WalletRpcInstaller.UnsafeInstallHelp);
             }
 
             progress?.Report(new InstallProgress(InstallStage.Testing));
@@ -266,11 +273,20 @@ public sealed class TorInstaller
     /// in an unsafe location, or the user's own tor is not the file that was chosen.</exception>
     public static void EnsureMatchesManifest(string binaryPath, bool checkOwnCopy = true)
     {
-        bool? matches = ManagedRoots.Contains(binaryPath) ? MatchesManifest(binaryPath) : null;
+        bool managed = ManagedRoots.Contains(binaryPath);
+        bool? matches = managed ? MatchesManifest(binaryPath) : null;
         if (matches == false)
         {
             throw new InvalidOperationException(
                 "The installed tor no longer matches what Xrypt installed and verified, so it was not started. " +
+                "Reinstall Tor from Settings.");
+        }
+
+        // A tor in the install folder whose install.json is gone is not taken for the user's own copy.
+        if (managed && matches is null && checkOwnCopy)
+        {
+            throw new InvalidOperationException(
+                "The tor in Xrypt's install folder has lost its record of what was installed, so it was not started. " +
                 "Reinstall Tor from Settings.");
         }
 

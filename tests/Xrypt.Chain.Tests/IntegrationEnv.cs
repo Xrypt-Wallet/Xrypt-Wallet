@@ -36,8 +36,25 @@ internal static class IntegrationEnv
     // should exercise; only a remote regtest node needs the explicit flag.
     public static WalletRpcOptions Options => new() { AllowMismatchedDaemonVersion = IsRegtest && !DaemonAddress.IsLoopback(Daemon) };
 
-    public static bool Configured =>
-        !string.IsNullOrWhiteSpace(WalletRpc) && !string.IsNullOrWhiteSpace(Daemon);
+    /// <summary>Gets whether the binary and the node are set. An unconfigured test returns early and is reported as
+    /// passed, so on a CI runner (GitHub sets CI=true) a missing setting, XRYPT_NETWORK included, throws instead: a
+    /// renamed or lost variable must not turn the integration job green with nothing run.</summary>
+    public static bool Configured
+    {
+        get
+        {
+            bool set = !string.IsNullOrWhiteSpace(WalletRpc) && !string.IsNullOrWhiteSpace(Daemon);
+            if (RunningInCi && (!set || Get("XRYPT_NETWORK") is null))
+            {
+                throw new InvalidOperationException(
+                    "CI=true, but XRYPT_WALLET_RPC, XRYPT_DAEMON or XRYPT_NETWORK is not set, so the integration tests would pass without running.");
+            }
+
+            return set;
+        }
+    }
+
+    private static bool RunningInCi => string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase);
 
     public const string SkipReason =
         "SKIPPED: integration test not configured. Set XRYPT_WALLET_RPC and XRYPT_DAEMON " +

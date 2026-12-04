@@ -59,7 +59,9 @@ binary with their keys.
 
 A packaged `.exe` looks finished, but packaging changes nothing about the code's maturity.
 
-- The program is a beta, unaudited release. Have it professionally audited before it holds real mainnet funds.
+- Xrypt is an unaudited beta: use it on mainnet only with an amount you can afford to lose, after a full run on
+  stagenet, until it has had an independent audit (see
+  [SECURITY.md](SECURITY.md#before-you-trust-it-with-real-funds)). An audit is the step before that limit goes.
 - Exercise the full flow on stagenet before mainnet ([STAGENET-TESTING.md](STAGENET-TESTING.md)).
 - The package does not include `monero-wallet-rpc`, by design. Whoever runs it points Settings at their own verified
   `monero-wallet-rpc` (see [SETUP-MONERO-RPC.md](SETUP-MONERO-RPC.md)) or uses the in-program Download & install,
@@ -99,22 +101,36 @@ are two ways to start the workflow.
 
 Before building, the workflow stops if the version is not `vX.Y.Z`, optionally followed by a `-suffix`, if it does
 not match `<ReleaseVersion>` in `Xrypt.App.csproj` (or `<Version>` when there is no `<ReleaseVersion>`), if
-`CHANGELOG.md` has no `## <version>` section, or if a release already exists for it (draft or published). After
-building, it runs the Windows end-to-end test (`e2e-windows.yml`) on the very `win-x64` zip it built, and drafts
+`CHANGELOG.md` has no `## <version>` section, if a release already exists for it (draft or published), if a tag of
+that name already exists on another commit, or unless CI has finished and passed on the commit (the unit tests on
+Linux and Windows, the integration and headless end-to-end suites, the screen checks and the extension; the macOS jobs
+count when they ran). A CI run still going counts as not passed, so wait for it and run again. After
+building, it starts the Linux package once (`--remove-registrations` under a throwaway home), runs the Windows
+end-to-end test (`e2e-windows.yml`) on the very `win-x64` zip it built, and drafts
 nothing if that test fails. The release notes are a warning header followed by that CHANGELOG section. A version with
 a hyphen (`-rc.1`, for example) is marked as a pre-release, so it never shows as the repository's latest release. The
 binaries are unsigned until a code-signing certificate is added to the workflow.
 
 The commit being released must be on the default branch, and the plan job stops otherwise. A draft built from a
 different commit than the one a new run starts from is an error, not a no-op, so delete that draft or run again from
-its commit. The release job attests the files it attaches (who built them, from which commit and run). Check one with
-`gh attestation verify <file> --repo <owner>/<repo>`, which tells you what a `SHA256SUMS` made in the same run cannot.
+its commit. The plan job's read-only token may not see drafts, so the release job, which can, checks again just
+before it drafts and fails if a release of that tag exists. The release job also checks that it holds exactly the
+seven expected files, and the release notes name the SDK, Inno Setup and WiX versions that built them (the runner
+image decides the installer tools; the pinned versions are installed only where the image has none). It attests the
+files it attaches (who built them, from which commit and run) when GitHub can store an attestation for the
+repository, and the release notes say so. Check one with `gh attestation verify <file> --repo <owner>/<repo>`, which
+tells you what a `SHA256SUMS` made in the same run cannot. The Apple Silicon package is built on an Intel Mac and is
+not started before it ships.
 
 The SDK the release is built with is exactly the one `global.json` names. Every workflow reads it from there, no newer
 patch is taken, and Dependabot proposes the next one. Raising it is a reviewed change, because the runtime packs inside
 the exe come with it. Those packs (the .NET runtime and apphost for each platform) are not in any lock file, so
-`tools/runtime-packs.sh` holds them to the hashes in `tools/runtime-packs.sha512`. CI checks them on every push and the
-release checks them after publishing, so a pack that is not the pinned one stops the release. After raising the SDK in
+`tools/runtime-packs.sh` holds them to the hashes in `tools/runtime-packs.sha512`. The SDK carries its own copy of the
+apphost pack for the system it runs on, and a publish for that system takes the host stub from it, so the check also
+downloads that pack and requires every file of the SDK's copy to equal the pinned package's (it needs `unzip`). After
+publishing, `tools/runtime-packs.sh locks` fails if the publish restore added any package to a lock file beyond the
+single-file analyzer tasks. CI checks all this on every push and the release after publishing, so a pack that is not
+the pinned one stops the release. After raising the SDK in
 `global.json`, run `bash tools/runtime-packs.sh update` and review the new hashes in the same change. The script needs
 `openssl`, which is present on the GitHub runners and in Git for Windows.
 
@@ -122,5 +138,5 @@ Publishing a draft creates its tag, which starts the workflow again. That run fi
 nothing. While a draft exists, do not also push the tag by hand, since the tag would point wherever it was pushed and
 not necessarily at the commit that was built.
 
-Before releasing, check that CI is green on the commit being released and that `CHANGELOG.md` has a section for the
-version.
+Before releasing, let CI finish on the commit being released (the workflow refuses otherwise) and check that
+`CHANGELOG.md` has a section for the version.

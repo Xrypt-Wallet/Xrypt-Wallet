@@ -5,10 +5,12 @@
 #
 # Needs the .NET SDK named in global.json, and openssl for the runtime pack check.
 #
-# Two checks guard what goes into the executable:
-#   - the restore is locked, so every NuGet package is the one in the committed packages.lock.json files;
+# Three checks guard what goes into the executable:
+#   - the restore before publishing is locked, so every NuGet package is the one in the committed packages.lock.json
+#     files (the publish restore itself is not locked, and reuses what that restore put in the cache);
 #   - the .NET runtime packs that the publish downloads, which no lock file can describe, must match the hashes in
-#     tools/runtime-packs.sha512.
+#     tools/runtime-packs.sha512;
+#   - the publish restore may add only the single-file analyzer tasks to the lock files, nothing else.
 # The publish restore writes entries into the lock files of src/Xrypt.App and src/Xrypt.Engine that are not
 # committed. The script puts those files back when it ends, whether it succeeded or not.
 #
@@ -51,6 +53,11 @@ dotnet publish src/Xrypt.App/Xrypt.App.csproj -c Release -r "$RID" -o "$OUT"
 
 echo "==> Checking the runtime packs against tools/runtime-packs.sha512"
 bash tools/runtime-packs.sh check
+echo "==> Checking what the publish restore added to the lock files"
+bash tools/runtime-packs.sh locks "$backup"
+
+# A Release build leaves the Engine's symbol file in the output; a release does not ship one.
+rm -f "$OUT"/*.pdb
 
 install -m 0644 "${DOCS[@]}" "$OUT/"
 chmod +x "$OUT/Xrypt"

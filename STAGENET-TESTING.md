@@ -101,7 +101,10 @@ for the real backend to die before answering.
 
 To run against stagenet instead, point `XRYPT_DAEMON` at a synced stagenet node and set `XRYPT_NETWORK=stagenet`. The
 money-flow tests are then skipped, because they need to mine. Without the variables, every test is skipped with a
-notice, so a green run with nothing configured means skipped, not passed.
+notice, so a green run with nothing configured means skipped, not passed. On a CI runner (`CI=true`) a missing
+variable fails the run instead, so the integration job cannot turn green with nothing run. The CI job uses the
+official Linux CLI, checked against binaryFate's signed `hashes.txt`, and fails if it is older than the minimum the
+program accepts. The location tests that need root run under `sudo` on the Linux CI leg.
 
 ## End-to-end tests
 
@@ -141,6 +144,6 @@ pushed commit message, to get them on the `ci/e2e-screenshots` branch as well.
 
 ## Before mainnet
 
-Even after stagenet passes cleanly, the program is unaudited. Before it holds real funds it needs a professional
-third-party security audit and broader real-world testing (see
+Even after stagenet passes cleanly, the program is unaudited. Xrypt is an unaudited beta: use it on mainnet only with
+an amount you can afford to lose, after a full run on stagenet, until it has had an independent audit (see
 [SECURITY.md](SECURITY.md#before-you-trust-it-with-real-funds)).

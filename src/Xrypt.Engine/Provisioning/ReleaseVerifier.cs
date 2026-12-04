@@ -100,7 +100,9 @@ public static class ReleaseVerifier
         try
         {
             string full = Path.GetFullPath(path);
-            if (HasUncPrefix(path) || HasUncPrefix(full))
+
+            // Two leading separators name a share only on Windows; on Linux and macOS //home/... is an ordinary path.
+            if (OperatingSystem.IsWindows() && (HasUncPrefix(path) || HasUncPrefix(full)))
             {
                 return "it is on a network share.";
             }
@@ -140,10 +142,20 @@ public static class ReleaseVerifier
     /// Scoped like <see cref="UnixOwnerForTesting"/>.</summary>
     internal static readonly AsyncLocal<Func<string, string?>?> UnixGroupForTesting = new();
 
+    /// <summary>Replaces the access-list lookup in tests: true when the path carries a POSIX access list. Scoped
+    /// like <see cref="UnixOwnerForTesting"/>.</summary>
+    internal static readonly AsyncLocal<Func<string, bool>?> UnixAccessListForTesting = new();
+
+    /// <summary>Replaces the group-member lookup in tests: true when an account other than this one belongs to the
+    /// group with the given id. Scoped like <see cref="UnixOwnerForTesting"/>.</summary>
+    internal static readonly AsyncLocal<Func<uint, bool>?> UnixGroupSharedForTesting = new();
+
     /// <summary>Returns whether other accounts can write the path. Group write is harmless only on something the
     /// user owns whose group is the user's private primary group (named after the account, as most Linux systems
-    /// create one per user). A shared group (staff on macOS, a users group) lets every member replace what it may
-    /// write, and on something another account owns, group write belongs to that owner's group.</summary>
+    /// create one per user, and with no other account in it). A shared group (staff on macOS, a users group) lets
+    /// every member replace what it may write, and on something another account owns, group write belongs to that
+    /// owner's group. With a POSIX access list the group bits show the list's mask, so they may stand for a named
+    /// account's write access, and the path counts as writable by others.</summary>
     [UnsupportedOSPlatform("windows")]
     private static bool OthersCanWrite(string path, UnixFileMode mode)
     {
@@ -153,10 +165,11 @@ public static class ReleaseVerifier
         }
 
         return (mode & UnixFileMode.GroupWrite) != 0
-               && (UnixOwner(path) != Rpc.SessionSweeper.EffectiveUid() || !InOwnPrivateGroup(path));
+               && (UnixOwner(path) != Rpc.SessionSweeper.EffectiveUid() || HasAccessList(path) || !InOwnPrivateGroup(path));
     }
 
-    /// <summary>Returns whether the path's group is this account's primary group and carries the account name. An unreadable group returns false.</summary>
+    /// <summary>Returns whether the path's group is this account's primary group, carries the account name and has
+    /// no other account in it. An unreadable group returns false.</summary>
     [UnsupportedOSPlatform("windows")]
     private static bool InOwnPrivateGroup(string path)
     {
@@ -164,7 +177,136 @@ public static class ReleaseVerifier
         return group?.Split(':', 2) is [string gid, string name]
                && uint.TryParse(gid, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint id)
                && id == Rpc.SessionSweeper.EffectiveGid()
-               && string.Equals(name, Environment.UserName, StringComparison.Ordinal);
+               && string.Equals(name, Environment.UserName, StringComparison.Ordinal)
+               && !GroupHasOtherAccounts(id);
+    }
+
+    /// <summary>Returns whether an account other than this one belongs to the group, either listed as a member in
+    /// /etc/group or with the group as its primary group in /etc/passwd. A group missing from /etc/group, or files
+    /// that pull in accounts from elsewhere (a line starting with + or -), count as shared, since the members cannot
+    /// be confirmed. Accounts served only by a directory service (LDAP, for example) are not seen.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static bool GroupHasOtherAccounts(uint gid)
+    {
+        if (UnixGroupSharedForTesting.Value is { } stand)
+        {
+            return stand(gid);
+        }
+
+        string me = Environment.UserName;
+        bool found = false;
+        foreach (string line in File.ReadLines("/etc/group"))
+        {
+            if (line.StartsWith('+') || line.StartsWith('-'))
+            {
+                return true;
+            }
+
+            string[] fields = line.Split(':');
+            if (fields.Length < 4 || !ParsesTo(fields[2], gid))
+            {
+                continue;
+            }
+
+            found = true;
+            if (fields[3].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Any(member => !string.Equals(member, me, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        if (!found)
+        {
+            return true;
+        }
+
+        foreach (string line in File.ReadLines("/etc/passwd"))
+        {
+            if (line.StartsWith('+') || line.StartsWith('-'))
+            {
+                return true;
+            }
+
+            string[] fields = line.Split(':');
+            if (fields.Length >= 4 && ParsesTo(fields[3], gid) && !string.Equals(fields[0], me, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ParsesTo(string text, uint expected) =>
+        uint.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint value)
+        && value == expected;
+
+    private const int NoData = 61;          // ENODATA on Linux: no such attribute
+    private const int NotSupported = 95;    // EOPNOTSUPP on Linux: the file system keeps no attributes
+
+    /// <summary>Returns whether the path itself (not a link's target) carries a POSIX access list. Only Linux keeps
+    /// one as the system.posix_acl_access attribute; macOS access lists are not read (see SECURITY.md). An error
+    /// other than "no such attribute" throws, so the location counts as unchecked.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static bool HasAccessList(string path)
+    {
+        if (UnixAccessListForTesting.Value is { } stand)
+        {
+            return stand(path);
+        }
+
+        if (!OperatingSystem.IsLinux())
+        {
+            return false;
+        }
+
+        nint size = LGetXattr(NullTerminated(path), NullTerminated("system.posix_acl_access"), IntPtr.Zero, 0);
+        if (size >= 0)
+        {
+            return true;
+        }
+
+        int error = Marshal.GetLastPInvokeError();
+        return error is NoData or NotSupported
+            ? false
+            : throw new IOException($"The access list of '{path}' could not be read (error {error}).");
+    }
+
+    private static byte[] NullTerminated(string text) => System.Text.Encoding.UTF8.GetBytes(text + "\0");
+
+    [DllImport("libc", EntryPoint = "lgetxattr", SetLastError = true)]
+    private static extern nint LGetXattr(byte[] path, byte[] name, IntPtr value, nuint size);
+
+    /// <summary>Replaces the mount lookup in tests: true when the path lies on a file system the runtime reports as
+    /// a network share. Scoped like <see cref="UnixOwnerForTesting"/>.</summary>
+    internal static readonly AsyncLocal<Func<string, bool>?> UnixNetworkForTesting = new();
+
+    /// <summary>Returns whether the folder lies on a file system the runtime reports as a network share (NFS, SMB,
+    /// 9p and others it knows; a FUSE mount such as sshfs may not be recognized). The mount is the one with the
+    /// longest mount point that contains the path, and only that mount is asked for its type.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static bool IsOnUnixNetwork(string dir)
+    {
+        if (UnixNetworkForTesting.Value is { } stand)
+        {
+            return stand(dir);
+        }
+
+        DriveInfo? best = null;
+        foreach (DriveInfo drive in DriveInfo.GetDrives())
+        {
+            string root = drive.Name;
+            bool contains = root == "/"
+                || string.Equals(dir, root.TrimEnd('/'), StringComparison.Ordinal)
+                || dir.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal);
+            if (contains && (best is null || root.Length > best.Name.Length))
+            {
+                best = drive;
+            }
+        }
+
+        return best is not null && best.DriveType is DriveType.Network;
     }
 
     [UnsupportedOSPlatform("windows")]
@@ -245,6 +387,13 @@ public static class ReleaseVerifier
                 }
 
                 continue;
+            }
+
+            // Every real folder on the way is reached here, including each link's target, so a file on a network
+            // mount is caught whichever path leads to it. Whoever runs the server can change the files.
+            if (IsOnUnixNetwork(dir))
+            {
+                return "it is on a network share.";
             }
 
             UnixFileMode mode = File.GetUnixFileMode(dir);

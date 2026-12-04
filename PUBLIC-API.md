@@ -466,7 +466,7 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
 
 - `CompanionProtocol` is version 1 of the messages. `Parse(utf8Json, via?, out error)` returns a
   `CompanionRequest(Id, Type, Via, Uri, Origin, Label)` (with `CompanionRequestType` and `CompanionCaller`), or null and
-  a `CompanionError(Code, Message)` (codes in `CompanionErrors`, whose `All` lists every code, `watch-only` among them).
+  a `CompanionError(Code, Message)` (codes in `CompanionErrors`, whose `All` lists every code, `watch-only` among them, though the program never sends it).
   Parsing is strict: one JSON object, `"v": 1`, an id of 1 to 64 letters, digits, `-` or `_`, a known `type`, no field
   twice, and at most `MaxRequestBytes`. A `pay` needs a `monero:` link that passes `CleanPaymentUri` (at most 4096
   characters, nothing hidden in it), `origin` is reduced to `scheme://host[:port]` (an ASCII host, an IPv6 address in

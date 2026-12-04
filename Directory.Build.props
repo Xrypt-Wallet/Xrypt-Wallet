@@ -24,6 +24,10 @@
     <Authors>Xrypt contributors</Authors>
     <PackageProjectUrl>https://github.com/Xrypt-Wallet/Xrypt-Wallet</PackageProjectUrl>
     <Copyright>Copyright (c) 2026 Xrypt contributors</Copyright>
+    <!-- The compiler writes the description as the Comments entry of the version information, so the official
+         address can be read from the file, for example with (Get-Item .\Xrypt.exe).VersionInfo.Comments
+         (SECURITY.md, Where Xrypt comes from). -->
+    <Description>Xrypt, a Monero wallet. Official source: https://github.com/Xrypt-Wallet/Xrypt-Wallet</Description>
   </PropertyGroup>
 
   <!-- The official address is written into every assembly, next to the OfficialSource constant that the app shows. -->

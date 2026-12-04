@@ -4,6 +4,7 @@
 # tools/runtime-packs.sha512.
 #
 #   tools/runtime-packs.sh check [--restore]   fail when a pack in the NuGet cache is not the pinned one
+#   tools/runtime-packs.sh locks [DIR]         fail when a publish restore added a package to a lock file
 #   tools/runtime-packs.sh update              rewrite the pin file from a clean download (after raising the SDK)
 #
 # --restore runs the publish restore first, which downloads the packs without building anything. The hash is the
@@ -15,6 +16,15 @@
 # version a publish on this computer uses. When that version is not in the pin file, the check fails: the SDK in
 # global.json changed, and the pins are reviewed and refreshed with "update" in the same change. Packs of other
 # versions in a shared NuGet cache (left by an older SDK) are counted and skipped, since no publish here uses them.
+#
+# The SDK carries the apphost pack of the system it runs on in its own packs folder, and a publish for that system
+# takes the host stub (singlefilehost, the start of the executable) from there, not from NuGet. The check therefore
+# downloads every platform's apphost pack and requires each file of the SDK's own copy to equal the same file in the
+# pinned package.
+#
+# "locks" compares the lock files after a publish with the committed ones (in DIR, laid out like the repository, or
+# in git's HEAD) and fails on any package the publish restore added beyond the single-file analyzer tasks
+# (Microsoft.NET.ILLink.Tasks). A package the SDK starts to bring in silently would otherwise pass unseen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v openssl > /dev/null || { echo "::error::openssl is needed to hash the packs"; exit 1; }
@@ -23,16 +33,48 @@ PINS=tools/runtime-packs.sha512
 PROJECT=src/Xrypt.App/Xrypt.App.csproj
 RIDS="win-x64 linux-x64 osx-x64 osx-arm64"
 
+LOCKS="src/Xrypt.App/packages.lock.json src/Xrypt.Engine/packages.lock.json"
+
+# Prints the package ids a lock file names, lower-cased, one per line: the objects at the third level
+# ("dependencies", then a target such as net10.0 or net10.0/linux-x64, then the package).
+lock_ids() {
+    tr -d '\r' | grep -oE '^ {6}"[^"]+": \{' | sed -E 's/^ +"([^"]+)".*/\1/' | tr 'A-Z' 'a-z' | sort -u
+}
+
+# Fails when a lock file in the working tree names a package that the committed one ($1, a folder laid out like the
+# repository; git's HEAD when empty) does not, other than the single-file analyzer tasks the publish restore adds.
+lock_additions() {
+    local committed=${1:-} f added failed=0
+    if [ -n "$committed" ] && command -v cygpath > /dev/null 2>&1; then
+        committed=$(cygpath -u "$committed")
+    fi
+    for f in $LOCKS; do
+        if [ -n "$committed" ]; then
+            added=$(comm -13 <(lock_ids < "$committed/$f") <(lock_ids < "$f"))
+        else
+            added=$(comm -13 <(git show "HEAD:$f" | lock_ids) <(lock_ids < "$f"))
+        fi
+        added=$(grep -vx 'microsoft.net.illink.tasks' <<< "$added" || true)
+        if [ -n "$added" ]; then
+            echo "::error::the publish restore added packages to $f that the committed lock file does not name: $(tr '\n' ' ' <<< "$added")"
+            failed=1
+        fi
+    done
+    return $failed
+}
+
 restore() {
     # The publish restore, for which the project sets self-contained. It adds the single-file analyzer package to
-    # packages.lock.json, which is not committed, so the lock files are restored afterward.
+    # packages.lock.json, which is not committed, so the lock files are restored afterward, once nothing else was added.
     local backup rc=0
     backup=$(mktemp -d)
-    cp src/Xrypt.Engine/packages.lock.json "$backup/core.json"
-    cp src/Xrypt.App/packages.lock.json "$backup/desktop.json"
+    mkdir -p "$backup/src/Xrypt.Engine" "$backup/src/Xrypt.App"
+    cp src/Xrypt.Engine/packages.lock.json "$backup/src/Xrypt.Engine/packages.lock.json"
+    cp src/Xrypt.App/packages.lock.json "$backup/src/Xrypt.App/packages.lock.json"
     dotnet restore "$PROJECT" -p:_IsPublishing=true || rc=$?
-    cp "$backup/core.json" src/Xrypt.Engine/packages.lock.json
-    cp "$backup/desktop.json" src/Xrypt.App/packages.lock.json
+    [ "$rc" -ne 0 ] || lock_additions "$backup" || rc=$?
+    cp "$backup/src/Xrypt.Engine/packages.lock.json" src/Xrypt.Engine/packages.lock.json
+    cp "$backup/src/Xrypt.App/packages.lock.json" src/Xrypt.App/packages.lock.json
     rm -rf "$backup"
     return $rc
 }
@@ -73,6 +115,38 @@ sha512_base64() {
     openssl dgst -sha512 -binary "$1" | base64 | tr -d '\r\n'
 }
 
+# Compares each file of the SDK's own apphost packs (for the system the SDK runs on) with the same file inside the
+# pinned NuGet package of that version, which the caller has already checked. Prints how many files were compared.
+sdk_hosts_match() {
+    local version=$1 packs dir rid native nupkg f name sdk pinned compared=0 failed=0
+    command -v unzip > /dev/null || { echo "::error::unzip is needed to compare the SDK's apphost pack with the pinned one" >&2; return 1; }
+    packs=$(dotnet msbuild "$PROJECT" -getProperty:NetCoreTargetingPackRoot | tr -d '\r\n')
+    [ -n "$packs" ] || { echo "::error::could not read the SDK's packs folder" >&2; return 1; }
+    if command -v cygpath > /dev/null 2>&1; then
+        packs=$(cygpath -u "$packs")
+    fi
+    dir=$(cache_dir)
+    for rid in $RIDS; do
+        native="$packs/Microsoft.NETCore.App.Host.$rid/$version/runtimes/$rid/native"
+        [ -d "$native" ] || continue
+        nupkg="$dir/microsoft.netcore.app.host.$rid/$version/microsoft.netcore.app.host.$rid.$version.nupkg"
+        [ -f "$nupkg" ] || { echo "::error::the $version apphost pack for $rid is not in the NuGet cache, so the SDK's copy could not be compared" >&2; failed=1; continue; }
+        for f in "$native"/*; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f")
+            sdk=$(sha512_base64 "$f")
+            pinned=$(unzip -p "$nupkg" "runtimes/$rid/native/$name" | openssl dgst -sha512 -binary | base64 | tr -d '\r\n')
+            if [ "$sdk" != "$pinned" ]; then
+                echo "::error::the SDK's $rid apphost file $name differs from the pinned Microsoft.NETCore.App.Host.$rid $version package" >&2
+                failed=1
+            fi
+            compared=$((compared + 1))
+        done
+    done
+    echo "$compared"
+    return $failed
+}
+
 # Prints the version of the runtime packs that the SDK selected by global.json publishes with.
 sdk_pack_version() {
     dotnet msbuild "$PROJECT" -getProperty:BundledNETCoreAppPackageVersion | tr -d '\r\n '
@@ -110,6 +184,7 @@ case "${1:-check}" in
         [ "${2:-}" = "--restore" ] && restore
         want=$(sdk_pack_version)
         [ -n "$want" ] || { echo "::error::could not read the SDK's runtime pack version"; exit 1; }
+        fetch_hosts "$want" # every platform's apphost pack, including the one the SDK carries itself
         failed=0
         seen=0
         skipped=0
@@ -142,10 +217,22 @@ case "${1:-check}" in
                 echo "::error::the $want runtime pack for $rid was not downloaded, so nothing was checked for it"
                 failed=1
             fi
+            if ! grep -qF "microsoft.netcore.app.host.$rid $want " <<< "$entries"; then
+                echo "::error::the $want apphost pack for $rid was not downloaded, so nothing was checked for it"
+                failed=1
+            fi
         done
+        hosts=0
+        if [ "$failed" -eq 0 ]; then
+            hosts=$(sdk_hosts_match "$want" | tail -n 1) || failed=1
+        fi
         [ "$seen" -gt 0 ] || { echo "::error::no runtime packs found in the NuGet cache"; failed=1; }
-        [ "$failed" -eq 0 ] && echo "The runtime packs match $PINS ($seen of version $want checked, $skipped of other versions skipped)."
+        [ "$failed" -eq 0 ] && echo "The runtime packs match $PINS ($seen of version $want checked, $skipped of other versions skipped; $hosts files of the SDK's own apphost pack equal the pinned ones)."
         exit "$failed"
+        ;;
+    locks)
+        lock_additions "${2:-}"
+        echo "The lock files name no package beyond the committed ones and the single-file analyzer tasks."
         ;;
     update)
         # A cache of its own, so only the packs this SDK brings are recorded.
@@ -162,7 +249,7 @@ case "${1:-check}" in
         echo "Wrote $PINS"
         ;;
     *)
-        echo "usage: $0 check [--restore] | update" >&2
+        echo "usage: $0 check [--restore] | locks [DIR] | update" >&2
         exit 2
         ;;
 esac

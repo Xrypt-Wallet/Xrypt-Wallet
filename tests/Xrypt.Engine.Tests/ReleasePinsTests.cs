@@ -117,14 +117,22 @@ public class ReleasePinsTests
     public void TheVersionIsTheSameEverywhereItIsWritten()
     {
         // A release writes its version by hand in four files, so one left behind fails here.
-        string project = Read("src", "Xrypt.App", "Xrypt.App.csproj");
+        AssertVersionWrittenEverywhere(Read("src", "Xrypt.App", "Xrypt.App.csproj"), Read("Directory.Build.props"),
+            Read("src", "Xrypt.App", "app.manifest"), Read("CHANGELOG.md"));
+    }
+
+    /// <summary>Asserts the version rule on the given file texts. A pre-release (1.0.3-rc.1) is allowed, as the release
+    /// workflow and RELEASE.md allow it; the numeric forms (FileVersion, the manifest) carry its numeric part.</summary>
+    internal static void AssertVersionWrittenEverywhere(string project, string props, string manifest, string changelog)
+    {
         string release = Regex.Match(project, "<ReleaseVersion>([^<]*)</ReleaseVersion>").Groups[1].Value;
-        Assert.Matches(@"^\d+\.\d+\.\d+$", release);
+        Assert.Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", release);
+        string numeric = release.Split('-')[0];
         Assert.Contains($"<Version>{release}</Version>", project, StringComparison.Ordinal);
-        Assert.Contains($"<FileVersion>{release}.0</FileVersion>", project, StringComparison.Ordinal);
-        Assert.Contains($"<Version>{release}</Version>", Read("Directory.Build.props"), StringComparison.Ordinal);
-        Assert.Contains($"<assemblyIdentity version=\"{release}.0\" name=\"Xrypt.App\" />", Read("src", "Xrypt.App", "app.manifest"), StringComparison.Ordinal);
-        Assert.Contains($"\n## {release}\n", Read("CHANGELOG.md").Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains($"<FileVersion>{numeric}.0</FileVersion>", project, StringComparison.Ordinal);
+        Assert.Contains($"<Version>{release}</Version>", props, StringComparison.Ordinal);
+        Assert.Contains($"<assemblyIdentity version=\"{numeric}.0\" name=\"Xrypt.App\" />", manifest, StringComparison.Ordinal);
+        Assert.Contains($"\n## {release}\n", changelog.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
     [Fact]

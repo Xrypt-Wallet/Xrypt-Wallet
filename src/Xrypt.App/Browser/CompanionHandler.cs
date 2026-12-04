@@ -120,9 +120,8 @@ internal sealed class CompanionHandler
                     PaymentOffer.Held => CompanionProtocol.Ok(r.Id, w => w.WriteString("result", "held")),
                     // One refusal covers every case the app declines without giving a reason. A watch-only wallet
                     // looks the same as a payment under confirmation, because the status reply hides the wallet kind.
+                    // A filled form or a payment to check never reaches here: Deliver holds those (result "held").
                     PaymentOffer.Confirming or PaymentOffer.WatchOnly or PaymentOffer.SecureWallet => Fail(r.Id, CompanionErrors.Busy, "Xrypt did not open the request. Check the app."),
-                    PaymentOffer.FormInUse => Fail(r.Id, CompanionErrors.Busy, "Xrypt's Send form holds a payment you started. Send or clear that one first."),
-                    PaymentOffer.CheckLastPayment => Fail(r.Id, CompanionErrors.Busy, "Xrypt is showing a payment that may already have been sent. Check it in the app first."),
                     _ => Fail(r.Id, CompanionErrors.NoVault, "Xrypt has no wallet yet. Set it up first."),
                 };
 

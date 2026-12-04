@@ -200,7 +200,9 @@ macOS on Apple Silicon). On macOS the check that the wallet backend's port belon
 `netstat`; it is the newest of the three platform checks and has had the least use ([SECURITY.md](SECURITY.md#limits)).
 
 On Windows, `Xrypt-<tag>-win-x64-setup.exe` (or the `.msi`, for MSI deployments) installs for your user
-without administrator rights, adds a Start menu entry and an uninstaller, and never touches the vault. Binaries
+without administrator rights, adds a Start menu entry and an uninstaller, and never touches the vault. Pick one of
+the two and keep to it: both install to `%LOCALAPPDATA%\Programs\Xrypt` but track it separately, so uninstalling one
+removes the program the other still lists. Binaries
 and installers are unsigned, so Windows SmartScreen and macOS Gatekeeper ask before the first run. The
 `...-browser-chrome.zip` and `...-browser-firefox.zip` files beside them are the optional Browser link (see
 [the guide](#pay-from-the-browser)).
@@ -583,13 +585,15 @@ network on the create screen resets generated seeds and heights.
 | `...\Xrypt\attempts.json` | The wrong-password count, the Slow down and auto-destroy settings, and a pending change to them | No secrets and no trace of what was typed |
 | `...\Xrypt\logs\` | Diagnostic log | Seeds, passwords and keys redacted, and nothing per wallet (no heights, nodes or send events) |
 | `%TEMP%\xrypt_*` (one per open wallet) | wallet-rpc's restored wallet files, its log and its ring database | Shredded (overwritten and deleted) at lock and exit, private to your user |
-| `%LOCALAPPDATA%\Xrypt\monero-cli\` (Linux `~/.local/share/Xrypt/monero-cli/`) | `monero-wallet-rpc`, only if Download & install put it there | Not secret (an official, signature-checked binary) |
-| `%LOCALAPPDATA%\Xrypt\tor\` (Linux `~/.local/share/Xrypt/tor/`) | `tor` and its GeoIP files, only if Download & install in the Tor panel put them there | Not secret (Tor Project's signature-checked build) |
-| `%LOCALAPPDATA%\Xrypt\tor-data\` (Linux `~/.local/share/Xrypt/tor-data/`) | Tor's own state (consensus cache, guard choice) while the built-in Tor is used | Not secret, but shows that Tor is used on this computer |
+| `%LOCALAPPDATA%\Xrypt\monero-cli\` (Linux `~/.local/share/Xrypt/monero-cli/`, macOS `~/Library/Application Support/Xrypt/monero-cli/`) | `monero-wallet-rpc`, only if Download & install put it there | Not secret (an official, signature-checked binary) |
+| `%LOCALAPPDATA%\Xrypt\tor\` (Linux `~/.local/share/Xrypt/tor/`, macOS `~/Library/Application Support/Xrypt/tor/`) | `tor` and its GeoIP files, only if Download & install in the Tor panel put them there | Not secret (Tor Project's signature-checked build) |
+| `%LOCALAPPDATA%\Xrypt\tor-data\` (Linux `~/.local/share/Xrypt/tor-data/`, macOS `~/Library/Application Support/Xrypt/tor-data/`) | Tor's own state (consensus cache, guard choice) while the built-in Tor is used | Not secret, but shows that Tor is used on this computer |
 | Browser connections and `monero:` links (only once turned on in Settings) | Native messaging host manifests and registry keys naming this Xrypt ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md#install)) | Not secret, but they show that Xrypt is installed |
 
 On Linux and macOS the `Xrypt` folder is `0700` and its files `0600` whatever the umask (an existing folder is
-tightened at startup), and exports and seed backups are written `0600` too.
+tightened at startup), and exports and seed backups are written `0600` too. On macOS the vault, the Monero and Tor
+installs and Tor's state all sit in the one folder `~/Library/Application Support/Xrypt`, since macOS has no separate
+local data folder.
 
 A public node's operator can see your IP address and the transactions you broadcast (not the balance or history)
 and, with several wallets open, that the same computer is syncing all of them. For privacy, run your own node, or
@@ -709,9 +713,11 @@ transaction spends. The recipient of a transaction that combines several of your
 together, and freezing keeps a coin you want separate out of it.
 
 **Can it be used on mainnet?**
-Yes. Sending and receiving have been tested on mainnet with real funds, but that is not an audit, and the program has
-not had one. Try it on stagenet first, keep every 25-word seed backed up offline, and keep in it only what you could
-afford to lose until it has had a third-party audit. How much to put in is your decision.
+Yes, within one rule ([SECURITY.md](SECURITY.md#before-you-trust-it-with-real-funds)): Xrypt is an unaudited beta: use
+it on mainnet only with an amount you can afford to lose, after a full run on stagenet, until it has had an
+independent audit. Sending and
+receiving have been tested on mainnet with real funds, but that is not an audit. Keep every 25-word seed backed up
+offline. How much to put in is your decision.
 
 **Can a transaction key be used to spend?**
 No. A transaction key proves one specific payment and nothing else. Never share the 25-word seed or the spend key,

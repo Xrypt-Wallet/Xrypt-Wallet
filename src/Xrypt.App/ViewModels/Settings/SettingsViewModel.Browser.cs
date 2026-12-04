@@ -133,7 +133,7 @@ public sealed partial class SettingsViewModel
                     ? check.Altered
                         ? "Changed by something other than Xrypt: it still points here, but not in the way Xrypt set it up (for example, another extension is allowed). Connect again to restore it."
                         : "Changed by something other than Xrypt: it no longer points to Xrypt."
-                    : (check.Altered ? "Changed by something other than Xrypt. " : string.Empty) + "Points to " + ForeignText.Clean(target, 80), false, true, true),
+                    : (check.Altered ? "Changed by something other than Xrypt. " : string.Empty) + "Points to " + ForeignText.ShowPath(target, 80), false, true, true),
             RegistrationState.NotRegistered when watched => ("Removed", "Removed by something other than Xrypt.", false, true, true),
             RegistrationState.NotRegistered => ("Not connected", string.Empty, false, false, false),
             _ => ("Not offered on this system", string.Empty, false, false, false),
