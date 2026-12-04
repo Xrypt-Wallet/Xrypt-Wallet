@@ -19,8 +19,10 @@
 #
 # The SDK carries the apphost pack of the system it runs on in its own packs folder, and a publish for that system
 # takes the host stub (singlefilehost, the start of the executable) from there, not from NuGet. The check therefore
-# downloads every platform's apphost pack and requires each file of the SDK's own copy to equal the same file in the
-# pinned package.
+# downloads every platform's apphost pack and requires the SDK's own singlefilehost and apphost (.exe on Windows) to
+# equal the same files in the pinned package. The other files there (libnethost, nethost.h and the like) serve
+# programs that host .NET themselves and never reach a published program, and the macOS SDK's libnethost.dylib
+# differs from the NuGet copy, so they are not compared.
 #
 # "locks" compares the lock files after a publish with the committed ones (in DIR, laid out like the repository, or
 # in git's HEAD) and fails on any package the publish restore added beyond the single-file analyzer tasks
@@ -115,8 +117,10 @@ sha512_base64() {
     openssl dgst -sha512 -binary "$1" | base64 | tr -d '\r\n'
 }
 
-# Compares each file of the SDK's own apphost packs (for the system the SDK runs on) with the same file inside the
-# pinned NuGet package of that version, which the caller has already checked. Prints how many files were compared.
+# Compares the host stubs a publish takes from the SDK's own apphost packs (for the system the SDK runs on),
+# singlefilehost and apphost (.exe on win-*), with the same files inside the pinned NuGet package of that version,
+# which the caller has already checked. A stub missing from either side fails, so the check never passes having
+# compared nothing. Prints how many files were compared.
 sdk_hosts_match() {
     local version=$1 packs dir rid native nupkg f name sdk pinned compared=0 failed=0
     command -v unzip > /dev/null || { echo "::error::unzip is needed to compare the SDK's apphost pack with the pinned one" >&2; return 1; }
@@ -131,9 +135,20 @@ sdk_hosts_match() {
         [ -d "$native" ] || continue
         nupkg="$dir/microsoft.netcore.app.host.$rid/$version/microsoft.netcore.app.host.$rid.$version.nupkg"
         [ -f "$nupkg" ] || { echo "::error::the $version apphost pack for $rid is not in the NuGet cache, so the SDK's copy could not be compared" >&2; failed=1; continue; }
-        for f in "$native"/*; do
-            [ -f "$f" ] || continue
-            name=$(basename "$f")
+        local ext=""
+        case "$rid" in win-*) ext=".exe" ;; esac
+        for name in "singlefilehost$ext" "apphost$ext"; do
+            f="$native/$name"
+            if [ ! -f "$f" ]; then
+                echo "::error::the SDK's $rid apphost pack has no $name, so it could not be compared" >&2
+                failed=1
+                continue
+            fi
+            if ! unzip -l "$nupkg" "runtimes/$rid/native/$name" > /dev/null 2>&1; then
+                echo "::error::the pinned Microsoft.NETCore.App.Host.$rid $version package has no $name" >&2
+                failed=1
+                continue
+            fi
             sdk=$(sha512_base64 "$f")
             pinned=$(unzip -p "$nupkg" "runtimes/$rid/native/$name" | openssl dgst -sha512 -binary | base64 | tr -d '\r\n')
             if [ "$sdk" != "$pinned" ]; then
@@ -227,7 +242,7 @@ case "${1:-check}" in
             hosts=$(sdk_hosts_match "$want" | tail -n 1) || failed=1
         fi
         [ "$seen" -gt 0 ] || { echo "::error::no runtime packs found in the NuGet cache"; failed=1; }
-        [ "$failed" -eq 0 ] && echo "The runtime packs match $PINS ($seen of version $want checked, $skipped of other versions skipped; $hosts files of the SDK's own apphost pack equal the pinned ones)."
+        [ "$failed" -eq 0 ] && echo "The runtime packs match $PINS ($seen of version $want checked, $skipped of other versions skipped; $hosts host stubs of the SDK's own apphost pack equal the pinned ones)."
         exit "$failed"
         ;;
     locks)

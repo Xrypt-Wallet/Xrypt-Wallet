@@ -743,12 +743,14 @@ The release workflow builds only from a commit on the default branch, with the o
 names, and holds the runtime and apphost packs it embeds to the hashes committed in
 `tools/runtime-packs.sha512`, which no lock file can describe. The pack check hashes each downloaded package
 itself, and NuGet's checksum beside it must agree. The SDK brings its own copy of the apphost pack for the system it
-runs on, which is where the start of that system's executable comes from, so every file of that copy must equal the
-same file in the pinned package. A publish restore may add nothing to the lock files beyond the single-file analyzer
-tasks. The files a release carries have a build attestation when GitHub can store one for the repository (the
-release notes say so): `gh attestation verify <file> --repo <owner>/<repo>` says which workflow, commit and run made
-a file, which a `SHA256SUMS` made in the same run cannot. The binaries and installers are unsigned. The Linux and macOS
-archives are packed with root as the owner, so extracting them with `sudo` gives no local account the program.
+runs on, which is where the start of that system's executable comes from, so its host stubs (singlefilehost and
+apphost) must equal the same files in the pinned package. The pack's other files never reach a published program,
+so they are not compared. A publish restore may add nothing to the lock files beyond the
+single-file analyzer tasks. The files a release carries have a build attestation when GitHub can store one for the
+repository (the release notes say so): `gh attestation verify <file> --repo <owner>/<repo>` says which workflow,
+commit and run made a file, which a `SHA256SUMS` made in the same run cannot. The binaries and installers are
+unsigned. The Linux and macOS archives are packed with root as the owner, so extracting them with `sudo` gives no
+local account the program.
 
 ## Network and Tor
 

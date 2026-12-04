@@ -136,7 +136,8 @@ What changed:
   publish scripts also check the runtime packs against their pins, put the documents beside the program, and check
   and put back the lock files that a publish restore changes. CI now runs both publish scripts.
 - `tools/runtime-packs.sh` checks the packs of the version the SDK publishes with, so packs that an older SDK left
-  in a shared NuGet cache no longer fail it. It also checks the SDK's own apphost files against the pinned packages.
+  in a shared NuGet cache no longer fail it. It also checks the SDK's own host stubs (`singlefilehost` and
+  `apphost`) against the pinned packages.
 - The CI integration job runs the official Monero CLI, checked by its signature, and fails when its settings are
   missing.
 - A repository `NuGet.config` maps every package to nuget.org, and the release job's checkout keeps no token.
