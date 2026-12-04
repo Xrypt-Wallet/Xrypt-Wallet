@@ -364,6 +364,7 @@ Copyright © 1998-2004  David Turner and Werner Lemberg
 
 For full copyright notices consult the individual files in the package.
 
+
 Permission is hereby granted, without written agreement and without
 license or royalty fees, to use, copy, modify, and distribute this
 software and its documentation for any purpose, provided that the
@@ -955,6 +956,7 @@ compatible to the above two licenses.
 The MD5 checksum support (only used for debugging in development builds)
 is in the public domain.
 
+
 --- end of LICENSE.TXT ---
 
 --- FTL.TXT ---
@@ -966,6 +968,8 @@ is in the public domain.
 
                     Copyright 1996-2002, 2006 by
           David Turner, Robert Wilhelm, and Werner Lemberg
+
+
 
 Introduction
 ============
@@ -1001,6 +1005,7 @@ Introduction
   We  disclaim  all warranties  covering  The  FreeType Project  and
   assume no liability related to The FreeType Project.
 
+
   Finally,  many  people  asked  us  for  a  preferred  form  for  a
   credit/disclaimer to use in compliance with this license.  We thus
   encourage you to use the following text:
@@ -1012,6 +1017,7 @@ Introduction
 
   Please replace <year> with the value from the FreeType version you
   actually use.
+
 
 Legal Terms
 ===========
@@ -1121,6 +1127,7 @@ Legal Terms
   Our home page can be found at
 
     http://www.freetype.org
+
 
 --- end of FTL.TXT ---
 
@@ -1642,6 +1649,7 @@ libjpeg-turbo is covered by three compatible BSD-style open source licenses:
   This license is a subset of the other two, and it covers the libjpeg-turbo
   SIMD extensions.
 
+
 Complying with the libjpeg-turbo Licenses
 =========================================
 
@@ -1759,6 +1767,7 @@ Some of this code is DUAL-LICENSED.  If you use MHD without HTTPS/SSL
 support, you are free to choose between the LGPL and the eCos License
 (http://ecos.sourceware.org/license-overview.html).  If you compile
 MHD with HTTPS support, you must obey the terms of the GNU LGPL.
+
 
 		  GNU LESSER GENERAL PUBLIC LICENSE
 		       Version 2.1, February 1999
@@ -3186,7 +3195,7 @@ END OF Sergio0694/ComputeSharp NOTICES AND INFORMATION
 
 ## .NET runtime third-party notices
 
-From the .NET 10.0.12 runtime pack (`THIRD-PARTY-NOTICES.TXT`), unchanged. The runtime in a given release is the .NET 10 servicing release that was current when it was built; later ones may add components, and the current list is at <https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT>.
+From the .NET 10.0.15 runtime pack (`THIRD-PARTY-NOTICES.TXT`), unchanged. The runtime in a given release is the .NET 10 servicing release that was current when it was built; later ones may add components, and the current list is at <https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT>.
 
 ~~~~~~
 .NET Runtime uses third-party libraries or other resources that may be
@@ -3215,8 +3224,10 @@ http://sourceforge.net/projects/slicing-by-8/
 
 Copyright (c) 2004-2006 Intel Corporation - All Rights Reserved
 
+
 This software program is licensed subject to the BSD License,  available at
 http://www.opensource.org/licenses/bsd-license.html.
+
 
 License notice for Unicode data
 -------------------------------
@@ -3289,6 +3300,7 @@ Version 2.0, January 2004
 http://www.apache.org/licenses/
 
 Copyright The OpenTelemetry Authors
+
 
 License notice for LinuxTracepoints
 -----------------------------------
@@ -4169,6 +4181,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+
 License notice for "Faster Unsigned Division by Constants"
 ------------------------------
 
@@ -4177,6 +4190,7 @@ by constants, including codegen instructions. The unsigned division incorporates
 "round down" optimization per ridiculous_fish.
 
 This is free and unencumbered software. Any copyright is dedicated to the Public Domain.
+
 
 License notice for mimalloc
 -----------------------------------
@@ -4279,6 +4293,7 @@ a. No trademark or patent rights held by Affirmer are waived, abandoned, surrend
 b. Affirmer offers the Work as-is and makes no representations or warranties of any kind concerning the Work, express, implied, statutory or otherwise, including without limitation warranties of title, merchantability, fitness for a particular purpose, non infringement, or the absence of latent or other defects, accuracy, or the present or absence of errors, whether or not discoverable, all to the greatest extent permissible under applicable law.
 c. Affirmer disclaims responsibility for clearing rights of other persons that may apply to the Work or any use thereof, including without limitation any person's Copyright and Related Rights in the Work. Further, Affirmer disclaims responsibility for obtaining any necessary consents, permissions or other rights required for any use of the Work.
 d. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
+
 
 License notice for FastFloat algorithm
 -------------------------------------
@@ -4433,6 +4448,7 @@ As an exception, if, as a result of your compiling your source code, portions
 of this Software are embedded into a machine-executable object form of such
 source code, you may redistribute such embedded portions in such object form
 without including the above copyright and permission notices.
+
 
 License for MurmurHash3
 --------------------------------------
@@ -4599,4 +4615,5 @@ NIST-developed software is provided by NIST as a public service. You may use, co
 NIST-developed software is expressly provided "AS IS." NIST MAKES NO WARRANTY OF ANY KIND, EXPRESS, IMPLIED, IN FACT, OR ARISING BY OPERATION OF LAW, INCLUDING, WITHOUT LIMITATION, THE IMPLIED WARRANTY OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND DATA ACCURACY. NIST NEITHER REPRESENTS NOR WARRANTS THAT THE OPERATION OF THE SOFTWARE WILL BE UNINTERRUPTED OR ERROR-FREE, OR THAT ANY DEFECTS WILL BE CORRECTED. NIST DOES NOT WARRANT OR MAKE ANY REPRESENTATIONS REGARDING THE USE OF THE SOFTWARE OR THE RESULTS THEREOF, INCLUDING BUT NOT LIMITED TO THE CORRECTNESS, ACCURACY, RELIABILITY, OR USEFULNESS OF THE SOFTWARE.
 
 You are solely responsible for determining the appropriateness of using and distributing the software and you assume all risks associated with its use, including but not limited to the risks and costs of program errors, compliance with applicable laws, damage to or loss of data, programs or equipment, and the unavailability or interruption of operation. This software is not intended to be used in any situation where a failure could cause risk of injury or damage to property. The software developed by NIST employees is not subject to copyright protection within the United States.
+
 ~~~~~~
