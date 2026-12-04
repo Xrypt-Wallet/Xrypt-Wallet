@@ -37,11 +37,17 @@ public sealed class OpenVaultSnapshotTests : IDisposable
         return VaultStore.Load(_path).OpenSession(pw)!;
     }
 
+    /// <summary>Reads the name without unlocking: an unlock re-seals the slot, after which the session under test
+    /// rightly refuses to save over it (OX2-02).</summary>
     private string NameOnDisk(string password)
     {
-        using OpenVault again = Open(password);
-        Assert.NotNull(again);
-        return again.Profile.Wallets[0].Name;
+        using PinnedSecret pw = Pw(password);
+        (PinnedSecret plaintext, _) = VaultImage.Deserialize(File.ReadAllBytes(_path)).TryUnlock(pw)
+            ?? throw new Xunit.Sdk.XunitException("the password opens nothing");
+        using (plaintext)
+        {
+            return SlotContent.Deserialize(plaintext.Span, out _).Wallets[0].Name;
+        }
     }
 
     private static object StateLockOf(OpenVault s) =>

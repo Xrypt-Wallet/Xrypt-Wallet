@@ -52,67 +52,6 @@ public sealed class OpenVaultSleepSaveTests : IDisposable
         Assert.Equal(FinalSave.Saved, s.SaveThenDispose(TimeSpan.FromSeconds(10))); // a second call does nothing more
     }
 
-    /// <summary>After a duress unlock the other profile's region of wallets.cache is scrubbed in the background. The final
-    /// save before sleep has to zero the key within the two seconds Windows allows without waiting for that scrub, while
-    /// Dispose at lock still waits for it so that nothing writes afterwards.</summary>
-    [Fact]
-    public async Task DuressSessionZeroesKeyInTimeWhileScrubRuns()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"xrtsleepd_{Guid.NewGuid():N}.dat");
-        using var release = new ManualResetEventSlim();
-        using var scrubbing = new ManualResetEventSlim();
-        static PinnedSecret Typed(string s) => PinnedSecret.FromPassword(s.ToCharArray());
-        static WalletCredentials Wallet(string words, bool wipe = false) => new()
-        {
-            Network = MoneroNetwork.Stagenet, Mnemonic = words, DaemonAddress = "http://127.0.0.1:38081", EphemeralWalletPassword = "ABCDEF",
-            WipeOtherSlotOnUnlock = wipe,
-        };
-
-        try
-        {
-            using (PinnedSecret mp = Typed("main-password-123"))
-            using (PinnedSecret dp = Typed("duress-password-456"))
-            {
-                VaultStore.Create(path, mp, Wallet("real seed words"), dp, Wallet("decoy seed words", wipe: true), new VaultCipher.Argon2Parameters(19_456, 2, 1));
-            }
-
-            OpenVault decoy;
-            OpenVault.ScrubForTesting.Value = () =>
-            {
-                scrubbing.Set();
-                release.Wait(TimeSpan.FromSeconds(30));
-            };
-            try
-            {
-                using PinnedSecret dp = Typed("duress-password-456");
-                decoy = VaultStore.Load(path).OpenSession(dp)!;
-            }
-            finally
-            {
-                OpenVault.ScrubForTesting.Value = null;
-            }
-
-            Assert.True(scrubbing.Wait(TimeSpan.FromSeconds(10))); // the scrub is running and held
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Equal(FinalSave.Saved, decoy.SaveThenDispose(TimeSpan.FromSeconds(2)));
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
-            Assert.Throws<ObjectDisposedException>(() => { _ = decoy.SaveAsync(); }); // the key is zeroed
-
-            Task disposing = Task.Run(decoy.Dispose);
-            Assert.NotSame(disposing, await Task.WhenAny(disposing, Task.Delay(300))); // the session ends only after the scrub
-            release.Set();
-            await disposing.WaitAsync(TimeSpan.FromSeconds(10));
-        }
-        finally
-        {
-            release.Set();
-            foreach (string p in new[] { path, ScanCache.PathFor(path), AtomicReplace.PreviousPath(path) })
-            {
-                try { File.Delete(p); } catch (IOException) { }
-            }
-        }
-    }
-
     [Fact]
     public async Task OlderSnapshotNeverOverwritesNewerOne()
     {

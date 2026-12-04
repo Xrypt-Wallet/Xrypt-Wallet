@@ -585,6 +585,26 @@ internal static partial class Program
             $"Enhanced Security border: hidden while off={hiddenWhenOff}, covers the window={coversWindow}, click passes={clickPasses}, edge pixel=({c0},{green},{c2})");
     }
 
+    /// <summary>S5-04: checks that a start with Enhanced Security confirmed reports what Windows refused, says nothing
+    /// when everything worked, and that a refused backend is reported once it is known.</summary>
+    private static void CheckEnhancedStartShortfall()
+    {
+        var quiet = new MainWindowViewModel(new UnlockViewModel()) { EnhancedSecurityShortfall = () => null };
+        quiet.EnhancedSecurityStarted();
+        bool silentWhenWhole = !quiet.HasNotice;
+
+        const string refused = "screenshots and screen sharing may still capture the window. Details are in the log.";
+        var shell = new MainWindowViewModel(new UnlockViewModel()) { EnhancedSecurityShortfall = () => refused };
+        shell.EnhancedSecurityStarted();
+        bool toldAtStart = shell.Notice == MainWindowViewModel.ShortfallNoticeStart + refused && shell.NoticeIsWarning;
+        shell.DismissNoticeCommand.Execute(null);
+        shell.EnhancedSecurityBackendUnprotected();
+        bool toldOfBackend = shell.Notice == MainWindowViewModel.BackendUnprotectedNotice && shell.NoticeIsWarning;
+        Expect(silentWhenWhole && toldAtStart && toldOfBackend,
+            "Enhanced Security start report ok: nothing when whole, a warning for what Windows refused, and one for a refused backend.",
+            $"Enhanced Security start report: silent when whole={silentWhenWhole}, told at start={toldAtStart}, told of backend={toldOfBackend}");
+    }
+
     /// <summary>Checks that Keep sync progress is off by default, saves on, and removes the kept file when saved off.</summary>
     private static void CheckKeepSyncProgressSwitch()
     {

@@ -11,8 +11,9 @@ namespace Xrypt.Engine.Vault;
 /// <item>The file has a fixed number of equal slots (<see cref="SlotCount"/> = 2). One holds the real profile;
 /// the other holds the decoy or, when no duress password was set, random filler that cannot be told from an
 /// encrypted slot. Someone who takes the file cannot prove whether a second profile exists.</item>
-/// <item>The physical slot of the real profile is chosen at random when the file is written, so position
-/// reveals nothing.</item>
+/// <item>The physical slot of the real profile is chosen at random when the vault is created and never moves
+/// afterwards, since each slot's associated data binds it to its position. A single copy of the file reveals
+/// nothing by position; copies taken at different times show which position keeps changing.</item>
 /// </list>
 ///
 /// Layout, with integers in little-endian order:
@@ -244,6 +245,10 @@ public sealed class VaultImage
 
         return crc;
     }
+
+    /// <summary>Returns true when slot <paramref name="slotIndex"/> holds the same bytes in this file and in
+    /// <paramref name="other"/>. Slots are ciphertext, so the comparison needs no constant time.</summary>
+    internal bool SameSlotAs(VaultImage other, int slotIndex) => _slots[slotIndex].AsSpan().SequenceEqual(other._slots[slotIndex]);
 
     /// <summary>Returns the salt a slot's key is derived with, which is its first bytes.</summary>
     internal ReadOnlySpan<byte> SlotSalt(int slotIndex) => _slots[slotIndex].AsSpan(0, VaultCipher.SaltSizeBytes);

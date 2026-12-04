@@ -58,6 +58,17 @@ public sealed class PinnedSecret : IDisposable
     /// </summary>
     internal PinnedSecret? AsTyped { get; private set; }
 
+    /// <summary>
+    /// Gets whether the password this buffer was made from (see <see cref="FromPassword"/>) held an unpaired UTF-16
+    /// surrogate. UTF-8 cannot encode one and puts U+FFFD in its place, so such passwords that differ only there give
+    /// the same key. A vault keyed from one still opens, but no new password may be one (see
+    /// <see cref="RejectUnstorable"/>).
+    /// </summary>
+    internal bool HasUnpairedSurrogate { get; private set; }
+
+    /// <summary>The message for a new password that holds a character UTF-8 cannot encode.</summary>
+    internal const string UnstorableMessage = "This password contains a character that cannot be stored. Choose a different one.";
+
     /// <summary>Returns a plain copy of the bytes, which the caller is then responsible for wiping.</summary>
     public byte[] ToArray() => Span.ToArray();
 
@@ -72,7 +83,13 @@ public sealed class PinnedSecret : IDisposable
         CryptographicOperations.ZeroMemory(_data);
         AsTyped?.Dispose();
         _disposed = true;
+        GC.SuppressFinalize(this);
     }
+
+    // A buffer whose Dispose was missed is zeroed on collection rather than left in place, since the pinned heap is
+    // never compacted and the bytes would stay readable until that memory is reused. The array is held only here, so
+    // it is still in place to zero. The typed form has its own finalizer.
+    ~PinnedSecret() => CryptographicOperations.ZeroMemory(_data);
 
     /// <summary>
     /// Encodes a password as UTF-8 in a pinned, wipeable buffer and clears the source characters. The text is
@@ -87,16 +104,20 @@ public sealed class PinnedSecret : IDisposable
         char[]? composed = null;
         try
         {
+            bool hasUnpaired = HasUnpaired(password);
             composed = Composed(password);
             if (composed is null)
             {
-                return Utf8(password);
+                PinnedSecret typed = Utf8(password);
+                typed.HasUnpairedSurrogate = hasUnpaired;
+                return typed;
             }
 
             PinnedSecret buffer = Utf8(composed);
             try
             {
                 buffer.AsTyped = Utf8(password);
+                buffer.HasUnpairedSurrogate = hasUnpaired;
                 return buffer;
             }
             catch
@@ -185,6 +206,34 @@ public sealed class PinnedSecret : IDisposable
                 Array.Clear(decomposed);
             }
         }
+    }
+
+    /// <summary>Throws <see cref="ArgumentException"/> when <paramref name="newPassword"/>, about to become a vault
+    /// password, held an unpaired surrogate (see <see cref="HasUnpairedSurrogate"/>). Checks that a password opens
+    /// something stay tolerant, so a vault keyed from such a password still opens.</summary>
+    internal static void RejectUnstorable(PinnedSecret newPassword, string paramName)
+    {
+        if (newPassword.HasUnpairedSurrogate)
+        {
+            throw new ArgumentException(UnstorableMessage, paramName);
+        }
+    }
+
+    private static bool HasUnpaired(ReadOnlySpan<char> text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++; // a valid pair
+            }
+            else if (char.IsSurrogate(text[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Returns the NFC form of <paramref name="text"/> in a pinned array the caller clears, or null when

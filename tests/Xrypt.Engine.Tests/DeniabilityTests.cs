@@ -395,7 +395,7 @@ public class DeniabilityTests : IDisposable
     }
 
     [Fact]
-    public void BareDuressUnlockWipesRealCacheRegionAndKeepsDecoy()
+    public void BareDuressUnlockLeavesCacheAndKeepsDecoy()
     {
         CreateVault(withDecoy: true, decoyWipes: false);
         using (var dp = Pw("duress-password-456"))
@@ -417,8 +417,7 @@ public class DeniabilityTests : IDisposable
         string syncPath = ScanCache.PathFor(_path);
         string syncPrev = syncPath + ".prev";
         File.WriteAllBytes(syncPrev, "stale sync"u8.ToArray());
-        string backup = _path + ".backup";
-        File.Copy(_path, backup, overwrite: true);
+        byte[] cacheBefore = File.ReadAllBytes(syncPath);
 
         // A coerced unlock through Unlock alone, without OpenSession or SaveSync.
         using (var dp = Pw("duress-password-456"))
@@ -430,12 +429,12 @@ public class DeniabilityTests : IDisposable
         Assert.Equal(ScanCache.FileBytes, new FileInfo(syncPath).Length);
         Assert.False(File.Exists(syncPrev));
 
-        // Even with an earlier vault backup restored, the main region of wallets.cache is already wiped.
-        File.Copy(backup, _path, overwrite: true);
+        // The unlock does not rewrite wallets.cache, as a normal unlock does not (OX2-01). The main region is
+        // unreadable already, because its keys came from the slot just wiped.
+        Assert.Equal(cacheBefore, File.ReadAllBytes(syncPath));
         using (var mp = Pw("main-password-123"))
-        using (OpenVault mainBackup = VaultStore.Load(_path).OpenSession(mp)!)
         {
-            Assert.Null(mainBackup.ReadSync(mainBackup.Profile.ActiveWallet!));
+            Assert.Null(VaultStore.Load(_path).Unlock(mp));
         }
 
         // The decoy's own region survives byte for byte.

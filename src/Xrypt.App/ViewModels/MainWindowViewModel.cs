@@ -335,7 +335,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// lock (shredding their files) follows. Call it on the UI thread.</summary>
     public void LockForSleep()
     {
-        ScrubUiSecretsForLock(closeLockedSettings: true);
+        try
+        {
+            ScrubUiSecretsForLock(closeLockedSettings: true);
+        }
+        catch (Exception ex)
+        {
+            // The backends are ended and the key zeroed below whatever happened here.
+            Log.Error("Clearing the screens before sleep did not finish cleanly", ex);
+        }
+
         if (_profile is null)
         {
             // Even with no vault open, a backend started by the create or restore screen may hold a seed.
@@ -1651,11 +1660,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         TrySaveSettings();
         string? shortfall = EnhancedSecurityShortfall?.Invoke();
         ShowNotice(shortfall is not null
-                ? "Enhanced Security is on, but some of it does not work on this computer: " + shortfall
+                ? ShortfallNoticeStart + shortfall
                 : "Enhanced Security is on. Screenshots and screen sharing no longer capture Xrypt, and only your own keyboard, mouse or touchscreen can use its buttons. " +
                   "Restart Xrypt so its menus and lists are protected as well.",
             warning: shortfall is not null);
     }
+
+    internal const string ShortfallNoticeStart = "Enhanced Security is on, but some of it does not work on this computer: ";
+
+    /// <summary>Reports, at a start with Enhanced Security already confirmed, what Windows refused this time, so the
+    /// green border never stands for protection that is missing. Nothing is shown when everything worked.</summary>
+    internal void EnhancedSecurityStarted()
+    {
+        if (EnhancedSecurityShortfall?.Invoke() is { } shortfall)
+        {
+            ShowNotice(ShortfallNoticeStart + shortfall, warning: true);
+        }
+    }
+
+    internal const string BackendUnprotectedNotice =
+        "Enhanced Security could not protect the memory of the wallet backend, so other programs may still read it. Details are in the log.";
+
+    /// <summary>Reports that Windows refused to protect a wallet backend's memory. It is only known once a backend
+    /// starts, after unlock, so it cannot be part of the report at start or at Leave it on.</summary>
+    internal void EnhancedSecurityBackendUnprotected() => ShowNotice(BackendUnprotectedNotice, warning: true);
 
     /// <summary>Reports at start that Enhanced Security was switched on last time but never
     /// confirmed (the app closed during the countdown), so it was left off.</summary>

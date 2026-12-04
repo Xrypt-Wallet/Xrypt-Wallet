@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Xrypt.Engine.Logging;
 
 namespace Xrypt.Engine.Memory;
 
@@ -9,7 +10,7 @@ namespace Xrypt.Engine.Memory;
 /// for each operation and zeroed straight after, so a memory capture that misses or corrupts any part of the
 /// pool cannot recover it. On Windows the pool itself is also encrypted by the system between uses
 /// (CryptProtectMemory, same-process scope), which leaves neither the key nor the pool readable in a dump. The
-/// pool's pages are locked in RAM when the system permits.
+/// pool's pages are locked in RAM when the system permits, and a refusal is written to the log once per run.
 ///
 /// Each vault session has its own seal: a fresh pool on unlock, zeroed when the session ends by lock or exit,
 /// after which nothing sealed under it can be opened. The seal defends against memory capture, not against code
@@ -34,7 +35,12 @@ public sealed class RamSeal : IDisposable
     {
         _pool = GC.AllocateArray<byte>(PoolBytes, pinned: true);
         RandomNumberGenerator.Fill(_pool);
-        _pagesLocked = PageLock.TryLock(_pool);
+        _pagesLocked = LockForTesting.Value is { } tryLock ? tryLock(_pool) : PageLock.TryLock(_pool);
+        if (!_pagesLocked)
+        {
+            // The same for every session and either password, so the line says nothing about which one opened.
+            Log.WarnOnce("seal-pool-pageable", "The seal pool could not be locked in RAM, so it can be paged to disk.");
+        }
         try
         {
             ProtectPool();
@@ -48,6 +54,9 @@ public sealed class RamSeal : IDisposable
 
     /// <summary>Gets whether the pool's pages are locked in RAM, which keeps them out of the page file and swap.</summary>
     public bool PagesLocked => _pagesLocked;
+
+    /// <summary>Test hook that replaces the page lock, so a test can make the system refuse it. Null in the app.</summary>
+    internal static readonly AsyncLocal<Func<byte[], bool>?> LockForTesting = new();
 
     /// <summary>Test hook invoked wherever the pool is protected, so a test can make protection fail. Null in
     /// the app.</summary>
@@ -208,7 +217,11 @@ public sealed class RamSeal : IDisposable
                 IntPtr at = Marshal.UnsafeAddrOfPinnedArrayElement(pinned, 0);
                 if (OperatingSystem.IsWindows())
                 {
-                    return VirtualLock(at, (UIntPtr)pinned.Length);
+                    // VirtualLock locks no more than the minimum working set allows (about 200 KiB by default), so a
+                    // refusal raises both working-set bounds by twice the pool's size once, as VeraCrypt does, and
+                    // tries again. Raising the minimum takes a right every account has by default.
+                    return VirtualLock(at, (UIntPtr)pinned.Length)
+                           || (GrowWorkingSet(2 * pinned.Length) && VirtualLock(at, (UIntPtr)pinned.Length));
                 }
 
                 return (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) && mlock(at, (UIntPtr)pinned.Length) == 0;
@@ -237,6 +250,26 @@ public sealed class RamSeal : IDisposable
             {
             }
         }
+
+        private static bool GrowWorkingSet(int bytes)
+        {
+            IntPtr self = GetCurrentProcess();
+            nuint extra = (nuint)bytes;
+            return GetProcessWorkingSetSize(self, out UIntPtr minimum, out UIntPtr maximum)
+                   && maximum <= nuint.MaxValue - extra // never true in practice, but an overflow must not end the unlock
+                   && SetProcessWorkingSetSize(self, minimum + extra, maximum + extra);
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetProcessWorkingSetSize(IntPtr process, out UIntPtr minimum, out UIntPtr maximum);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetProcessWorkingSetSize(IntPtr process, UIntPtr minimum, UIntPtr maximum);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

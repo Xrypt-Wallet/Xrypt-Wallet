@@ -17,13 +17,16 @@ public static class PasswordStrength
     private static readonly string[] KeyboardRows = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
     // Very common passwords and trivial variants. They are matched ignoring case after leading and trailing
-    // digits and symbols are trimmed, so "Password123!" and "!password1" both reduce to "password".
+    // digits and symbols are trimmed, so "Password123!" and "!password1" both reduce to "password". An entry is
+    // therefore stored in its trimmed form ("trustno" for "trustno1"), since an entry ending in a digit could
+    // never match.
     private static readonly HashSet<string> CommonPasswords = new(StringComparer.Ordinal)
     {
         "password", "passw0rd", "qwerty", "qwertyuiop", "letmein", "welcome", "admin", "iloveyou",
         "monkey", "dragon", "football", "baseball", "sunshine", "princess", "master", "shadow",
         "monero", "bitcoin", "crypto", "wallet", "secret", "changeme", "abc", "abcdef", "abcdefgh",
-        "trustno1", "superman", "batman", "starwars", "whatever", "freedom", "hello", "login",
+        "trustno", "superman", "batman", "starwars", "whatever", "freedom", "hello", "login",
+        "p@ssword", "qaz2wsx", "zaq12wsx",
     };
 
     private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> CommonBySpan = CommonPasswords.GetAlternateLookup<ReadOnlySpan<char>>();

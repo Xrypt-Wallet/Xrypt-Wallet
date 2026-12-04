@@ -16,6 +16,9 @@ internal static class Program
     // Held for the lifetime of the process and released by the OS on exit.
     private static Mutex? _singleInstanceMutex;
 
+    // The lock on the data folder (see InstanceLock), held like the mutex. The mutex covers one session only.
+    private static FileStream? _instanceLock;
+
     private const string SingleInstanceName = @"Local\Xrypt.Instance";
 
     /// <summary>Signaled by a second launch so the running instance brings its window forward
@@ -59,6 +62,10 @@ internal static class Program
             return caller is { } browser ? RunNativeHost(browser) : 3;
         }
 
+        // Before anything secret is in memory: no core dump of this process or of the programs it starts (see
+        // CrashDumps, which also says why the process stays dumpable on Linux).
+        bool dumpsSuppressed = CrashDumps.Suppress();
+
         // With --remove-registrations, the program removes the browser connections and the monero: link handler
         // that point to it (and only those), so nothing is left pointing to a deleted file.
         if (args is ["--remove-registrations"])
@@ -70,6 +77,11 @@ internal static class Program
         // state).
         AppSettings settings = AppServices.Instance.Settings;
         SettingsWereDamaged = AppSettings.RecoveredFromCorruptFile;
+        if (!dumpsSuppressed)
+        {
+            Log.Initialize(AppServices.Instance.LogsDirectory);
+            Log.Warn("Core dumps could not be turned off for this process.");
+        }
 
         // The way back when Enhanced Security does not recognize the keyboard or mouse of this computer
         // as devices: "Xrypt.exe --no-enhanced-security" switches it off and then starts normally. Not
@@ -105,8 +117,15 @@ internal static class Program
         }
 
         // Two instances would race on wallets.dat and settings.json, start two wallet-rpc children and
-        // defeat the sweep of orphaned temporary folders, so the first instance wins.
+        // defeat the sweep of orphaned temporary folders, so the first instance wins. The mutex is per session,
+        // so a copy started in another session (another terminal, setsid, a second Windows session) is caught by
+        // the lock on the data folder instead.
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceName, out bool createdNew);
+        if (createdNew && !InstanceLock.TryTake(AppServices.Instance.DataDirectory, out _instanceLock))
+        {
+            createdNew = false;
+        }
+
         if (!createdNew)
         {
             Log.Initialize(AppServices.Instance.LogsDirectory);
@@ -153,6 +172,7 @@ internal static class Program
         finally
         {
             GC.KeepAlive(_singleInstanceMutex);
+            GC.KeepAlive(_instanceLock);
         }
     }
 
@@ -196,7 +216,7 @@ internal static class Program
     }
 
     /// <summary>Returns whether a copy of the app holds the single-instance lock (it may still be starting or be
-    /// busy).</summary>
+    /// busy), in this session or, through the lock on the data folder, in another.</summary>
     private static bool IsAppRunning()
     {
         try
@@ -207,7 +227,7 @@ internal static class Program
                 return true;
             }
 
-            return false;
+            return InstanceLock.IsHeld(AppServices.DefaultDataDirectory());
         }
         catch (UnauthorizedAccessException)
         {

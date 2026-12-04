@@ -68,6 +68,29 @@ internal static class SecureDelete
         }
     }
 
+    /// <summary>Removes a temporary file that a write left behind or gave up on: it is overwritten as
+    /// <see cref="File"/> does, and deleted plainly if the overwrite could not remove it (a full copy-on-write disk,
+    /// for example), so the name is free afterwards whenever the system allows. Failures are swallowed.</summary>
+    public static void Discard(string path)
+    {
+        if (System.IO.File.Exists(path))
+        {
+            File(path);
+        }
+
+        try
+        {
+            if (System.IO.File.Exists(path))
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+        catch
+        {
+            // The next write of that name shreds it again.
+        }
+    }
+
     /// <summary>Returns true for a symbolic link, a junction or any other reparse point, whatever its target.</summary>
     internal static bool IsLink(FileSystemInfo info)
     {

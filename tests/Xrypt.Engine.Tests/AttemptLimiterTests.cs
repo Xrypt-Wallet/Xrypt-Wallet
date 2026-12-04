@@ -243,7 +243,8 @@ public class AttemptLimiterTests : IDisposable
     [Fact]
     public void RepeatedWrongPasswordCountsOnceAndSkipsCheck()
     {
-        var guard = CreateLimiter();
+        // Only a session guard remembers refused passwords; the lock screen's guard keeps nothing of them (M1-01).
+        var guard = CreateLimiter().CreateSessionGuard();
         int checks = 0;
         bool Verify(PinnedSecret _)
         {
@@ -265,7 +266,6 @@ public class AttemptLimiterTests : IDisposable
 
         Assert.Equal(1, checks);
         Assert.Equal(1, guard.Failures);
-        Assert.Equal(1, CreateLimiter().Failures);
 
         // The refusal is forgotten when the vault may have changed (a restore, a lock) and after a right password.
         guard.ForgetRefused();
@@ -289,8 +289,9 @@ public class AttemptLimiterTests : IDisposable
     [Fact]
     public void RefusedPasswordListIsCapped()
     {
-        var guard = CreateLimiter();
-        guard.ConfigureNowForTesting(Slowdown.Off, 0);
+        var app = CreateLimiter();
+        app.ConfigureNowForTesting(Slowdown.Off, 0);
+        AttemptLimiter guard = app.CreateSessionGuard(); // only a session guard remembers refused passwords (M1-01)
         for (int i = 0; i <= AttemptLimiter.RefusedCap; i++)
         {
             Assert.True(TryWrongOnce(guard, "wrong-" + i));

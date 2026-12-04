@@ -30,7 +30,8 @@ public enum GuardKind
     /// <summary>The attempt came too soon after the last wrong password, so nothing was checked or counted.</summary>
     Wait,
 
-    /// <summary>The same password was already refused in this run and is refused again at once without counting.</summary>
+    /// <summary>The same password was already refused by this session guard and is refused again at once without
+    /// counting. The guard of the lock screen never answers this (see <see cref="AttemptLimiter.Begin"/>).</summary>
     KnownWrong,
 
     /// <summary>The attempt was counted and written; the caller checks the password and reports through the attempt.</summary>
@@ -97,8 +98,10 @@ public sealed class AttemptLimiter
     private readonly AttemptLimiter? _parent;
     private readonly TimeProvider _clock;
 
-    /// <summary>The key for refused-password digests. It is random per run and never written.</summary>
-    private readonly byte[] _digestKey = RandomNumberGenerator.GetBytes(32);
+    /// <summary>The key for refused-password digests, which only a session guard keeps. It is random per guard and
+    /// never written. The guard of the lock screen has none: a digest beside its key is a verifier for the typed
+    /// password at the cost of one HMAC, and the lock screen is the state in which memory holds no other secret.</summary>
+    private readonly byte[]? _digestKey;
     private readonly List<byte[]> _refusedDigests = [];
 
     private int _failures;
@@ -110,6 +113,15 @@ public sealed class AttemptLimiter
 
     /// <summary>True after a quiet write failed. The file then lags behind memory, and the next guard call writes it again.</summary>
     private bool _isUnsaved;
+
+    /// <summary>True while attempts.json exists but could not be read (another program holds it, a read error, changed
+    /// access rights). Memory then holds defaults that say nothing about the file, so nothing is checked and nothing
+    /// is written over the file until it reads again; each guard call tries.</summary>
+    private bool _isUnreadable;
+
+    /// <summary>True when attempts.json, unreadable at start, read later with an unfinished destroy in it. The app
+    /// completes such a destroy at start, so until the next start nothing is checked.</summary>
+    private bool _isDestroyFoundLate;
 
     /// <summary>Bumped by a destroy, so that an attempt begun before it no longer undoes anything.</summary>
     private long _generation;
@@ -135,6 +147,7 @@ public sealed class AttemptLimiter
     {
         _parent = parent;
         _clock = parent._clock;
+        _digestKey = RandomNumberGenerator.GetBytes(32);
     }
 
     /// <summary>Test hook called with the file text each time the file is written.</summary>
@@ -268,6 +281,7 @@ public sealed class AttemptLimiter
 
         lock (_sync)
         {
+            _ = RefreshIfUnreadableLocked(); // a file still unreadable makes the write below refuse
             DateTimeOffset now = _clock.GetUtcNow();
             ApplyDueLocked(now);
             var before = (_slowdown, _destroyAfter, _pending);
@@ -356,6 +370,7 @@ public sealed class AttemptLimiter
     {
         lock (_sync)
         {
+            _ = RefreshIfUnreadableLocked();
             RetryUnsavedLocked();
             return WaitLocked(_clock.GetUtcNow());
         }
@@ -374,30 +389,41 @@ public sealed class AttemptLimiter
     }
 
     /// <summary>
-    /// Starts an attempt with <paramref name="password"/>. While a wait is running, or for a password already
-    /// refused in this run, nothing is counted and the password is not to be checked. Otherwise the count is raised
+    /// Starts an attempt with <paramref name="password"/>. While a wait is running, or for a password this session
+    /// guard already refused, nothing is counted and the password is not to be checked. Otherwise the count is raised
     /// and written first, after which the caller checks the password and reports through
-    /// <see cref="GuardResult.Attempt"/>.
+    /// <see cref="GuardResult.Attempt"/>. The guard of the lock screen keeps nothing of a refused password, so the
+    /// same wrong password typed there again counts again.
     /// </summary>
     /// <exception cref="IOException">The count could not be written (<see cref="CannotSave"/>). The password is then
     /// not to be checked, so the guard fails closed.</exception>
     public GuardResult Begin(PinnedSecret password)
     {
         ArgumentNullException.ThrowIfNull(password);
-        byte[] digest = HMACSHA256.HashData(_digestKey, password.Span);
+        lock (_sync)
+        {
+            if (RefreshIfUnreadableLocked())
+            {
+                throw new IOException(CannotSave); // the count on disk is unknown, so the guard fails closed
+            }
+        }
+
+        // The digest is taken over the bytes a check tries first (the password as typed, when that differs from its
+        // composed form), so two typings that test different keys never share a digest.
+        byte[]? digest = _digestKey is null ? null : HMACSHA256.HashData(_digestKey, (password.AsTyped ?? password).Span);
         lock (_sync)
         {
             DateTimeOffset now = _clock.GetUtcNow();
             TimeSpan wait = WaitLocked(now);
             if (wait > TimeSpan.Zero)
             {
-                CryptographicOperations.ZeroMemory(digest);
+                ZeroDigest(digest);
                 return new GuardResult(GuardKind.Wait, wait, null);
             }
 
-            if (_refusedDigests.Exists(d => CryptographicOperations.FixedTimeEquals(d, digest)))
+            if (digest is not null && _refusedDigests.Exists(d => CryptographicOperations.FixedTimeEquals(d, digest)))
             {
-                CryptographicOperations.ZeroMemory(digest);
+                ZeroDigest(digest);
                 return new GuardResult(GuardKind.KnownWrong, TimeSpan.Zero, null);
             }
 
@@ -413,7 +439,7 @@ public sealed class AttemptLimiter
             {
                 (_failures, _lastFailureUtc) = (previousFailures, previous);
                 _sequence--;
-                CryptographicOperations.ZeroMemory(digest);
+                ZeroDigest(digest);
                 throw;
             }
 
@@ -514,8 +540,10 @@ public sealed class AttemptLimiter
         }
     }
 
-    /// <summary>Forgets the passwords refused in this run, because the vault was restored or changed or the app
-    /// locked, and a password that was wrong before may be right now.</summary>
+    /// <summary>Forgets the passwords a session guard refused, because the vault was restored or changed or the app
+    /// locked, and a password that was wrong before may be right now. The digests are zeroed, so a session guard
+    /// is told this at lock as well. On the guard of the lock screen, which keeps none, it only retries a write
+    /// that failed.</summary>
     public void ForgetRefused()
     {
         lock (_sync)
@@ -554,19 +582,23 @@ public sealed class AttemptLimiter
         }
     }
 
-    internal FailOutcome Failed(byte[] digest)
+    internal FailOutcome Failed(byte[]? digest)
     {
         lock (_sync)
         {
             _lastFailureUtc = _clock.GetUtcNow();
             _sequence++;
-            if (_refusedDigests.Count >= RefusedCap)
+            if (digest is not null)
             {
-                CryptographicOperations.ZeroMemory(_refusedDigests[0]);
-                _refusedDigests.RemoveAt(0);
+                if (_refusedDigests.Count >= RefusedCap)
+                {
+                    CryptographicOperations.ZeroMemory(_refusedDigests[0]);
+                    _refusedDigests.RemoveAt(0);
+                }
+
+                _refusedDigests.Add((byte[])digest.Clone());
             }
 
-            _refusedDigests.Add((byte[])digest.Clone());
             ApplyDueLocked(_clock.GetUtcNow());
             PersistQuietly();
             return _parent is null && _destroyAfter > 0 && _failures >= _destroyAfter ? FailOutcome.DestroyDue : FailOutcome.Wrong;
@@ -583,6 +615,14 @@ public sealed class AttemptLimiter
     }
 
     private static bool IsValidDestroyAfter(int value) => value == 0 || value is >= 5 and <= 100;
+
+    private static void ZeroDigest(byte[]? digest)
+    {
+        if (digest is not null)
+        {
+            CryptographicOperations.ZeroMemory(digest);
+        }
+    }
 
     private PasswordCheck RefusedCheck(GuardResult begun) => begun.Kind == GuardKind.Wait
         ? new PasswordCheck(CheckVerdict.Waiting, begun.Wait)
@@ -667,6 +707,19 @@ public sealed class AttemptLimiter
         }
     }
 
+    /// <summary>Reads attempts.json again when it could not be read before. Returns true while it still cannot, or
+    /// when it turned out to hold an unfinished destroy.</summary>
+    private bool RefreshIfUnreadableLocked()
+    {
+        if (_isUnreadable)
+        {
+            Load();
+            _isDestroyFoundLate = !_isUnreadable && _destroyPending;
+        }
+
+        return _isUnreadable || _isDestroyFoundLate;
+    }
+
     private void RetryUnsavedLocked()
     {
         if (_isUnsaved)
@@ -710,19 +763,53 @@ public sealed class AttemptLimiter
         string path = _statePath!;
         if (!File.Exists(path))
         {
+            _isUnreadable = false;
             return; // never written, so no failures and the defaults apply
         }
 
+        // A file that exists but cannot be read is tried as often as a write is, since a scanner or a backup may
+        // hold it for a moment. If it still cannot be read, it is left as it is: its content is unknown, and
+        // writing defaults over it would drop a stricter slowdown, auto-destroy or an unfinished destroy for good.
+        string? text = null;
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (new FileInfo(path).Length <= MaxStateBytes)
+                {
+                    text = File.ReadAllText(path, Encoding.UTF8);
+                }
+
+                break;
+            }
+            catch (FileNotFoundException)
+            {
+                _isUnreadable = false;
+                return; // removed in the meantime, which is the same as never written
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= WriteAttempts)
+                {
+                    _isUnreadable = true;
+                    return;
+                }
+
+                Thread.Sleep(WriteRetryPause);
+            }
+            catch (DecoderFallbackException)
+            {
+                break; // read, but not text, so damaged
+            }
+        }
+
+        _isUnreadable = false;
         JsonObject? json = null;
         try
         {
-            var info = new FileInfo(path);
-            if (info.Length <= MaxStateBytes)
-            {
-                json = JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject;
-            }
+            json = text is null ? null : JsonNode.Parse(text) as JsonObject;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DecoderFallbackException)
+        catch (JsonException)
         {
             json = null;
         }
@@ -732,10 +819,11 @@ public sealed class AttemptLimiter
             return;
         }
 
-        // A damaged or unreadable file is treated as if the free tries were used up, so the first wait applies,
-        // with defaults for the rest. Fields that can still be read are kept where they are the stronger choice (a
-        // stricter slowdown, more failures, an auto-destroy setting, an unfinished destroy), so that damaging the
-        // file on purpose cannot lower protection. A waiting weakening is dropped.
+        // A file that was read but is damaged (not JSON, too large, fields missing or out of range) is treated as if
+        // the free tries were used up, so the first wait applies, with defaults for the rest. Fields that can still
+        // be read are kept where they are the stronger choice (a stricter slowdown, more failures, an auto-destroy
+        // setting, an unfinished destroy), so that damaging the file on purpose cannot lower protection beyond what
+        // deleting it does. A waiting weakening is dropped.
         Slowdown? readSlowdown = json is null ? null : ReadSlowdown(json);
         _slowdown = readSlowdown is { } s && s > Slowdown.Standard ? s : Slowdown.Standard;
         int readFailures = json is not null && ReadInt(json, "failures") is { } f and >= 0 and <= 1_000_000 ? f : 0;
@@ -868,7 +956,8 @@ public sealed class AttemptLimiter
     }
 
     /// <summary>Writes the state as an owner-only file, complete and flushed under a temporary name and then moved
-    /// into place in one step. A session guard keeps everything in memory.</summary>
+    /// into place in one step, overwriting the version it replaces (see <see cref="AtomicReplace"/>). A session guard
+    /// keeps everything in memory.</summary>
     /// <param name="retry">When set, the write is tried <see cref="WriteAttempts"/> times, <see cref="WriteRetryPause"/>
     /// apart, before it fails, so that a file held briefly by a scanner or a backup does not block a password check. A
     /// quiet write tries once and is repeated at the next guard call.</param>
@@ -877,6 +966,11 @@ public sealed class AttemptLimiter
         if (_statePath is not { } path)
         {
             return;
+        }
+
+        if (_isUnreadable)
+        {
+            throw new IOException(CannotSave); // never written over a file whose content is unknown
         }
 
         string text = Serialize();
@@ -905,7 +999,11 @@ public sealed class AttemptLimiter
         try
         {
             RestrictedFiles.WriteAllText(tmp, text);
-            File.Move(tmp, path, overwrite: true);
+
+            // Every attempt writes the file, a correct unlock included, so a bare rename would leave one earlier
+            // version per unlock in free space: a timeline of when the vault was used, and the record of a destroy.
+            // The version replaced is overwritten in place instead, as for the vault.
+            AtomicReplace.Replace(tmp, path);
         }
         catch (Exception ex)
         {
@@ -951,10 +1049,10 @@ public sealed class AttemptLimiter
 public sealed class UnlockAttempt
 {
     private readonly AttemptLimiter _guard;
-    private readonly byte[] _digest;
+    private readonly byte[]? _digest;
     private int _reported;
 
-    internal UnlockAttempt(AttemptLimiter guard, byte[] digest, int previousFailures, DateTimeOffset? previousFailureUtc, long sequence, long generation)
+    internal UnlockAttempt(AttemptLimiter guard, byte[]? digest, int previousFailures, DateTimeOffset? previousFailureUtc, long sequence, long generation)
     {
         _guard = guard;
         _digest = digest;
@@ -983,12 +1081,15 @@ public sealed class UnlockAttempt
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(_digest);
+            if (_digest is not null)
+            {
+                CryptographicOperations.ZeroMemory(_digest);
+            }
         }
     }
 
-    /// <summary>Reports a wrong password. It stays counted, and the same password is refused at once for the rest of
-    /// the run. Returns <see cref="FailOutcome.DestroyDue"/> when auto-destroy is on and this attempt reached its
+    /// <summary>Reports a wrong password. It stays counted, and a session guard refuses the same password at once
+    /// until its refusals are forgotten. Returns <see cref="FailOutcome.DestroyDue"/> when auto-destroy is on and this attempt reached its
     /// count.</summary>
     public FailOutcome Failed()
     {
@@ -999,7 +1100,10 @@ public sealed class UnlockAttempt
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(_digest);
+            if (_digest is not null)
+            {
+                CryptographicOperations.ZeroMemory(_digest);
+            }
         }
     }
 
@@ -1014,7 +1118,10 @@ public sealed class UnlockAttempt
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(_digest);
+            if (_digest is not null)
+            {
+                CryptographicOperations.ZeroMemory(_digest);
+            }
         }
     }
 

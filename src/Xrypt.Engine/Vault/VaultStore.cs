@@ -66,6 +66,16 @@ public sealed class VaultStore
 
     public static bool Exists(string path) => File.Exists(path);
 
+    /// <summary>Overwrites and deletes <c>&lt;vault&gt;.tmp</c>, which a write cut short (a crash, a power cut, a
+    /// failed swap) can leave beside the vault: a complete or partial vault, both slots included. Truncating it for
+    /// the next write, or deleting it plainly, would leave those blocks in free space. Call it before writing that
+    /// name and when such a write fails. Best effort; it never throws.</summary>
+    public static void DiscardTemporary(string vaultPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(vaultPath);
+        SecureDelete.Discard(vaultPath + ".tmp");
+    }
+
     /// <summary>
     /// Returns a name under which a restore keeps the vault it is about to replace:
     /// <c>&lt;vault&gt;.replaced-yyyyMMdd-HHmmss</c>, with <c>-2</c>, <c>-3</c> and so on appended until the name is
@@ -146,6 +156,8 @@ public sealed class VaultStore
             throw new ArgumentException("Enter a main password; it cannot be empty.", nameof(mainPassword));
         }
 
+        PinnedSecret.RejectUnstorable(mainPassword, nameof(mainPassword));
+
         if (mainProfile.Wallets.Count == 0)
         {
             throw new ArgumentException("A vault has to contain at least one wallet.", nameof(mainProfile));
@@ -167,6 +179,14 @@ public sealed class VaultStore
 
         if (duressPassword is not null && duressProfile is not null)
         {
+            // An empty duress password would open the decoy, and fire its wipe, for anyone who presses Enter.
+            if (duressPassword.Length == 0)
+            {
+                throw new ArgumentException("Enter a duress password; it cannot be empty.", nameof(duressPassword));
+            }
+
+            PinnedSecret.RejectUnstorable(duressPassword, nameof(duressPassword));
+
             if (duressProfile.Wallets.Count == 0)
             {
                 throw new ArgumentException("The decoy has to contain at least one wallet.", nameof(duressProfile));
@@ -229,8 +249,7 @@ public sealed class VaultStore
     /// </summary>
     public UnlockResult? Unlock(PinnedSecret password)
     {
-        // No session follows a bare unlock to scrub the wiped profile's cache region, so it happens here.
-        Opened? match = OpenAndApplyPolicy(password, scrubSyncCacheNow: true);
+        Opened? match = OpenAndApplyPolicy(password);
         if (match is null)
         {
             return null;
@@ -249,7 +268,7 @@ public sealed class VaultStore
     /// </summary>
     public OpenVault? OpenSession(PinnedSecret password)
     {
-        Opened? match = OpenAndApplyPolicy(password, scrubSyncCacheNow: false); // the session scrubs in the background
+        Opened? match = OpenAndApplyPolicy(password);
         if (match is null)
         {
             return null;
@@ -282,6 +301,7 @@ public sealed class VaultStore
             throw new ArgumentException("Enter a new password; it cannot be empty.", nameof(newPassword));
         }
 
+        PinnedSecret.RejectUnstorable(newPassword, nameof(newPassword));
         lock (_sync)
         {
             Opened? match = OpenWithPolicy(currentPassword, out VaultImage candidate);
@@ -293,11 +313,12 @@ public sealed class VaultStore
             using (match.Slot)
             {
                 // The pending wipe is armed and the sibling copies shredded as soon as the duress password is proven,
-                // before validation or the disk write can throw and lose them.
+                // before validation or the disk write can throw and lose them. The wiped profile's part of
+                // wallets.cache goes with the rekey below, which rewrites that file for every password change.
                 if (match.Wiped)
                 {
                     _pendingWipe = OtherSlot(match.Slot.SlotIndex);
-                    ShredSiblingCopies(_pendingWipe);
+                    ShredSiblingCopies();
                 }
 
                 RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
@@ -363,12 +384,19 @@ public sealed class VaultStore
     }
 
     /// <summary>Returns a copy of the vault as held in memory, on which an open session can try passwords outside
-    /// every lock (a key derivation takes a second or more). The caller clears it.</summary>
+    /// every lock (a key derivation takes a second or more), with a wipe that could not be written yet applied, so
+    /// that no password test still answers for the wiped slot. The caller clears it.</summary>
     internal VaultImage CopyOfFile()
     {
         lock (_sync)
         {
-            return _image.Copy();
+            VaultImage copy = _image.Copy();
+            if (_pendingWipe is int wipe)
+            {
+                copy.FillRandom(wipe);
+            }
+
+            return copy;
         }
     }
 
@@ -467,18 +495,6 @@ public sealed class VaultStore
 
     private static int OtherSlot(int slotIndex) => slotIndex == 0 ? 1 : 0;
 
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch { /* a leftover temporary file is harmless */ }
-    }
-
     /// <summary>
     /// Serializes the profile, hands it to the slot and then zeroes the serialized JSON. The JSON holds the
     /// mnemonics in clear text, and leaving it to the collector would undermine the pinned-buffer handling used
@@ -489,7 +505,10 @@ public sealed class VaultStore
         byte[] payload = SlotContent.Serialize(profile);
         try
         {
-            if (payload.Length > VaultImage.MaxPayloadBytes)
+            // The first open of a decoy that wipes clears its flag, which turns "true" into "false", one byte longer,
+            // and that open has to be able to seal the slot again.
+            int limit = profile.WipeOtherSlotOnUnlock ? VaultImage.MaxPayloadBytes - 1 : VaultImage.MaxPayloadBytes;
+            if (payload.Length > limit)
             {
                 throw new VaultFullException();
             }
@@ -531,6 +550,7 @@ public sealed class VaultStore
         string tmp = _path + ".tmp";
         try
         {
+            DiscardTemporary(_path); // an earlier vault left there by a write cut short is overwritten, not truncated
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp)) // owner-only, since the vault can be attacked offline
             {
                 fs.Write(data, 0, data.Length);
@@ -542,19 +562,19 @@ public sealed class VaultStore
         }
         catch (IOException) when (IsNameTaken(_path))
         {
-            TryDelete(tmp);
+            DiscardTemporary(_path);
             throw new IOException($"Nothing was created because a vault already exists at {_path}.");
         }
         catch
         {
-            TryDelete(tmp);
+            DiscardTemporary(_path);
             throw;
         }
     }
 
     /// <summary>Opens whichever slot the password decrypts, applies its policy and stores the result quietly (see
     /// the comment inside).</summary>
-    private Opened? OpenAndApplyPolicy(PinnedSecret password, bool scrubSyncCacheNow)
+    private Opened? OpenAndApplyPolicy(PinnedSecret password)
     {
         lock (_sync)
         {
@@ -584,10 +604,11 @@ public sealed class VaultStore
 
             if (match.Wiped)
             {
-                // With a session, the wiped slot's cache region is not rewritten here. That takes seconds (128 MiB),
-                // and a duress unlock may not be slower than a normal one, so the session scrubs it in the
-                // background (see OpenVault).
-                ShredSiblingCopies(scrubSyncCacheNow ? OtherSlot(match.Slot.SlotIndex) : null);
+                // The wiped slot's part of wallets.cache is not rewritten here. A normal unlock never writes that
+                // file, so a write now would mark the unlock as a duress one in file times and journals. The part
+                // is unreadable already (its keys came from the slot just destroyed), and the session drops it at its
+                // next write of the cache (see OpenVault).
+                ShredSiblingCopies();
             }
 
             return match;
@@ -601,6 +622,10 @@ public sealed class VaultStore
     /// another vault) and writing into it would mix two vaults. A file with changed Argon2 settings is refused as
     /// well: the header is not covered by the slot tags, the session key was derived under the settings it opened
     /// with, and writing the new ones back would leave both slots unopenable, with each password reported wrong.
+    /// So is a file whose <paramref name="ownSlot"/> differs in any byte from what this store last read or wrote:
+    /// another session on the same slot (a second copy of the program, or another store in this one) re-sealed it
+    /// with the same key and salt, and writing this session's profile over it would silently drop that session's
+    /// changes, a payment record among them.
     /// </summary>
     private VaultImage CurrentImageForWrite(int ownSlot, ReadOnlySpan<byte> ownSalt)
     {
@@ -616,7 +641,8 @@ public sealed class VaultStore
                 throw new IOException("The vault file was changed while it was open. Lock the vault and unlock it again.", ex);
             }
 
-            if (!current.SlotSalt(ownSlot).SequenceEqual(ownSalt) || current.Argon != _image.Argon)
+            if (!current.SlotSalt(ownSlot).SequenceEqual(ownSalt) || current.Argon != _image.Argon
+                || !current.SameSlotAs(_image, ownSlot))
             {
                 throw new IOException("The vault file was replaced while it was open. Lock the vault and unlock it again.");
             }
@@ -688,8 +714,11 @@ public sealed class VaultStore
             {
                 if (shouldWipe)
                 {
+                    // The wipe never depends on the re-seal. A profile that fills its slot to the last byte with the
+                    // flag set (only an engine caller can make one) no longer fits once the flag is cleared, so its
+                    // slot is sealed again as it was, flag included, and the next open finds nothing left to wipe.
                     candidate.FillRandom(hasWipeFlag ? OtherSlot(slot.SlotIndex) : _pendingWipe!.Value);
-                    candidate.ResealSlot(slot, payload);
+                    candidate.ResealSlot(slot, payload.Length <= VaultImage.MaxPayloadBytes ? payload : slot.Plaintext.Span);
                 }
                 else if (payload.Length <= VaultImage.MaxPayloadBytes)
                 {
@@ -740,7 +769,7 @@ public sealed class VaultStore
     /// without this step. Exports saved elsewhere are out of reach. A copy that is the live vault under a second
     /// name, as an interrupted restore leaves, is only unlinked (see <see cref="AtomicReplace.ShredReplacedCopy"/>).
     /// </summary>
-    private void ShredSiblingCopies(int? wipedSlot = null)
+    private void ShredSiblingCopies()
     {
         try
         {
@@ -759,10 +788,8 @@ public sealed class VaultStore
             string syncPath = ScanCache.PathFor(full);
             AtomicReplace.DiscardPrevious(full); // a leftover from an interrupted write, never the live vault
             AtomicReplace.DiscardPrevious(syncPath);
-            if (wipedSlot is int region)
-            {
-                ScanCache.WipeRegion(syncPath, region);
-            }
+            SecureDelete.Discard(full + ".tmp"); // a write cut short may have left a whole earlier vault there
+            SecureDelete.Discard(syncPath + ".tmp");
         }
         catch
         {
@@ -777,7 +804,10 @@ public sealed class VaultStore
 
         try
         {
-            // The bytes are written and flushed so they are durable before the file is swapped in.
+            // An earlier vault that a write cut short left under the temporary name is overwritten first, since
+            // truncating it would leave its blocks, the other slot included, in free space. The bytes are then
+            // written and flushed so they are durable before the file is swapped in.
+            DiscardTemporary(_path);
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp)) // owner-only, since the vault can be attacked offline
             {
                 fs.Write(data, 0, data.Length);
@@ -786,7 +816,7 @@ public sealed class VaultStore
         }
         catch
         {
-            TryDelete(tmp); // a half-written temporary file is not left behind
+            DiscardTemporary(_path); // a half-written temporary file is not left behind
             throw;
         }
 

@@ -73,7 +73,12 @@ public sealed class CharSecret : IDisposable
     {
         Array.Clear(_chars);
         _disposed = true;
+        GC.SuppressFinalize(this);
     }
+
+    // A buffer whose Dispose was missed is zeroed on collection rather than left on the pinned heap, which is never
+    // compacted. AsSpan copes with an array the constructor never assigned.
+    ~CharSecret() => CryptographicOperations.ZeroMemory(System.Runtime.InteropServices.MemoryMarshal.AsBytes(_chars.AsSpan()));
 
     /// <summary>Serializes the value as a JSON string through pinned buffers. Deserializing is not supported.</summary>
     internal sealed class Converter : JsonConverter<CharSecret>

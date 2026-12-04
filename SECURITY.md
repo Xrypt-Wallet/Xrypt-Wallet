@@ -37,7 +37,7 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 | Coercion | A duress password opens a decoy that looks like a real profile. | Copies of the vault taken at different times, a wipe flag read offline, and observation beyond the file. |
 | The local wallet RPC | Loopback only, per-session credentials, and a port-ownership check before every call. | On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
 | Memory | The vault key is sealed in RAM, and password fields avoid strings. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
-| Disk | Every write overwrites the version it replaces. | SSD wear leveling, copy-on-write file systems and snapshots. |
+| Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
 | Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
 
@@ -70,9 +70,11 @@ garbage.
   whatever it holds. A slot nobody uses is random bytes of the same size.
 - **Associated data.** Each slot's tag also covers four bytes: two fixed random bytes (`BD 7B`), the format
   number and the slot's index. A slot moved to the other position, or into a file of another format, no longer
-  opens.
-- **Refused files.** A file with any other magic, format number, slot count or size, or with nonzero reserved
-  bytes, is refused before any key is derived.
+  opens. Nothing ties a slot to the version of the file, though: a slot taken from an older copy of the same
+  vault and written back into its own position still opens, so someone with an older copy and write access can
+  bring back a slot from before a password change or a duress wipe. The older copy is the leak in that case.
+- **Refused files.** A file with any other magic, format number, slot count or size, a header check value that
+  does not match, or Argon2 settings out of range, is refused before any key is derived.
 
 `wallets.cache` (see [Remember sync progress](#remember-sync-progress)) has a 12-byte header of its own, which
 starts with four other random magic bytes (`6D 3B 97 C6`).
@@ -81,10 +83,15 @@ The Argon2 parameters in the header are not covered by the slots' tags, so the h
 value (a CRC, not a secret) that catches a bit changed by a failing disk. A header that fails it is refused as
 damaged before any password is tried and without counting an attempt, so a damaged file cannot use up the tries
 toward auto-destroy. The check does not stop someone who edits the header and recomputes it: that makes both
-passwords fail as if they were wrong, and putting the original numbers back restores both. An open wallet refuses to
+passwords fail as if they were wrong, and putting the original numbers back restores both. Until then each try,
+the right password included, counts as a wrong one toward the slowdown and auto-destroy, as with a slot changed on
+disk, so someone who could write the file once can make your own tries set off auto-destroy (they could also
+simply delete it). The program cannot refuse such a header without counting, because any settings in range may be
+a vault's own. An open wallet refuses to
 save into a vault whose header or parameters changed under it, so such a change is never made permanent. A vault
-whose Argon2 settings ask for more than 8 GiB of memory times passes is refused (eight times the default,
-and Xrypt only ever writes 256 MiB with 4 passes). Creating a vault
+whose Argon2 settings ask for more than 8 GiB of memory times passes is refused (eight times the default).
+Xrypt creates every vault with 256 MiB and 4 passes, and a save or a password change keeps the settings the
+header holds, so a vault restored from a copy made with other settings keeps them. Creating a vault
 never replaces a file that appeared while its keys were being derived.
 
 ### Password handling
@@ -98,6 +105,11 @@ input method (an accented letter typed as one character, or as a letter followed
 derives the same key, and the two fields of a new password match either way. Every check tries the
 password exactly as typed first, so a vault whose key was derived from uncomposed text still opens. A
 password that is set or changed is stored in the composed form.
+
+A new password (at creation, or when a password is changed) may not hold an unpaired surrogate, a lone
+half of a character that only some input methods can produce. Encoding turns every such half into the
+same replacement character, so two different passwords would open the same slot. It is refused with a
+message. A vault already keyed from such a password still opens with it, and its password can be changed.
 
 ### What a password opens
 
@@ -118,7 +130,8 @@ no longer fits is refused with a message, and nothing is written.
 
 The file always holds two slots of equal size. Without a correct password nobody can tell whether the
 second slot is a decoy profile or random filler, which physical slot is the real one (the position is
-randomized at every write), or how many wallets exist. An unlock does the same work for every slot.
+chosen at random when the vault is created and then stays, since each slot's tag binds it to its position), or how
+many wallets exist. An unlock does the same work for every slot.
 
 ### What the decoy shows
 
@@ -145,8 +158,9 @@ has to be indistinguishable from the inside as well.
 
 With wipe-on-duress on, any use of the duress password (an unlock, or a change of its password)
 permanently destroys the real slot on that device. It also destroys the vault copies kept beside it
-(Settings, Restore from backup), the version of the vault the wipe replaces (overwritten in place) and, at the next
-lock that keeps sync progress, the wiped profile's part of `wallets.cache`.
+(Settings, Restore from backup), a temporary `wallets.dat.tmp` or `wallets.cache.tmp` that a write cut short left
+behind, the version of the vault the wipe replaces (overwritten in place) and, at the next
+lock that keeps sync progress or the next change of the decoy's password, the wiped profile's part of `wallets.cache`.
 
 Out of its reach are exported backups stored elsewhere, a hard link you made of the vault (which keeps the
 version it was made of), and earlier versions of the vault that copy-on-write file systems, SSDs or
@@ -196,6 +210,8 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   [RELEASE.md](RELEASE.md)).
 - **The ring database** lives only for the session. Monero keeps it so a wallet reuses the same rings across
   a chain split, and losing it each session matters only during a contentious fork.
+- **Auto-destroy.** Whoever holds the duress password can turn auto-destroy on and set it off, which destroys
+  both profiles (see [Wrong passwords and auto-destroy](#wrong-passwords-and-auto-destroy)).
 - **Remember sync progress**, when turned on. A profile's part of `wallets.cache` shows how far its wallets had
   synced, and so roughly when its password was last used (see [Remember sync progress](#remember-sync-progress)).
 - **The Browser link.** An address given to the browser carries its network (see
@@ -208,33 +224,52 @@ model includes a state-level adversary with physical access, do not rely on this
 
 The program counts wrong passwords typed on the lock screen and on the screen that opens Settings from it
 (one count for both), in `attempts.json` beside `settings.json`. The file holds no secret and no trace of
-what was typed. In Settings opened from the lock screen, the current password asked for a password change
-counts with the lock screen's wrong passwords.
+what was typed. Every try writes it, a correct one included, and each write overwrites the version it
+replaces, as for the vault, so earlier versions (the time of each try, a destroy) are not left in free space
+(the limits under [Secure deletion on SSDs](#secure-deletion-on-ssds) apply). In Settings opened from the lock
+screen, the current password asked for a password change counts with the lock screen's wrong passwords.
 
 - **Counted before checking.** The count is written before the password is checked, so stopping the
   program in the middle of a check still spends the try. If the count cannot be written, the password is
-  not checked at all and the screen says "The vault could not be opened.". An error that is not a wrong password
-  (a locked or damaged vault) neither counts nor waits. The same wrong password typed again counts once.
-  The program keeps keyed digests of refused passwords in memory only, never on disk, and forgets them on a
-  correct unlock, a restore, a password change, a lock and at exit.
+  not checked at all and the screen says "The vault could not be opened.". The same holds while an
+  `attempts.json` that exists cannot be read (another program holds it, a read error, changed access rights):
+  the file is left as it is and read again at the next try. A file that reads but is damaged counts as if the
+  free tries were used up, and keeps a stricter slowdown and an auto-destroy count it can still read. An error
+  that is not a wrong password (a locked or damaged vault) neither counts nor waits. The same wrong password typed again on the lock
+  screen counts again: the program keeps nothing of a refused password there, because a digest of it in
+  memory would let whoever captures that memory test guesses far faster than Argon2id allows.
 - **Slowdown.** Standard gives 3 free tries, then 5 s doubling up to 640 s, then 15 minutes each. Strict
   gives 2 free tries, then 30 s doubling up to an hour. Off means no wait. A correct password, decoy or
   real, does not clear the count. One wrong password is forgotten every 10 minutes after the wait it
   started, so someone who holds the decoy password cannot buy fresh guesses by unlocking in between.
+- **A password change tests its new password, uncounted.** A new password that would also open the other slot is
+  refused with "This vault cannot use that new password. Choose a different one.", in the same words for either
+  profile. Only the current password counts. Someone who holds the duress password, with wipe-on-duress off, can
+  therefore try candidates for the other password this way, a few key derivations each, with no slowdown and no
+  auto-destroy. Counting the new password would let a few ordinary password changes reach a low auto-destroy
+  count. The same person can copy `wallets.dat` and guess at the copy for less, which the count never covers
+  either. A wipe that could not be written yet is applied before the test, so the test never answers for a wiped
+  slot.
 - **Turning protection down waits 24 hours.** A milder slowdown, auto-destroy turned off, or a higher count
   is kept as a pending change that applies a day later and can be canceled. Turning protection up applies
   at once. A decoy holder therefore cannot simply switch it off first.
 - **The lock screen says nothing about it.** It shows "Wrong password." and, during a wait, a grayed-out
   password box. There is no countdown, no count of tries left and no mention of a destroy.
 - **Inside an open wallet**, a password asked again (seed, wallet info, removing a wallet, Settings) is
-  slowed down the same way, counted in memory only, reset at lock, and never destroys anything.
+  slowed down the same way, counted in memory only, reset at lock, and never destroys anything. The same
+  wrong password typed again there counts once: keyed digests of refused passwords are kept in memory only,
+  never on disk, and zeroed on a correct password and at lock. Memory there already holds the open profile's
+  seeds.
 - **Auto-destroy** is off by default. After 5 to 100 wrong passwords (20 is suggested) the program destroys
-  the vault. Turning it on takes your password and a confirmation. It fires only on a wrong password that
+  the vault. Turning it on, or lowering the count, takes a password of the vault and a confirmation: either
+  password, the duress one included, since the program treats both profiles alike. Someone you gave the duress
+  password can therefore set a count of 5 and then type 5 wrong passwords, which destroys the whole vault, both
+  profiles, even with wipe-on-duress off. It fires only on a wrong password that
   reaches the count, never on its own at start from a stored count. It overwrites and then deletes
   `wallets.dat`, the versions a write replaces, every Restore copy (`wallets.dat.replaced-*`), and `wallets.cache`
   with its temporary and previous files. A file under another name (a hard link you made) is only unlinked
-  and keeps its bytes. Settings, `attempts.json`, logs and exports kept elsewhere are untouched, and the
-  limits under [Secure deletion on SSDs](#secure-deletion-on-ssds) apply. The program cannot tell which slot
+  and keeps its bytes. Settings, logs and exports kept elsewhere are untouched, `attempts.json` is reset
+  (count zero, auto-destroy off), and the limits under [Secure deletion on SSDs](#secure-deletion-on-ssds) apply. The program cannot tell which slot
   is the real one and cannot open the decoy without its password, so it destroys the whole vault and both
   profiles go. It is silent. The last guess looks like any other wrong password, and the program then shows
   Set up your vault, with auto-destroy off again for the new vault. A destroy cut short by a crash, or by a
@@ -373,8 +408,10 @@ garbage collections.
   with AES-256-GCM under a key that is never stored. That key is the SHA-256 of a 1 MiB random pool, computed
   for each use and zeroed right after, so a capture that misses or damages part of the pool cannot rebuild
   it (VeraCrypt keeps its master keys the same way). On Windows the pool itself stays encrypted by the system
-  between uses (`CryptProtectMemory`, same process), and its pages are locked in RAM where the system allows.
-  Linux and macOS have no such call. There the pool lies in the clear in the program's memory, so a capture of
+  between uses (`CryptProtectMemory`, same process). On every system the program asks for the pool's pages to be
+  locked in RAM. The system can refuse (a small memlock limit on Linux, for example), and the pool then works as
+  before but can be paged to disk, which the log says once. Linux and macOS have no call like
+  `CryptProtectMemory`. There the pool lies in the clear in the program's memory, so a capture of
   the whole process can rebuild the key, and the seal only stops a capture that misses or damages part of the
   pool. The key is in the clear only during a save, a password change, or a read or write of `wallets.cache`
   (and the sync cache's own keys only then). Every unlock makes a new pool, the lock zeroes it, and nothing
@@ -401,7 +438,9 @@ garbage collections.
   note), which is escaped in those buffers rather than in the runtime's pooled one, and the sync
   cache's fingerprint of each wallet, which is not built as one string. An answer from wallet-rpc is turned
   into text only for an error. Password bytes, and a slot's padded JSON, are pinned and zeroed as soon as
-  they are used. No copy of the password inside the Argon2 library was found in any capture.
+  they are used. No copy of the password inside the Argon2 library was found in any capture. A pinned buffer
+  that a future fault leaves undisposed is zeroed when the runtime collects it, rather than kept until its
+  memory is reused.
 - **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
   wallets' file passwords) are ordinary strings in the program while it is unlocked, and the seed or keys are
   shown as text on Show seed and on Wallet info. Those are the same fields, so there is no second copy.
@@ -425,8 +464,26 @@ garbage collections.
   collection from compacting the memory around them. A unit test reads its own process's memory after a
   derivation and finds no copy of the key. Freed memory that lies between memory still in use can stay.
 - **What it does not stop.** Code running inside the program's process can unseal whatever the program can.
-  Memory paged to disk (swap, the page file, hibernation) holds whatever was in it, apart from the locked
-  pool, and only full-disk encryption covers that.
+  Memory paged to disk (swap, the page file, hibernation) holds whatever was in it, apart from the pool when
+  its pages are locked, and only full-disk encryption covers that.
+- **Crash dumps.** On Linux and macOS the program sets its core-file limit to zero as it starts, the hard limit
+  included, so nothing can raise it again, and monero-wallet-rpc and tor inherit that limit. systemd-coredump
+  honors the limit, but a crash handler that ignores it can still receive the memory of the program and of the
+  backends. The program does not mark itself non-dumpable on Linux: that leaves its files under `/proc` to root,
+  and the desktop portal that GNOME and KDE use for file dialogs then refuses every dialog the program opens. If a
+  crash still ends the program, it ends the backends first. On Windows nothing turns Windows Error Reporting
+  off for the program: a crash queues a report with a small dump (thread stacks and memory near them), and where
+  an administrator has turned on full local dumps (`LocalDumps`), a crash with a wallet open writes the whole of its
+  memory, seeds included, to disk. Windows writes those whatever the program asks, so only that setting decides it.
+- **The .NET diagnostics port.** Every .NET program opens one, private to your account (a named pipe on Windows,
+  a socket in the temporary folder on Linux and macOS). Through it any program running as you can ask the runtime
+  for a full dump of the process, or have a profiler library loaded into it, and the `DOTNET_` and `CORECLR_`
+  profiler variables such a program can set for your account load one too. This holds on every system, not only on
+  Windows, and on Linux it gets past the kernel's default rule that keeps programs of the same account from reading
+  each other's memory: there too a program running as you can get a full dump of Xrypt, seeds included, through
+  the port. `DOTNET_EnableDiagnostics=0` closes the port, but it cannot be set from inside the program (it has to
+  be in the environment before the runtime starts). You can set it yourself, for your account, before starting
+  Xrypt. The program does not set it.
 
 Locking is the defense for what the program holds. It stops the backends (their memory goes with them),
 zeroes the vault key's pool, the password fields and the editing buffer, releases what memory it can, and
@@ -444,12 +501,16 @@ their text out.
 
 ### What is stored, and what is in plain text
 
-Besides the encrypted vault, Xrypt writes two plaintext items under `%APPDATA%\Xrypt\` (`~/.config/Xrypt/` on
+Besides the encrypted vault, Xrypt writes three plaintext items under `%APPDATA%\Xrypt\` (`~/.config/Xrypt/` on
 Linux, `~/Library/Application Support/Xrypt/` on macOS). `settings.json` holds the monero-wallet-rpc and tor
 paths and the hashes they were chosen with, the default node and network, refresh and auto-lock intervals,
-the Tor or proxy choice, whether amounts are hidden, and the window size. `logs/` holds high-level events and
-error types. Neither contains a secret (no seeds, passwords, keys or RPC credentials) or anything that tells
-one profile from the other, so they are not encrypted.
+the Tor or proxy choice, whether amounts are hidden, and the window size. `attempts.json` holds the
+wrong-password count, the time of the last try and the slowdown and auto-destroy settings (see
+[Wrong passwords and auto-destroy](#wrong-passwords-and-auto-destroy)). `logs/` holds high-level events and
+error types. None contains a secret (no seeds, passwords, keys or RPC credentials) or anything that tells
+one profile from the other, so they are not encrypted. A save of `settings.json` and the rotation of the logs
+replace their files by name, which leaves earlier versions (earlier node, Tor or proxy choices) in free space
+until it is reused; only the vault, `wallets.cache` and `attempts.json` overwrite the version they replace.
 
 While a wallet is open, a private `xrypt_*` folder in the temporary directory holds wallet-rpc's restored
 wallet, its log and its ring database. It is shredded at lock and swept at the next start after a crash. The
@@ -475,6 +536,12 @@ in `XDG_RUNTIME_DIR`, which is in memory; on Windows (`%TEMP%`), on macOS and on
 wallet-rpc and tor inherit no file or socket that .NET opens, since those are closed on exec. A descriptor that a
 native library or the program that started Xrypt left open without that flag does reach them, which gives them
 nothing they could not reach as your account anyway.
+
+While the program runs it holds `instance.lock`, an empty file in the data folder, open without sharing, so a second
+copy started for the same account (from another terminal or session, or with `setsid`) hands over to the first
+instead of running beside it. Two copies on one profile would each write their own over the other's, and a payment
+record lost that way cannot be computed again. An open wallet also refuses to save over its slot when anything else
+wrote that slot since, and says so.
 
 A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk.
 
@@ -507,7 +574,8 @@ until Settings are opened and saved once.
 ### File permissions on Linux and macOS
 
 The data folder is `0700`, and everything the program writes in it (vault, settings, logs, kept vault copies)
-is `0600`, whatever the umask. An existing data folder is tightened at startup. A link is never followed to
+is `0600`, whatever the umask. A folder above it that the program has to create inside your home folder (a
+missing `~/.config` on a new account) is `0700` too, so another account cannot swap the data folder through it. An existing data folder is tightened at startup. A link is never followed to
 change a mode, so a data folder that is a link to a folder of your own keeps the mode you gave that folder.
 Vault exports, seed backups and history exports are also written `0600` when the save dialog returns a local
 path. Without this, a umask of `022` (the common default) would leave the vault and any seed backup readable
@@ -516,8 +584,8 @@ protection, and the program changes nothing there.
 
 ### Secure deletion on SSDs
 
-The temporary-file shredder overwrites bytes before deleting, and every write of `wallets.dat` and `wallets.cache`
-overwrites the version it replaces. On Linux and macOS that takes a file system with hard links. On a FAT or
+The temporary-file shredder overwrites bytes before deleting, and every write of `wallets.dat`, `wallets.cache`
+and `attempts.json` overwrites the version it replaces. On Linux and macOS that takes a file system with hard links. On a FAT or
 exFAT drive, or a network share without them, the version replaced is left in free space.
 
 The overwrite happens only when the replaced version has no other name. A copy of the vault made as a hard
@@ -959,9 +1027,11 @@ under the wallet's own random password) and its wallet file (the scan, the coins
   password reads. If you rely on the duress password, open the decoy now and then, or leave this off. As with the
   vault, copies of `wallets.cache` taken at different times show which part changed.
 - **Wipe-on-duress** makes the wiped profile's part unreadable, because its keys came from the slot that was
-  wiped. Its bytes stay until the file is next written (the decoy's next lock with the setting on), which
-  replaces them with fresh random bytes instead of copying them on, and overwrites the version it replaces. Until
-  then they look as random as before.
+  wiped. Its bytes stay until the session that wiped next writes the file (its lock with the setting on, or a
+  change of its password), which replaces them with fresh random bytes instead of copying them on, and
+  overwrites the version it replaces. Until then they look as random as before. The unlock that wipes does not
+  write the file, just as a normal unlock does not. A lock before sleep does not write it either, and the bytes
+  it leaves are then carried on by later writes, still unreadable.
 - **Checks.** Kept files are used only for the wallet they were taken from. Each is bound to the wallet's
   secrets (an HMAC under the part's own key), and the wallet that opens must have the main address recorded with
   them, as well as the wallet's own. Otherwise, or when files from another wallet-rpc version do not open, the
@@ -1192,11 +1262,7 @@ Settings, *Enhanced Security* (Windows, off by default). While it is on, the fol
   its threads), a program that opened Xrypt before the list was applied keeps its access, and programs running as an
   administrator or with the debug privilege are not stopped at all. The published program also ignores
   `DOTNET_STARTUP_HOOKS`, which any program can set for your account. The access list does not cover the .NET
-  runtime's own doors: the diagnostics port every .NET program opens (a named pipe through which any program of your
-  account may ask for a full dump of the process, or have a profiler DLL loaded into it) and the `DOTNET_` and
-  `CORECLR_` profiler variables a program can set for your account. Neither passes through the access list, and
-  `DOTNET_EnableDiagnostics=0` cannot be set from inside the program (it has to be in the environment before the
-  runtime starts). You can set it yourself, for your account, before starting Xrypt. The program does not set it.
+  runtime's own doors, the diagnostics port and the profiler variables (see [Memory](#memory)).
 - **Hidden desktops.** Xrypt refuses to start (exit code 4, a line in the log) on a desktop other than the one you see
   (`WinSta0\Default`), because hidden-VNC malware starts its programs on a desktop of its own.
 
@@ -1210,8 +1276,9 @@ accepting your input later (a remote-control tool, a software KVM or a key remap
 after a few ignored presses. Close Xrypt from the taskbar and start it once with `Xrypt.exe --no-enhanced-security`,
 or set `"EnhancedSecurity": false` in `settings.json` in Xrypt's data folder while it is closed. Uninstalling keeps
 the settings, so reinstalling does not turn it off. Turning it off applies at once to the window, while the memory
-protection stays until the program restarts. Turning it on reports which parts Windows refused, if any. A green
-border around the window shows that it is on.
+protection stays until the program restarts. Turning it on, and every later start with it on, reports which parts
+Windows refused, if any, and a wallet backend whose memory Windows refused to protect is reported when it starts.
+A green border around the window shows that it is on, not that every part of it works.
 
 Turning it off in Settings takes a password of the vault: with a wallet open, the password that opened it, and from
 the lock screen, the one Settings took before they opened (either password, with the same wording for both). That
@@ -1228,8 +1295,15 @@ password stops someone at the keyboard and not such a program. That program can 
 into Xrypt, read the vault file and log your password. A temporary folder that other accounts can write, such as
 `TEMP=C:\Temp`, lets one of them plant those libraries too, so keep the temporary folder in your profile. Such a
 program can also use the Browser link's channel to put a payment in the Send form, which is why every payment
-waits for your click on *Send now*. Enhanced Security takes away the easy ways common malware watches and drives a
-wallet. It cannot make an infected computer safe.
+waits for your click on *Send now*. Without Enhanced Security any pointer move or key press over the window,
+including one another program makes, keeps the wallet from locking itself when you are away; with it, messages
+Windows labels as coming from the system count too. A program that injects a modifier or lock key (Shift, Ctrl,
+Caps Lock) has the injected press dropped, but Windows may still change its keyboard state, which then shapes the
+characters your own key presses produce. Only Xrypt's own calls into Windows look for system libraries in the
+system folder alone; the libraries it ships with (the window toolkit and the font and drawing engines) use the
+default Windows search order, which starts with the program folder, so install Xrypt only in a folder no other
+account can write. Enhanced Security takes away the easy ways common malware watches and drives a wallet. It
+cannot make an infected computer safe.
 
 ## Before you trust it with real funds
 

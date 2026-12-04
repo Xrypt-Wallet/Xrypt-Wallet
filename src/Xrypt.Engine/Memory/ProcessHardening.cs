@@ -33,6 +33,14 @@ public static class ProcessHardening
     /// <summary>Gets whether the access list of this process was replaced (false when Windows refused).</summary>
     public static bool SelfProtected { get; private set; }
 
+    /// <summary>Gets whether Windows refused the access list for a wallet backend during this run.</summary>
+    public static bool ChildRefused { get; private set; }
+
+    /// <summary>Raised, on the thread that started the backend, the first time Windows refuses the access list for
+    /// one. A backend starts after unlock, long after the start-up report, so the app needs its own word of
+    /// it.</summary>
+    public static event Action? ChildProtectionRefused;
+
     /// <summary>Protects this process and every child it has started or will start.</summary>
     public static void Enable()
     {
@@ -123,6 +131,11 @@ public static class ProcessHardening
             if (!child.HasExited && !Protect(child.Handle))
             {
                 Log.WarnOnce("hardening-child", $"Enhanced Security could not protect the memory of the wallet backend (Windows error {Marshal.GetLastWin32Error()}).");
+                if (!ChildRefused)
+                {
+                    ChildRefused = true;
+                    ChildProtectionRefused?.Invoke();
+                }
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -232,8 +245,11 @@ public static class InputTrust
 /// accepted only against a credit. Each device key press grants <see cref="PerKeyPress"/> credits (one character
 /// or both halves of a surrogate pair, and also on the Alt release that ends an Alt+number code), each such
 /// character uses one, and unused credits expire after <see cref="Lifetime"/>. An injected key press clears them.
-/// A program that posts characters therefore gets no more through than the user's own key presses would have
-/// produced, only directly after them, and nothing by itself.
+/// Every device key-down grants credits, including keys that produce no character (Shift, Ctrl, arrows, function
+/// keys), and they add up to <c>2 * PerKeyPress</c>. A program that posts characters can therefore put up to four
+/// of its own into the focused field within <see cref="Lifetime"/> of the user's last key, and nothing by itself.
+/// Granting credits only for keys that translate to text was not done, since asking Windows to translate a key
+/// changes its dead-key state, and one credit per key would refuse a dead key followed by a space.
 /// </summary>
 public sealed class TextCredit
 {

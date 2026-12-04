@@ -146,6 +146,9 @@ internal static class EnhancedSecurity
         }
     }
 
+    /// <summary>The part of <see cref="Shortfall"/> for a wallet backend whose memory could not be closed.</summary>
+    public const string BackendMemoryShortfall = "other programs may still read the memory of the wallet backend";
+
     /// <summary>Gets a sentence for the user about what failed at activation, or null when everything
     /// worked.</summary>
     public static string? Shortfall()
@@ -169,6 +172,11 @@ internal static class EnhancedSecurity
         if (!ProcessHardening.SelfProtected)
         {
             missing.Add("other programs may still read the memory of Xrypt");
+        }
+
+        if (ProcessHardening.ChildRefused)
+        {
+            missing.Add(BackendMemoryShortfall);
         }
 
         return missing.Count == 0 ? null : string.Join("; ", missing) + ". Details are in the log.";

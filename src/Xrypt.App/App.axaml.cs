@@ -92,9 +92,16 @@ public partial class WalletApp : Application
                 mainVm.EnhancedSecurityActive = EnhancedSecurity.IsActive; // the green border
             };
             mainVm.EnhancedSecurityShortfall = EnhancedSecurity.Shortfall;
+            // A refusal is reported where the user looks, not only in the log, at every start and whenever a
+            // backend is refused later, so the green border is not read as protection that is missing.
+            Xrypt.Engine.Memory.ProcessHardening.ChildProtectionRefused += () => Dispatcher.UIThread.Post(mainVm.EnhancedSecurityBackendUnprotected);
             if (Program.EnhancedAtStart)
             {
-                window.Opened += (_, _) => mainVm.ApplyEnhancedSecurity?.Invoke(true);
+                window.Opened += (_, _) =>
+                {
+                    mainVm.ApplyEnhancedSecurity?.Invoke(true);
+                    mainVm.EnhancedSecurityStarted();
+                };
             }
             else if (Program.EnhancedNotConfirmed)
             {
@@ -321,7 +328,22 @@ public partial class WalletApp : Application
     private static void InstallGlobalExceptionHandlers()
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
             Log.Error("Unhandled exception", e.ExceptionObject as Exception);
+            if (e.IsTerminating)
+            {
+                // The process ends without a lock, so the backends, which hold the open wallets' seeds, are ended
+                // first rather than left running after it.
+                try
+                {
+                    Xrypt.Engine.Rpc.MoneroWalletService.KillAllBackendsNow();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Ending the backends after an unhandled exception failed", ex);
+                }
+            }
+        };
 
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {

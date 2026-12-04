@@ -25,8 +25,13 @@ public static class RestrictedFiles
 
     /// <summary>Creates <paramref name="path"/> as a 0700 folder or narrows an existing one to 0700. A link to a
     /// folder is left untouched, as everywhere in this class, since a mode set through it would apply to its
-    /// target.</summary>
-    public static string EnsureDirectory(string path)
+    /// target. Missing folders between the home folder and <paramref name="path"/> are created 0700 as well.</summary>
+    public static string EnsureDirectory(string path) => EnsureDirectory(path, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    /// <inheritdoc cref="EnsureDirectory(string)"/>
+    /// <param name="path">The folder to create or narrow.</param>
+    /// <param name="home">The home folder, below which missing parents are created owner-only.</param>
+    internal static string EnsureDirectory(string path, string? home)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -34,6 +39,7 @@ public static class RestrictedFiles
             return path;
         }
 
+        CreateMissingParents(path, home);
         Directory.CreateDirectory(path, OwnerDirectory); // the mode is applied only on creation,
         if (new DirectoryInfo(path).LinkTarget is null)
         {
@@ -41,6 +47,45 @@ public static class RestrictedFiles
         }
 
         return path;
+    }
+
+    /// <summary>
+    /// Creates the folders missing between <paramref name="home"/> and <paramref name="path"/> as 0700, outermost
+    /// first. .NET gives the mode to the last folder only and makes the others 0777 less the umask, so on a fresh
+    /// account with a umask of 000 (or 002 and a shared group) a missing ~/.config would let another account rename
+    /// the data folder away and plant its own. Folders that exist, and anything outside the home folder, are left
+    /// as they are.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    private static void CreateMissingParents(string path, string? home)
+    {
+        if (string.IsNullOrEmpty(home))
+        {
+            return;
+        }
+
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(home));
+        string full = Path.GetFullPath(path);
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var missing = new Stack<string>();
+        for (string? dir = Path.GetDirectoryName(full); dir is not null && dir.Length > root.Length; dir = Path.GetDirectoryName(dir))
+        {
+            if (Directory.Exists(dir))
+            {
+                break;
+            }
+
+            missing.Push(dir);
+        }
+
+        while (missing.TryPop(out string? dir))
+        {
+            Directory.CreateDirectory(dir, OwnerDirectory);
+        }
     }
 
     /// <summary>

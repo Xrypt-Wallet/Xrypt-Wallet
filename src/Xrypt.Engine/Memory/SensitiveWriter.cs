@@ -84,7 +84,12 @@ internal sealed class SensitiveWriter : IBufferWriter<byte>, IDisposable
         CryptographicOperations.ZeroMemory(_buffer);
         _written = 0;
         _disposed = true;
+        GC.SuppressFinalize(this);
     }
+
+    // A writer whose Dispose was missed is zeroed on collection rather than left on the pinned heap, which is never
+    // compacted. Only the current buffer needs it, because a grown-out one was zeroed when it was replaced.
+    ~SensitiveWriter() => CryptographicOperations.ZeroMemory(_buffer);
 
     private void EnsureRoom(int sizeHint)
     {

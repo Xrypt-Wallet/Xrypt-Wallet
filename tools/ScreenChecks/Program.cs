@@ -246,6 +246,7 @@ internal static partial class Program
         CheckTorStopWhileStartingStaysOff();
         CheckSettingsRestoreUpdatesVaultExists();
         CheckEnhancedBorder();
+        CheckEnhancedStartShortfall();
         CheckEnhancedOffTakesThePassword(outDir);
         CheckSettingsGate(outDir);
         CheckPrivacyDefaults();

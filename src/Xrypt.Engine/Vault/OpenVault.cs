@@ -18,20 +18,16 @@ namespace Xrypt.Engine.Vault;
 /// </summary>
 public sealed class OpenVault : IDisposable
 {
-    /// <summary>Test hook run inside the cache scrub before it writes. It flows from whoever opens the session.</summary>
-    internal static readonly AsyncLocal<Action?> ScrubForTesting = new();
-
     private readonly VaultStore _vault;
     private readonly int _slotIndex;
     private readonly object _stateLock = new();
     private readonly object _cacheLock = new();
     private readonly RamSeal _seal;
 
-    // True when this unlock triggered the duress wipe; the other profile's part of the sync cache is then dropped.
+    // True when this unlock triggered the duress wipe. The other profile's part of the sync cache is then dropped
+    // at this session's next write of wallets.cache (its lock with Remember sync progress on, or a password change),
+    // never at unlock: a normal unlock does not write that file, so a write at unlock would mark a duress unlock.
     private readonly bool _hasWipedOther;
-
-    // The background scrub of the wiped profile's part of wallets.cache, when this unlock triggered a wipe.
-    private readonly Task? _cacheScrub;
 
     private byte[] _sealedKey;
     private byte[] _salt;
@@ -58,23 +54,6 @@ public sealed class OpenVault : IDisposable
         finally
         {
             opened.Dispose();
-        }
-
-        if (wipedOther)
-        {
-            // The other profile's part of wallets.cache is scrubbed in the background rather than on the unlock path,
-            // because rewriting 128 MiB would make a duress unlock noticeably slower than a normal one. It takes
-            // the same lock as every other write to that file.
-            int other = 1 - _slotIndex;
-            string path = CachePath;
-            _cacheScrub = Task.Run(() =>
-            {
-                lock (_cacheLock)
-                {
-                    ScrubForTesting.Value?.Invoke();
-                    ScanCache.WipeRegion(path, other);
-                }
-            });
         }
     }
 
@@ -224,7 +203,6 @@ public sealed class OpenVault : IDisposable
     public WalletFiles? ReadSync(WalletCredentials wallet)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        AwaitScrub();
         lock (_cacheLock)
         {
             (ScanCache.RegionKeys keys, _, _, _) = CacheSnapshot();
@@ -253,7 +231,6 @@ public sealed class OpenVault : IDisposable
     public IReadOnlyList<string> SaveSync(IReadOnlyList<(WalletCredentials Wallet, WalletFiles Files)> taken)
     {
         ArgumentNullException.ThrowIfNull(taken);
-        AwaitScrub();
         lock (_cacheLock)
         {
             (ScanCache.RegionKeys keys, WalletCredentials[] wallets, bool discardOther, long epoch) = CacheSnapshot();
@@ -292,9 +269,7 @@ public sealed class OpenVault : IDisposable
             return FinalSave.Saved; // the session is already closed
         }
 
-        // The key is zeroed the moment the write ends, however it ends, and its exception is observed here. Only the
-        // key: a scrub of the other profile's cache region needs no key, and waiting for it here could hold the key
-        // past the budget. The Dispose at lock waits for the scrub instead.
+        // The key is zeroed the moment the write ends, however it ends, and its exception is observed here.
         Task closed = write.ContinueWith(t => { _ = t.Exception; ZeroKey(); }, TaskScheduler.Default);
         if (!closed.Wait(budget))
         {
@@ -304,13 +279,8 @@ public sealed class OpenVault : IDisposable
         return write.IsCompletedSuccessfully ? FinalSave.Saved : FinalSave.Failed;
     }
 
-    /// <summary>Zeroes the key first and then waits for a running scrub, which needs no key, so that nothing of the
-    /// session is still writing to wallets.cache when it ends.</summary>
-    public void Dispose()
-    {
-        ZeroKey();
-        AwaitScrub();
-    }
+    /// <summary>Zeroes the key.</summary>
+    public void Dispose() => ZeroKey();
 
     private static void RequireNewPassword(PinnedSecret currentPassword, PinnedSecret newPassword)
     {
@@ -320,21 +290,8 @@ public sealed class OpenVault : IDisposable
         {
             throw new ArgumentException("Enter a new password; it cannot be empty.", nameof(newPassword));
         }
-    }
 
-    /// <summary>Lets the scrub finish before anything reads or writes wallets.cache or closes the session, so the file
-    /// never has two writers and later reads see a settled file. It does not throw, since the scrub is silent and
-    /// best effort, and it is never called while holding _cacheLock.</summary>
-    private void AwaitScrub()
-    {
-        try
-        {
-            _cacheScrub?.Wait();
-        }
-        catch (AggregateException)
-        {
-            // The scrub is best effort.
-        }
+        PinnedSecret.RejectUnstorable(newPassword, nameof(newPassword));
     }
 
     /// <summary>Returns the slot key in the clear for a single use; the caller disposes it, which zeroes it. Runs

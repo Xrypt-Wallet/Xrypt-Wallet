@@ -31,16 +31,19 @@ which slot opened.
 
 - `Create(path, mainPassword, mainSecrets, duressPassword?, duressSecrets?, argon?)` creates a vault with one wallet
   per profile, and `Create(path, mainPassword, mainProfile, duressPassword?, duressProfile?, argon?)` one with whole
-  profiles. Both throw `ArgumentException` for an empty main password, a duress password equal to the main one, the
-  same wallet (mnemonic or address) in both profiles, a half-specified duress profile, and `WipeOtherSlotOnUnlock` on
-  the main profile.
-- `Load(path)` and `Exists(path)`.
+  profiles. Both throw `ArgumentException` for an empty main or duress password, a duress password equal to the main
+  one, the same wallet (mnemonic or address) in both profiles, a half-specified duress profile, and
+  `WipeOtherSlotOnUnlock` on the main profile.
+- `Load(path)` and `Exists(path)`. `DiscardTemporary(vaultPath)` overwrites and deletes `<vault>.tmp`, which a write
+  cut short can leave holding a whole vault; every write of the vault does this before it writes that name.
 - `Unlock(password)` returns an `UnlockResult(Profile)` for whichever slot the password opens, or null. `Secrets` is
   the profile's active wallet. A password matches only by authenticating a slot's AES-GCM tag, and no plaintext
   comparison exists. The opened slot's policy (wipe-on-duress) runs before the method returns. Every successful unlock
   also re-seals the opened slot (fresh nonce, key already derived) and rewrites the file, so a duress unlock, which
-  must write to wipe, and a normal one leave the same trace. The write is silent and best-effort. A slot whose payload
-  has no version or an unknown one is refused with `InvalidDataException`.
+  must write to wipe, and a normal one leave the same trace. The write is silent and best-effort. Neither kind of
+  unlock writes the sync cache: after a wipe, the wiped profile's part of it stays, unreadable, until a session opened
+  by that unlock (`OpenSession`) next writes the cache. A slot whose payload has no version or an unknown one is
+  refused with `InvalidDataException`.
 - `OpenSession(password)` returns an `OpenVault` for whichever slot opens (with the same policy as `Unlock`), or null.
   Changes are saved through it.
 - `ChangePassword(current, new)` re-seals whichever slot `current` opens under `new`. It returns false for a wrong
@@ -54,7 +57,8 @@ which slot opened.
   taken (`IOException` past `-999`). `File.Replace` overwrites an existing backup name, so never pass it one that a
   copy already has.
 
-Wipe-on-duress fires on any of these operations when the opened profile carries `WipeOtherSlotOnUnlock`. The other
+Wipe-on-duress fires on `Unlock`, `OpenSession` and `ChangePassword` (never on `CheckPassword`, which only checks)
+when the opened profile carries `WipeOtherSlotOnUnlock`. The other
 slot becomes random bytes, the flag is cleared (re-sealed with the key already derived, with no extra Argon2 time),
 and the `<vault>.replaced-*` copies beside the vault are shredded, except one that is the live vault under a second
 name, which is only unlinked. It is silent and best-effort on unlock, and a failed write never changes what the caller
@@ -81,7 +85,8 @@ zeroed as soon as it finishes and the atomic replace leaves the write complete o
 - A password change counts as a save of the profile as it was when called. An older save still
   waiting is dropped, and one written meanwhile is kept, with the slot sealed again as it left it.
 - A save refuses (`IOException`) to write into a file that no longer holds this session's slot, which happens when the
-  vault was replaced while open.
+  vault was replaced while open, or whose slot another session on the same password wrote since this store last read
+  or wrote it, which would otherwise drop that session's changes.
 - `ReadSync(wallet)` returns the `WalletFiles` this profile kept for that wallet in the sync cache, or null.
   `SaveSync(taken)` keeps the wallet files taken in this session (most recently used first) together with what was
   kept before for the profile's other wallets, dropping removed wallets and any that do not fit. Changing the password
@@ -100,7 +105,8 @@ other part byte for byte. `Delete(vaultPath)` overwrites the file and then delet
 
 The on-disk container: a 20-byte header (four random-looking magic bytes, format `CurrentFormat` = 1, the slot count
 and the Argon2id parameters), then two equal slots holding `PaddedPlaintextBytes` (256 KiB, of which
-`MaxPayloadBytes` is payload) each in a randomized order, `FileBytes` in all. Any other magic, format, size or header
+`MaxPayloadBytes` is payload) each, the real one at a position chosen at random when the vault is created and kept
+from then on, `FileBytes` in all. Any other magic, format, size or header
 is refused. `CreateEmpty`, `WriteSlot` (fresh salt), `FillRandom`, `TryUnlock` (payload and slot index), and
 `TryOpen`, which returns an `OpenedSlot` (payload and derived key, for `ResealSlot` with a fresh nonce). Both slots
 are tried on every open, so the work is the same whichever slot matches. Dispose an `OpenedSlot` promptly.
@@ -143,7 +149,8 @@ slot. An absent `nodes` reads as the current node alone.
   `Check` and `CheckAsync` wrap a verification and return a `PasswordCheck` (`CheckVerdict` and wait, `IsRight`).
   `Configure(slowdown, destroyAfter)` applies a stronger setting at once and keeps a weaker one as `Pending`
   (`PendingWeakening`, effective after `WeakeningDelay`, 24 hours), which `CancelPending` drops. `CreateSessionGuard()`
-  makes a guard for passwords asked again inside an open profile, counted in memory only. `WaitRemaining`,
+  makes a guard for passwords asked again inside an open profile, counted in memory only. Only such a session guard
+  refuses a password it already refused (`GuardKind.KnownWrong`); the app's guard keeps nothing of one. `WaitRemaining`,
   `TriesLeft`, `Failures`, `Slowdown` (`Standard`, `Strict`, `Off`), `DestroyAfter`, `DestroyPending`,
   `MarkDestroyPending`, `CompleteDestroy`, `ForgetRefused` and `VaultCreated` complete the state. `Delay(slowdown,
   failures)` and `FreeTries(slowdown)` give the schedule, and one failure decays every `DecayStep` (10 minutes).
@@ -162,20 +169,27 @@ slot. An absent `nodes` reads as the current node alone.
 - `PinnedSecret` is a pinned byte buffer for passwords and keys, zeroed on dispose. `FromPassword(chars)` encodes the
   password in Unicode normalization form C and keeps the form as typed beside it when that differs. Every `VaultStore`
   and `OpenVault` check tries the typed form first, and a new or changed password is derived from the composed form.
-  `SamePassword(a, b)` compares two typed passwords that way. `Length` and `ToArray`.
+  `SamePassword(a, b)` compares two typed passwords that way. `FromPassword` clears the caller's array once it has
+  read it, so the array cannot be used again. `Length` and `ToArray`.
 - `CharSecret` is a pinned character buffer (`Span`, `Length`, `RandomHex(bytes)`, `IsDisposed`), with a JSON converter
   that reads and writes it without a string.
 - `RamSeal` (`IDisposable`) encrypts a secret kept between uses. `Seal(bytes)` returns AES-256-GCM ciphertext under a
   key that is the SHA-256 of a 1 MiB random pool, derived for each use and zeroed (on Windows the pool stays under
-  `CryptProtectMemory` between uses, and its pages are locked where allowed, see `PagesLocked`). `Unseal(sealed)`
+  `CryptProtectMemory` between uses, and its pages are locked where allowed, see `PagesLocked`; a refusal is logged
+  once). `Unseal(sealed)`
   returns a `PinnedSecret` that the caller disposes. Disposing zeroes the pool, and nothing sealed under it opens
   again. The constructor throws `CryptographicException` rather than run unprotected, and a use after which the pool
   cannot be protected again zeroes it and ends the seal. An `OpenVault` keeps its slot key this way, one seal per
   session.
+- `CrashDumps.Suppress()` (Linux and macOS) sets the core-file limit of this process to zero, hard limit included, so
+  the programs it starts inherit it. The process stays dumpable, since the desktop portal refuses a non-dumpable
+  caller's file dialogs. It returns false when the call was refused, and does nothing on Windows.
 - `ProcessHardening` (Windows): `Enable()` gives this process, and every child passed to `Track(process)` (before or
   after), an access list that lets other programs of the user only query, wait for and end it, with no opening for
   memory access or remote threads and no changing the list back. Threads keep their default access, and window hooks
-  still work. `Enabled`, `SelfProtected` (whether Windows applied it to this process) and `IsSupported`.
+  still work. `Enabled`, `SelfProtected` (whether Windows applied it to this process), `ChildRefused` and the
+  `ChildProtectionRefused` event (raised once, on the starting thread, the first time Windows refuses it for a child),
+  and `IsSupported`.
 - `InputTrust` (Windows): `IsAction(message)`, `IsTrusted(message, sentByAnotherThread, origin)`,
   `IsFromDevice(sentByAnotherThread, origin)` and `IsText`, which decide the key, button, wheel, pointer and text
   messages that may act while Enhanced Security is on (device, system or UIAccess input only). `TextCredit` tracks the
@@ -183,10 +197,15 @@ slot. An absent `nodes` reads as the current node alone.
 
 ## Xrypt.Engine.Files
 
-- `RestrictedFiles` provides owner-only file input and output on Linux and macOS, and does nothing extra on Windows:
-  `EnsureDirectory` (`0700`, tightening an existing folder), `OpenWrite`, `WriteAllBytes` and `WriteAllText` (`0600`,
-  and an existing file is tightened before it is written), `AppendAllText`, `Tighten`, and `TightenTree` (the startup
-  sweep, which never follows symbolic links). The vault, settings and log writers all go through it.
+- `RestrictedFiles` provides owner-only file input and output: `EnsureDirectory` (`0700`, tightening an existing
+  folder), `OpenWrite`, `WriteAllBytes` and `WriteAllText` (`0600`, and an existing file is tightened before it is
+  written), `AppendAllText`, `Tighten`, and `TightenTree` (the startup sweep, which never follows symbolic links). On
+  Windows a file it creates gets a protected access list that admits only the user, SYSTEM and Administrators, and
+  `Tighten` applies the same list to an existing file; `EnsureDirectory` and `TightenTree` do nothing extra there. The
+  vault, settings and log writers all go through it.
+- `InstanceLock.TryTake(dataDirectory, out held)` holds `instance.lock` in the data folder open without sharing (an
+  exclusive `flock` on Linux and macOS) for as long as the caller keeps `held`, and returns false when another process
+  holds it, in any session. `IsHeld(dataDirectory)` tells whether one does.
 
 ## Xrypt.Engine.Money
 
@@ -209,8 +228,9 @@ slot. An absent `nodes` reads as the current node alone.
 - `MoneroUri` handles `monero:` payment links. `Build(MoneroPaymentRequest)` (address, optional `tx_amount`,
   `tx_description`, `recipient_name`), `IsUri(text)`, and `TryParse(uri, out problem)`, which returns a
   `MoneroPaymentRequest` or null with a reason. Parsing is strict. An amount is digits with an optional `.` and up to 12
-  decimals (`1,5` is refused, never read as 1.5 or 15), and links with `tx_payment_id`, several addresses, a parameter
-  given twice, or a fragment are refused. The description and recipient name come from whoever made the link, so they
+  decimals (`1,5` is refused, never read as 1.5 or 15), and links with a non-empty `tx_payment_id`, several addresses,
+  one of the four known parameters given twice, or a fragment are refused. An empty `tx_payment_id` is ignored, and so
+  is any other parameter, even one given twice. The description and recipient name come from whoever made the link, so they
   are cleaned (`ForeignText.Clean`) and shortened to `MaxDescriptionLength` (200) and `MaxRecipientLength` (100).
 - `ForeignText` handles text from outside the program as it may be shown. `HasHiddenCharacters(text)` detects control,
   format, line and paragraph separator, private-use and unassigned characters and lone surrogates, by code point, and

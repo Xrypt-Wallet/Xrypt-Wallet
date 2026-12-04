@@ -92,10 +92,9 @@ internal static partial class Program
             }
 
             Type("wrong-1");
-            Type("wrong-2");
+            Type("wrong-1"); // the lock screen keeps nothing of a refused password, so a repeat counts again
             bool freeTries = unlock.Error == "Wrong password." && !unlock.IsWaiting && unlock.CanType && guard.Failures == 2;
-            Type("wrong-2");
-            bool repeatOnce = guard.Failures == 2 && unlock.Error == "Wrong password.";
+            bool repeatCounts = guard.Failures == 2;
             Type("wrong-3");
             SecretTextBox box = Find<SecretTextBox>(window, "Unlock.Password");
             bool Says(string words) => window.GetVisualDescendants().OfType<TextBlock>()
@@ -157,10 +156,10 @@ internal static partial class Program
             bool rightKeeps = opened is not null && guard.Failures == 5;
             opened?.Dispose();
 
-            Expect(freeTries && repeatOnce && waits && refusedDuringWait && stillWaits && backAndFocused && gateCounts && errorUncounted
+            Expect(freeTries && repeatCounts && waits && refusedDuringWait && stillWaits && backAndFocused && gateCounts && errorUncounted
                    && noCountShown && dueIsWrongForNow && rightKeeps,
-                "Wrong passwords ok: 3 free tries, a repeat counts once, then a silent wait turns the field and button off and returns the focus; the gate shares the count in its own words; an error does not count; no count or destroy is ever shown.",
-                $"Wrong passwords: free={freeTries}, repeat once={repeatOnce}, waits={waits} ('{unlock.Error}'), refused during wait={refusedDuringWait}, still waits={stillWaits}, " +
+                "Wrong passwords ok: 3 free tries, a repeat counts again, then a silent wait turns the field and button off and returns the focus; the gate shares the count in its own words; an error does not count; no count or destroy is ever shown.",
+                $"Wrong passwords: free={freeTries}, repeat counts={repeatCounts}, waits={waits} ('{unlock.Error}'), refused during wait={refusedDuringWait}, still waits={stillWaits}, " +
                 $"back and focused={backAndFocused}, gate counts={gateCounts} ('{gate.Error}' {guard.Failures}), error uncounted={errorUncounted} ('{noVault.Error}'), " +
                 $"no count shown={noCountShown}, due is wrong for now={dueIsWrongForNow}, right keeps the count={rightKeeps} ({guard.Failures})");
             window.Close();

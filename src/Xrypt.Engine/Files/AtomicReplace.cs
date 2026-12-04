@@ -36,6 +36,9 @@ internal static class AtomicReplace
     /// new file is renamed into place.</summary>
     internal static readonly AsyncLocal<Action<string, string, string>?> FaultAfterBackupForTesting = new();
 
+    /// <summary>Test hook called with the folder and the outcome each time a folder is synced (Unix).</summary>
+    internal static readonly AsyncLocal<Action<string, bool>?> FolderSyncedForTesting = new();
+
     /// <summary>
     /// Moves the complete, flushed <paramref name="written"/> into place at <paramref name="path"/> and then
     /// overwrites the version it displaced. If the swap breaks after the old version was already moved aside,
@@ -69,6 +72,10 @@ internal static class AtomicReplace
             return; // the new version is in place and the displaced one is shredded
         }
 
+        // The rename is made durable before the displaced version is overwritten. Otherwise a power cut could leave
+        // the overwrite on disk but not the rename: the name would then point at noise, and the new version would
+        // exist only under its temporary name.
+        SyncFolder(path);
         if (hasPrevious)
         {
             ShredPrevious(previous);
@@ -227,11 +234,53 @@ internal static class AtomicReplace
         return isLinked;
     }
 
+    /// <summary>Flushes the folder that holds <paramref name="path"/> on Linux and macOS, so that a rename in it is on
+    /// disk. Windows has no such call for a folder. Best effort; returns whether the flush succeeded.</summary>
+    internal static bool SyncFolder(string path)
+    {
+        if (OperatingSystem.IsWindows() || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
+        {
+            return false;
+        }
+
+        bool isSynced = false;
+        int fd = -1;
+        try
+        {
+            // O_RDONLY | O_CLOEXEC, whose value differs between Linux and macOS, so no backend inherits the handle.
+            fd = open(NullTerminated(folder), OperatingSystem.IsMacOS() ? 0x0100_0000 : 0x0008_0000);
+            isSynced = fd >= 0 && fsync(fd) == 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // No libc to call: the rename still happened, only its durability is left to the system.
+        }
+        finally
+        {
+            if (fd >= 0)
+            {
+                _ = close(fd);
+            }
+        }
+
+        FolderSyncedForTesting.Value?.Invoke(folder, isSynced);
+        return isSynced;
+    }
+
     /// <summary>Encodes a path for libc as UTF-8 with a trailing zero byte.</summary>
     private static byte[] NullTerminated(string path) => System.Text.Encoding.UTF8.GetBytes(path + "\0");
 
     [DllImport("libc", SetLastError = true)]
     private static extern int link(byte[] existing, byte[] newName);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int open(byte[] path, int flags);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int fsync(int fd);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int close(int fd);
 
     /// <summary>
     /// Recovers after a failed swap. ReplaceFile on Windows can stop part way (error 1177) with the old file at
@@ -239,7 +288,8 @@ internal static class AtomicReplace
     /// into place, the old one shredded and true returned, so the write completes and the caller is told so.
     /// Rolling back instead would leave a duress wipe pending until a retry, and a failed rollback could split
     /// the caller's view from the disk. The old version is restored, with false returned, only if that move
-    /// fails. When <paramref name="path"/> still exists nothing was swapped: the temporary file is deleted, any
+    /// fails. When <paramref name="path"/> still exists nothing was swapped: the temporary file is overwritten and
+    /// deleted, any
     /// second name a failed Unix rename left on the live file is unlinked, and false is returned.
     /// </summary>
     private static bool CompleteAfterFailure(string written, string path, string previous)
@@ -253,6 +303,7 @@ internal static class AtomicReplace
                     try
                     {
                         File.Move(written, path);
+                        SyncFolder(path);
                         ShredPrevious(previous);
                         return true;
                     }
@@ -270,11 +321,7 @@ internal static class AtomicReplace
                 return false;
             }
 
-            if (File.Exists(written))
-            {
-                File.Delete(written);
-            }
-
+            SecureDelete.Discard(written); // a complete new version, the other slot included, so not merely unlinked
             DiscardPrevious(path);
         }
         catch

@@ -1081,43 +1081,52 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         AppServices.Instance.Tor.PortTaken -= OnTorPortTaken;
         try { await _cts.CancelAsync(); } catch (ObjectDisposedException) { }
 
-        // Text typed while unlocked (a password in Settings, a seed being added) may still be in the
-        // text editing buffer, which belongs to the UI thread, and in the holders of the password
-        // fields.
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            Controls.SecretTextBox.ScrubEditBuffer();
-            Controls.SecretText.ClearAll();
-        });
-
-        if (_lockLoop is not null)
-        {
-            try { await _lockLoop; } catch (OperationCanceledException) { }
-        }
-
-        // All backends stop together, since each kill waits for its own process. That includes one
-        // started by the add wallet screen (its work saw the cancellation above). With Remember sync
-        // progress on, each one first hands over its files, which are stored below with the session key.
-        string? activeId = Active?.WalletId;
-        WalletViewModel[] open = _open.Values.ToArray();
-        _open.Clear();
-        _sessionOnly.Clear(); // a secure wallet goes with its screen: its files to its folder, if it has one, then its backend
-        await WaitForBroadcastsAsync(open);
-        await Task.WhenAll(open.Select(vm => vm.DisposeAsync().AsTask())
-            .Append(AppServices.Instance.ScratchBackends.WhenEndedAsync(_lockToken)));
-        AppServices.Instance.Rates.Reset(); // no price service is queried while locked, and its last answer is dropped
-        await SaveSyncAsync(activeId);
-
-        // A save in progress finishes first, because locking during the write would drop the change
-        // it carries.
-        await _saveGate.WaitAsync();
+        // The key is zeroed whatever the steps before it do, so a teardown that throws can never leave it in
+        // memory behind the lock screen.
         try
         {
-            _session?.Dispose();
+            // Text typed while unlocked (a password in Settings, a seed being added) may still be in the
+            // text editing buffer, which belongs to the UI thread, and in the holders of the password
+            // fields.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                Controls.SecretTextBox.ScrubEditBuffer();
+                Controls.SecretText.ClearAll();
+            });
+
+            if (_lockLoop is not null)
+            {
+                try { await _lockLoop; } catch (OperationCanceledException) { }
+            }
+
+            // All backends stop together, since each kill waits for its own process. That includes one
+            // started by the add wallet screen (its work saw the cancellation above). With Remember sync
+            // progress on, each one first hands over its files, which are stored below with the session key.
+            string? activeId = Active?.WalletId;
+            WalletViewModel[] open = _open.Values.ToArray();
+            _open.Clear();
+            _sessionOnly.Clear(); // a secure wallet goes with its screen: its files to its folder, if it has one, then its backend
+            await WaitForBroadcastsAsync(open);
+            await Task.WhenAll(open.Select(vm => vm.DisposeAsync().AsTask())
+                .Append(AppServices.Instance.ScratchBackends.WhenEndedAsync(_lockToken)));
+            AppServices.Instance.Rates.Reset(); // no price service is queried while locked, and its last answer is dropped
+            await SaveSyncAsync(activeId);
         }
         finally
         {
-            _saveGate.Release();
+            _passwordGuard.ForgetRefused(); // the digests of passwords refused in this session go with it
+
+            // A save in progress finishes first, because locking during the write would drop the change
+            // it carries.
+            await _saveGate.WaitAsync();
+            try
+            {
+                _session?.Dispose();
+            }
+            finally
+            {
+                _saveGate.Release();
+            }
         }
 
         _cts.Dispose();

@@ -865,6 +865,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             // The replacement is written durably first (flushed to disk), followed by a single
             // atomic swap, as VaultStore.Persist does. The live vault path holds either the old or
             // the new vault at every moment, even across a crash or power loss, and is never empty.
+            VaultStore.DiscardTemporary(vaultPath); // a vault a write cut short left there is overwritten, not truncated
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp))
             {
                 fs.Write(bytes, 0, bytes.Length);
@@ -908,7 +909,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// <summary>Rolls back a failed restore where possible and returns a note for the UI.</summary>
     private static string TryRollbackRestore(string vaultPath, string? kept, string tmp)
     {
-        try { if (File.Exists(tmp)) { File.Delete(tmp); } } catch { /* best effort */ }
+        VaultStore.DiscardTemporary(vaultPath); // overwritten, not only unlinked: it holds a whole vault
 
         if (kept is null || File.Exists(vaultPath))
         {

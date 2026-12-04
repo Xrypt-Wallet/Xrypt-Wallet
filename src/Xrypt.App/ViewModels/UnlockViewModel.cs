@@ -102,11 +102,12 @@ public sealed partial class UnlockViewModel : ViewModelBase
         }
 
         Busy = true;
+        char[]? chars = null;
         try
         {
             // Pinned, because the copy may wait for the save of the last lock below, and a copy moved
             // by the GC in the meantime would leave the password where nothing zeroes it.
-            char[] chars = Password.ToPinnedArray();
+            chars = Password.ToPinnedArray();
             Password.Clear(); // clear the field immediately
 
             // The last lock may still be writing its final save, so the file is opened only after
@@ -150,6 +151,13 @@ public sealed partial class UnlockViewModel : ViewModelBase
         }
         finally
         {
+            // FromPassword zeroes the copy once it owns it. This clear covers a throw before that point, as the
+            // Settings gate does, so the vault password is never left in pinned memory.
+            if (chars is not null)
+            {
+                Array.Clear(chars);
+            }
+
             Busy = false;
             RefreshGuard();
         }

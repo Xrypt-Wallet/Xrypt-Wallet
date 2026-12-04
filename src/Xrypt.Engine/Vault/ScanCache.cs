@@ -74,7 +74,7 @@ public static class ScanCache
             SecureDelete.File(path);
         }
 
-        TryDelete(path + ".tmp");
+        SecureDelete.Discard(path + ".tmp");
     }
 
     /// <summary>
@@ -93,10 +93,7 @@ public static class ScanCache
         {
             AtomicReplace.DiscardPrevious(path);
             string tmp = path + ".tmp";
-            if (File.Exists(tmp))
-            {
-                SecureDelete.File(tmp);
-            }
+            SecureDelete.Discard(tmp);
 
             FileStream? existing = OpenValid(path);
             if (existing is null)
@@ -133,7 +130,7 @@ public static class ScanCache
             }
             catch
             {
-                TryDelete(tmp);
+                SecureDelete.Discard(tmp);
                 throw;
             }
 
@@ -486,6 +483,7 @@ public static class ScanCache
         string tmp = path + ".tmp";
         try
         {
+            SecureDelete.Discard(tmp); // a write cut short leaves both regions there, which truncating would free untouched
             using (FileStream output = RestrictedFiles.OpenWrite(tmp))
             using (FileStream? existing = OpenValid(path))
             {
@@ -512,7 +510,7 @@ public static class ScanCache
         }
         catch
         {
-            TryDelete(tmp);
+            SecureDelete.Discard(tmp);
             throw;
         }
 
@@ -545,20 +543,6 @@ public static class ScanCache
             RandomNumberGenerator.Fill(buffer.AsSpan(0, chunk));
             to.Write(buffer, 0, chunk);
             count -= chunk;
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
         }
     }
 
