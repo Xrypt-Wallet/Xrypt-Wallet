@@ -750,6 +750,13 @@
                                                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="Paper and ink, for bright places."/>
                                             </StackPanel>
                                         </RadioButton>
+                                        <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeMonero" AutomationProperties.Name="Monero"
+                                                     IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Monero" FontWeight="SemiBold"/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black, lit in Monero orange."/>
+                                            </StackPanel>
+                                        </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeSystem" AutomationProperties.Name="Follow the system"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}">
                                             <StackPanel Spacing="1">

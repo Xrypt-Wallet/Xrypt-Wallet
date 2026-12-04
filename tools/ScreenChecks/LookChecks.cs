@@ -588,14 +588,14 @@ internal static partial class Program
         root.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.IsEffectivelyVisible && t.Bounds.Width > 0
             && (t.Text ?? t.Inlines?.Text ?? string.Empty).StartsWith(words, StringComparison.Ordinal));
 
-    /// <summary>Checks text contrast on every kind of pane in both themes, measured over the backdrop as drawn with its
+    /// <summary>Checks text contrast on every kind of pane in every theme, measured over the backdrop as drawn with its
     /// wisps: 4.5:1 for body text and 3:1 for large text, and 3:1 against the pane for the outlines that define a control
     /// (the edge of a field, the focus ring, the edge of the chosen chip). Every measure is printed.</summary>
     private static void CheckContrast()
     {
         var failed = new List<string>();
         var report = new List<string>();
-        foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light })
+        foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light, AppTheme.Monero })
         {
             AppTheme.Apply(theme);
             void Measure(Window window, string what, TextBlock? text, double need)
@@ -760,7 +760,7 @@ internal static partial class Program
         }
 
         Expect(failed.Count == 0,
-            $"Contrast ok: {report.Count} measures in both themes, text 4.5:1 and more on every pane (rows over the wisps included), outlines 3:1 and more.",
+            $"Contrast ok: {report.Count} measures in the dark, light and Monero themes, text 4.5:1 and more on every pane (rows over the wisps included), outlines 3:1 and more.",
             "Contrast: " + string.Join("; ", failed));
     }
 }

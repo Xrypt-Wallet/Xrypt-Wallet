@@ -168,6 +168,10 @@ public abstract class ReactiveField : Control
     /// draws dark dots on a light ground.</summary>
     protected bool IsLight => ActualThemeVariant == ThemeVariant.Light;
 
+    /// <summary>Gets whether the Monero theme is on, in which case the field draws orange dots on a black
+    /// ground.</summary>
+    protected bool IsMonero => AppTheme.IsMonero(ActualThemeVariant);
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -229,7 +233,8 @@ internal sealed class FrameGate(TimeSpan interval)
 /// so content stays clear and brightens near the pointer, with two light wisps drifting slowly
 /// across it, all over a dark ground with a blue bloom, a faint flare and a warm counter light, and
 /// a vignette that keeps the center clear. The light theme draws the same composition on a light
-/// ground, with dark dots that turn blue near the pointer.
+/// ground, with dark dots that turn blue near the pointer, and the Monero theme on a black ground,
+/// with orange dots, an orange bloom and orange wisps.
 ///
 /// The field redraws the whole window every frame, so nothing expensive may be drawn per frame. The
 /// ground, blooms and vignette are smooth gradients drawn once per size into a half-resolution
@@ -335,6 +340,30 @@ public sealed class HudBackdrop : ReactiveField
         StrandC = Strand("#003DA9FF", "#263DA9FF", "#002A8FE6", 0.6),
     };
 
+    /// <summary>The Monero look, the dark composition on a black ground: an orange bloom, a red-orange
+    /// flare, the same warm counter light, and orange dots that turn a lighter orange near the
+    /// pointer.</summary>
+    private static readonly Look MoneroLook = new()
+    {
+        Ground = new ImmutableSolidColorBrush(Color.Parse("#060504")),
+        Layers =
+        [
+            Bloom(0.82, -0.06, 0.62, 0.80, ("#38FF6600", 0), ("#12FF6600", 0.55), ("#00FF6600", 1)),
+            Bloom(0.06, 1.08, 0.55, 0.70, ("#1CFF3D1A", 0), ("#00FF3D1A", 1)),
+            Bloom(0.34, 1.04, 0.30, 0.40, ("#12FFB36B", 0), ("#00FFB36B", 1)),
+            Bloom(0.5, 0.5, 0.75, 0.75, ("#00060504", 0.5), ("#C7060504", 1)),
+        ],
+        Dot = new DotInk(0xFF, 0x7A, 0x1F),
+        Hot = new DotInk(0xFF, 0xB0, 0x66),
+        Strength = 0.6,
+        CalmStrength = 0.35,
+        PointerLift = 0.55,
+        StrandA1 = Strand("#00FF6600", "#69FFB27A", "#00FF8F3F", 1.4),
+        StrandA2 = Strand("#00FF6600", "#3FFFB27A", "#00FF8F3F", 0.8),
+        StrandB = Strand("#00FF3D1A", "#3EFF3D1A", "#00FF6600", 1.2),
+        StrandC = Strand("#00FF6600", "#38FFB27A", "#00FF8F3F", 0.6),
+    };
+
     /// <summary>Returns how much of the vignette covers a point (0 in the clear middle, up to 0.78
     /// in the corners), as the last layer of a look draws it.</summary>
     private static double VignetteAt(double x, double y, Size size)
@@ -434,7 +463,7 @@ public sealed class HudBackdrop : ReactiveField
             return;
         }
 
-        Look look = IsLight ? LightLook : DarkLook;
+        Look look = IsLight ? LightLook : IsMonero ? MoneroLook : DarkLook;
         EnsureAtmosphere(Bounds.Size, look);
         PixelSize pixels = _atmosphere!.PixelSize;
         context.DrawImage(_atmosphere, new Rect(0, 0, pixels.Width, pixels.Height), new Rect(Bounds.Size));
@@ -535,12 +564,14 @@ public sealed class DotCloud : ReactiveField
     private const double Gap = 9;
     private const double Reach = 150;
 
-    // The two tones are pale dots that turn cyan on the dark ground and dark dots that turn blue on the light
-    // one.
+    // The two tones are pale dots that turn cyan on the dark ground, dark dots that turn blue on the light one,
+    // and orange dots that turn a lighter orange on the black ground of the Monero theme.
     private static readonly DotInk Frost = new(0x8F, 0xD3, 0xFF);
     private static readonly DotInk Hot = new(0x6E, 0xF3, 0xFF);
     private static readonly DotInk InkDot = new(0x1C, 0x2C, 0x48);
     private static readonly DotInk ArcHot = new(0x3D, 0xA9, 0xFF);
+    private static readonly DotInk Ember = new(0xFF, 0x7A, 0x1F);
+    private static readonly DotInk EmberHot = new(0xFF, 0xB0, 0x66);
 
     private readonly float[] _lattice;
     private float[] _phases = [];
@@ -595,8 +626,9 @@ public sealed class DotCloud : ReactiveField
         double time = Time;
         Point pointer = Pointer;
         bool light = IsLight;
-        DotInk restInk = light ? InkDot : Frost;
-        DotInk hotInk = light ? ArcHot : Hot;
+        bool monero = IsMonero;
+        DotInk restInk = light ? InkDot : monero ? Ember : Frost;
+        DotInk hotInk = light ? ArcHot : monero ? EmberHot : Hot;
         double maxAlpha = (light ? 0.7 : 0.55) * Strength;
         bool clear = ClearCenter;
 
@@ -717,9 +749,11 @@ public static class Spotlight
         if (state.Brush is null)
         {
             // Over whatever the element showed at rest; the glow fades out into the hover color. Cyan on
-            // the dark theme and blue on the light one, where cyan would barely show on white glass.
+            // the dark theme, blue on the light one, where cyan would barely show on white glass, and
+            // orange on the Monero theme.
             bool light = border.ActualThemeVariant == ThemeVariant.Light;
-            Color fallback = Color.Parse(light ? "#0D0A1A33" : "#1A8FD3FF");
+            bool monero = AppTheme.IsMonero(border.ActualThemeVariant);
+            Color fallback = Color.Parse(light ? "#0D0A1A33" : monero ? "#1AFFB27A" : "#1A8FD3FF");
             Color rest = (border.Background as ISolidColorBrush)?.Color ?? fallback;
             state.Brush = new RadialGradientBrush
             {
@@ -727,7 +761,7 @@ public static class Spotlight
                 RadiusY = new RelativeScalar(Radius, RelativeUnit.Absolute),
                 GradientStops =
                 {
-                    new GradientStop(Color.Parse(light ? "#243DA9FF" : "#2E6EF3FF"), 0),
+                    new GradientStop(Color.Parse(light ? "#243DA9FF" : monero ? "#2EFF8F3F" : "#2E6EF3FF"), 0),
                     new GradientStop(rest.A > 0 ? rest : fallback, 1),
                 },
             };

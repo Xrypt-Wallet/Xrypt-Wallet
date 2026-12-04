@@ -13,10 +13,13 @@
         <ResourceDictionary>
             <!-- ================= Design tokens ================= A dark ground with blue light, clear glass panes with
                  thin pale edges, and pill buttons that glow cyan on hover. Every view takes its colors, corners and
-                 type from here; add a token to both theme dictionaries instead of a literal in a view. -->
-            <!-- Colors come in two themes (Settings, Appearance). Dark is the look above; Light carries the bright
+                 type from here; add a token to every theme dictionary instead of a literal in a view. -->
+            <!-- Colors come in three themes (Settings, Appearance). Dark is the look above; Light carries the bright
                  startup field through the app, with the blue darkened and the status colors deepened until text on the
-                 light ground meets WCAG AA. Views use DynamicResource, so a switch reaches every screen at once. -->
+                 light ground meets WCAG AA; Monero is Dark in black and orange. Views use DynamicResource, so a switch
+                 reaches every screen at once. -->
+            <!-- The Monero dictionary below follows the Dark one token for token, with each color swapped for its Monero
+                 counterpart (the same alpha): when a Dark token changes, change its Monero token the same way. -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
                     <Color x:Key="AppBgColor">#03070F</Color>
@@ -258,6 +261,116 @@
                     <RadialGradientBrush x:Key="MarkGlow">
                         <GradientStop Color="#403DA9FF" Offset="0" />
                         <GradientStop Color="#003DA9FF" Offset="1" />
+                    </RadialGradientBrush>
+                </ResourceDictionary>
+                <!-- The Monero theme: the dark theme on a black ground, with Monero orange where the dark theme is blue
+                     and cyan (the accent, the glow and the backdrop's dots). Success is orange too, warnings are yellow
+                     so they stay apart from it, and danger stays red. It has the same tokens as Dark, and anything it
+                     lacks would come from Dark, which the variant inherits from. -->
+                <ResourceDictionary x:Key="{x:Static local:AppTheme.MoneroVariant}">
+                    <Color x:Key="AppBgColor">#060504</Color>
+                    <SolidColorBrush x:Key="AppBg" Color="#060504" />
+                    <SolidColorBrush x:Key="TitleBarBg" Color="#B3060504" />
+                    <SolidColorBrush x:Key="Surface" Color="#0DFFE2CC" />
+                    <SolidColorBrush x:Key="SurfaceAlt" Color="#08FFE2CC" />
+                    <SolidColorBrush x:Key="SurfaceHover" Color="#29FF6600" />
+                    <SolidColorBrush x:Key="SurfaceSolid" Color="#17110C" />
+                    <SolidColorBrush x:Key="InsetBg" Color="#08060504" />
+                    <SolidColorBrush x:Key="FieldBg" Color="#66060504" />
+                    <SolidColorBrush x:Key="BorderSubtle" Color="#24FFB27A" />
+                    <SolidColorBrush x:Key="BorderStrong" Color="#4AFFB27A" />
+                    <SolidColorBrush x:Key="BorderGlow" Color="#99FF8F3F" />
+                    <SolidColorBrush x:Key="FieldFocusBrush" Color="#CCFF8F3F" />
+                    <SolidColorBrush x:Key="FieldBorder" Color="#7AFFB27A" />
+                    <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#33060504" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#33FFB27A" />
+                    <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#998D83" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#998D83" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundDisabled" Color="#33060504" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushDisabled" Color="#33FFB27A" />
+                    <SolidColorBrush x:Key="ComboBoxForegroundDisabled" Color="#998D83" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForegroundDisabled" Color="#998D83" />
+                    <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundDisabled" Color="#998D83" />
+                    <SolidColorBrush x:Key="TextPrimary" Color="#F6EFE9" />
+                    <SolidColorBrush x:Key="TextSecondary" Color="#BDB2A8" />
+                    <SolidColorBrush x:Key="TextTertiary" Color="#998D83" />
+                    <SolidColorBrush x:Key="AccentBrush" Color="#FF6600" />
+                    <SolidColorBrush x:Key="AccentHover" Color="#FF8F3F" />
+                    <SolidColorBrush x:Key="AccentPressed" Color="#E05A00" />
+                    <SolidColorBrush x:Key="AccentSoft" Color="#24FF6600" />
+                    <SolidColorBrush x:Key="AccentText" Color="#060504" />
+                    <SolidColorBrush x:Key="IonBrush" Color="#FF8F3F" />
+                    <SolidColorBrush x:Key="ArcBrightBrush" Color="#FFB27A" />
+                    <SolidColorBrush x:Key="SuccessBrush" Color="#FFA64D" />
+                    <SolidColorBrush x:Key="SuccessSoft" Color="#1FFFA64D" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#FFD84D" />
+                    <SolidColorBrush x:Key="WarningSoft" Color="#1FFFD84D" />
+                    <SolidColorBrush x:Key="DangerBrush" Color="#FF5A6E" />
+                    <SolidColorBrush x:Key="DangerSoft" Color="#1FFF5A6E" />
+                    <SolidColorBrush x:Key="InfoBrush" Color="#FFB27A" />
+                    <SolidColorBrush x:Key="InfoSoft" Color="#17FFB27A" />
+                    <SolidColorBrush x:Key="TextOnWarning" Color="#FFF0C2" />
+                    <SolidColorBrush x:Key="TextOnDanger" Color="#FFC6CD" />
+                    <SolidColorBrush x:Key="Scrim" Color="#DE060504" />
+                    <SolidColorBrush x:Key="MarkBlade" Color="#F6EFE9" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#998D83" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#998D83" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#998D83" />
+                    <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#59FF6600" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#17110C" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#4AFFB27A" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#17110C" />
+                    <SolidColorBrush x:Key="ToolTipForeground" Color="#F6EFE9" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#4AFFB27A" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundUnselectedPointerOver" Color="#FF8F3F" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundSelectedPointerOver" Color="#060504" />
+                    <Color x:Key="SystemAccentColor">#FF6600</Color>
+                    <Color x:Key="SystemAccentColorLight1">#FF8533</Color>
+                    <Color x:Key="SystemAccentColorLight2">#FFB27A</Color>
+                    <Color x:Key="SystemAccentColorLight3">#FFCDA8</Color>
+                    <Color x:Key="SystemAccentColorDark1">#E05A00</Color>
+                    <Color x:Key="SystemAccentColorDark2">#B34700</Color>
+                    <Color x:Key="SystemAccentColorDark3">#8A3700</Color>
+                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#40FFA64D" />
+                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#40FFD84D" />
+                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#40FFB27A" />
+                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DFF5A6E" />
+                    <SolidColorBrush x:Key="CalloutEdge" Color="#38FFB27A" />
+                    <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#47FFD84D" />
+                    <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59FF5A6E" />
+                    <SolidColorBrush x:Key="CalloutEdgeSuccess" Color="#47FFA64D" />
+                    <SolidColorBrush x:Key="BadgeSuccess" Color="#33FFA64D" />
+                    <SolidColorBrush x:Key="BadgeWarning" Color="#33FFD84D" />
+                    <SolidColorBrush x:Key="BadgeDanger" Color="#33FF5A6E" />
+                    <SolidColorBrush x:Key="ToastBg" Color="#F517110C" />
+                    <SolidColorBrush x:Key="PressedBg" Color="#33FF6600" />
+                    <SolidColorBrush x:Key="AccentEdge" Color="#80FFB27A" />
+                    <SolidColorBrush x:Key="AccentHoverEdge" Color="#CCFF8F3F" />
+                    <SolidColorBrush x:Key="GhostHoverBg" Color="#17FF6600" />
+                    <SolidColorBrush x:Key="DangerHoverEdge" Color="#99FF5A6E" />
+                    <SolidColorBrush x:Key="StepEdge" Color="#59FF6600" />
+                    <SolidColorBrush x:Key="TabHoverBg" Color="#14FF6600" />
+                    <SolidColorBrush x:Key="LabelChipEdge" Color="#33FFB27A" />
+                    <SolidColorBrush x:Key="QrPaneHoverEdge" Color="#66FF8F3F" />
+                    <SolidColorBrush x:Key="LoginErrorEdge" Color="#99FF5A6E" />
+                    <BoxShadows x:Key="ShadowCard">inset 0 1 0 0 #12FFFFFF, 0 22 40 -26 #E6000000</BoxShadows>
+                    <BoxShadows x:Key="ShadowToast">0 12 32 -10 #CC000000, 0 0 32 -14 #99FF6600</BoxShadows>
+                    <BoxShadows x:Key="ShadowHover">0 0 30 -10 #88FF8F3F</BoxShadows>
+                    <BoxShadows x:Key="FocusRing">0 0 0 2 #CCFF8F3F</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccent">0 10 30 -10 #B3FF6600</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccentHover">0 14 40 -8 #BFFF8F3F</BoxShadows>
+                    <BoxShadows x:Key="FocusRingAccent">0 0 0 2 #060504, 0 0 0 4 #E6FF8F3F, 0 10 30 -10 #B3FF6600</BoxShadows>
+                    <BoxShadows x:Key="ShadowDanger">0 0 30 -10 #88FF5A6E</BoxShadows>
+                    <BoxShadows x:Key="ShadowFieldFocus">0 0 28 -10 #A6FF8F3F</BoxShadows>
+                    <BoxShadows x:Key="TabStripHighlight">inset 0 1 0 0 #12FFFFFF</BoxShadows>
+                    <BoxShadows x:Key="ShadowTabSelected">0 6 20 -6 #CCFF6600</BoxShadows>
+                    <BoxShadows x:Key="ShadowTabSelectedHover">0 8 26 -6 #CCFF8F3F</BoxShadows>
+                    <BoxShadows x:Key="ShadowQrPane">inset 0 1 0 0 #14FFFFFF, 0 0 34 -12 #80FF6600</BoxShadows>
+                    <BoxShadows x:Key="ShadowQrPaneHover">inset 0 1 0 0 #1FFFFFFF, 0 0 40 -8 #CCFF6600</BoxShadows>
+                    <BoxShadows x:Key="ShadowLoginFocus">0 0 0 4 #14FF8F3F, 0 0 26 -8 #80FF8F3F</BoxShadows>
+                    <RadialGradientBrush x:Key="MarkGlow">
+                        <GradientStop Color="#59FF6600" Offset="0" />
+                        <GradientStop Color="#00FF6600" Offset="1" />
                     </RadialGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>

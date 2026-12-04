@@ -161,16 +161,17 @@ internal static partial class Program
             window.Close();
         }
 
-        // A preview run renders only the shots named in XRYPT_SHOTS (comma separated, "-light" for the light theme)
-        // and skips the checks. It is for looking at one screen while it is being changed.
+        // A preview run renders only the shots named in XRYPT_SHOTS (comma separated, "-light" for the light theme,
+        // "-monero" for the Monero theme) and skips the checks. It is for looking at one screen while it is being
+        // changed.
         string? preview = Environment.GetEnvironmentVariable("XRYPT_SHOTS");
         if (!string.IsNullOrWhiteSpace(preview))
         {
             string[] wanted = preview.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light })
+            foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light, AppTheme.Monero })
             {
                 AppTheme.Apply(theme);
-                string suffix = theme == AppTheme.Light ? "-light" : string.Empty;
+                string suffix = theme switch { AppTheme.Light => "-light", AppTheme.Monero => "-monero", _ => string.Empty };
                 foreach ((string name, Func<ViewModelBase> screen, Action<Window>? arrange) in shots)
                 {
                     if (wanted.Contains(name + suffix, StringComparer.Ordinal))
@@ -193,6 +194,18 @@ internal static partial class Program
         foreach ((string name, Func<ViewModelBase> screen, Action<Window>? arrange) in shots)
         {
             Shoot(name + "-light", name, screen, arrange);
+        }
+
+        // The Monero theme repeats the screens that show its look best, with the same checks (the QR decode on Receive
+        // included). Its colors are the dark theme's, swapped one for one, and CheckContrast measures its text.
+        AppTheme.Apply(AppTheme.Monero);
+        string[] moneroShots = ["startup", "unlock", "wallet-history", "wallet-receive", "wallet-send-confirm", "settings-appearance"];
+        foreach ((string name, Func<ViewModelBase> screen, Action<Window>? arrange) in shots)
+        {
+            if (moneroShots.Contains(name, StringComparer.Ordinal))
+            {
+                Shoot(name + "-monero", name, screen, arrange);
+            }
         }
 
         AppTheme.Apply(AppTheme.Dark);

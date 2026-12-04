@@ -627,9 +627,10 @@ internal static partial class Program
         }
     }
 
-    /// <summary>Checks the light theme. Every color token has a light value, Dark is the default and the meaning of an
-    /// unknown value, Light saves and applies at once, and an open window repaints, including the backdrop drawn
-    /// in code.</summary>
+    /// <summary>Checks the light and Monero themes. Every color token has a light and a Monero value, Dark is the default
+    /// and the meaning of an unknown value, the Monero variant falls back to Dark, Light and Monero save and apply at
+    /// once, and an open window repaints, including the backdrop drawn in code (black and warm in the Monero
+    /// theme).</summary>
     private static void CheckTheme()
     {
         AppSettings settings = AppServices.Instance.Settings;
@@ -640,17 +641,38 @@ internal static partial class Program
             IDictionary<ThemeVariant, IThemeVariantProvider> themes = ((ResourceDictionary)app.Resources).ThemeDictionaries;
             var dark = (ResourceDictionary)themes[ThemeVariant.Dark];
             var light = (ResourceDictionary)themes[ThemeVariant.Light];
-            bool sameKeys = dark.Count == light.Count && dark.Keys.All(light.ContainsKey);
+            var monero = (ResourceDictionary)themes[AppTheme.MoneroVariant];
+            bool sameKeys = dark.Count == light.Count && dark.Keys.All(light.ContainsKey)
+                            && dark.Count == monero.Count && dark.Keys.All(monero.ContainsKey);
             bool defaults = new AppSettings().Theme == AppTheme.Dark
                             && AppTheme.VariantFor(null) == ThemeVariant.Dark
                             && AppTheme.VariantFor("Sepia") == ThemeVariant.Dark
-                            && AppTheme.VariantFor(AppTheme.System) == ThemeVariant.Default;
+                            && AppTheme.VariantFor(AppTheme.System) == ThemeVariant.Default
+                            && AppTheme.VariantFor(AppTheme.Monero) == AppTheme.MoneroVariant
+                            && AppTheme.MoneroVariant.InheritVariant == ThemeVariant.Dark;
 
             var window = new MainWindow { DataContext = new MainWindowViewModel(new UnlockViewModel()), Width = 1080, Height = 760 };
             window.Show();
             Settle();
             var corner = new PixelRect(20, 680, 80, 60);
             double darkGround = Brightness(window, corner);
+
+            // The first and third bytes of a pixel are its blue and red (or red and blue, by platform): which of the two
+            // is larger flips between the blue dark theme and the warm Monero one, whichever order the frame uses.
+            int Tint()
+            {
+                int first = 0, third = 0;
+                foreach ((int x, int y) in new[] { (900, 140), (960, 100), (1000, 180) })
+                {
+                    (byte p0, _, byte p2) = PixelAt(window, x, y);
+                    first += p0;
+                    third += p2;
+                }
+
+                return Math.Sign(first - third);
+            }
+
+            int darkTint = Tint();
 
             var vm = new SettingsViewModel { ThemeMode = 1 };
             bool unsaved = vm.HasUnsavedChanges();
@@ -659,15 +681,24 @@ internal static partial class Program
             bool savedLight = settings.Theme == AppTheme.Light && app.ActualThemeVariant == ThemeVariant.Light;
             double lightGround = Brightness(window, corner);
 
+            vm.ThemeMode = 3;
+            Run(vm.SaveCommand.ExecuteAsync(null));
+            Settle();
+            bool savedMonero = settings.Theme == AppTheme.Monero && app.ActualThemeVariant == AppTheme.MoneroVariant;
+            double moneroGround = Brightness(window, corner);
+            int moneroTint = Tint();
+
             vm.ThemeMode = 0;
             Run(vm.SaveCommand.ExecuteAsync(null));
             Settle();
             double backToDark = Brightness(window, corner);
             window.Close();
 
-            Expect(sameKeys && defaults && unsaved && savedLight && darkGround < 120 && lightGround > 600 && backToDark < 120,
-                "Theme ok: each color token has a light value, Dark is the default, Light saves and applies at once, and an open window repaints.",
-                $"Theme: same keys={sameKeys} ({dark.Count}/{light.Count}), defaults={defaults}, unsaved={unsaved}, saved light={savedLight}, ground {darkGround:F0} -> {lightGround:F0} -> {backToDark:F0}");
+            bool warm = darkTint != 0 && moneroTint == -darkTint;
+            Expect(sameKeys && defaults && unsaved && savedLight && savedMonero && warm
+                   && darkGround < 120 && lightGround > 600 && moneroGround < 120 && backToDark < 120,
+                "Theme ok: each color token has a light and a Monero value, Dark is the default, Light and Monero save and apply at once, and an open window repaints.",
+                $"Theme: same keys={sameKeys} ({dark.Count}/{light.Count}/{monero.Count}), defaults={defaults}, unsaved={unsaved}, saved light={savedLight}, saved monero={savedMonero}, warm={warm} ({darkTint}/{moneroTint}), ground {darkGround:F0} -> {lightGround:F0} -> {moneroGround:F0} -> {backToDark:F0}");
         }
         finally
         {

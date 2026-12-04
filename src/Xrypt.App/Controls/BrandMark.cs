@@ -7,8 +7,8 @@ namespace Xrypt.App.Controls;
 
 /// <summary>The app mark, drawn on a 100×100 grid and scaled to the control size. One axis is a
 /// straight blade tapering to two sharp points (<see cref="Blade"/>: pale on the dark screens, dark
-/// on a bright field). The other is a single cursive stroke in blue fading to cyan, which curls in
-/// at the top, sweeps through the blade and trails off in two wisps.</summary>
+/// on a bright field). The other is a single cursive stroke in blue fading to cyan (orange in the
+/// Monero theme), which curls in at the top, sweeps through the blade and trails off in two wisps.</summary>
 public sealed class BrandMark : Control
 {
     public static readonly StyledProperty<IBrush?> BladeProperty =
@@ -37,9 +37,21 @@ public sealed class BrandMark : Control
         },
     };
 
-    private static readonly IPen CurlPen = new Pen(Ink, 4.2, lineCap: PenLineCap.Round);
-    private static readonly IPen WispPen = new Pen(Ink, 1.2, lineCap: PenLineCap.Round);
-    private static readonly IPen TrailPen = new Pen(Ink, 0.7, lineCap: PenLineCap.Round);
+    /// <summary>The same stroke in Monero orange, for the Monero theme.</summary>
+    private static readonly IBrush MoneroInk = new LinearGradientBrush
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+        GradientStops =
+        {
+            new GradientStop(Color.Parse("#FF6600"), 0),
+            new GradientStop(Color.Parse("#FF8F3F"), 0.55),
+            new GradientStop(Color.Parse("#00FF8F3F"), 1),
+        },
+    };
+
+    private static readonly (IPen Curl, IPen Wisp, IPen Trail) Pens = PensOf(Ink);
+    private static readonly (IPen Curl, IPen Wisp, IPen Trail) MoneroPens = PensOf(MoneroInk);
 
     static BrandMark()
     {
@@ -59,6 +71,18 @@ public sealed class BrandMark : Control
         set => SetValue(BladeProperty, value);
     }
 
+    private static (IPen Curl, IPen Wisp, IPen Trail) PensOf(IBrush ink) =>
+        (new Pen(ink, 4.2, lineCap: PenLineCap.Round), new Pen(ink, 1.2, lineCap: PenLineCap.Round), new Pen(ink, 0.7, lineCap: PenLineCap.Round));
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == ThemeVariantScope.ActualThemeVariantProperty)
+        {
+            InvalidateVisual();
+        }
+    }
+
     public override void Render(DrawingContext context)
     {
         double scale = Math.Min(Bounds.Width, Bounds.Height) / 100.0;
@@ -69,17 +93,18 @@ public sealed class BrandMark : Control
 
         Matrix fit = Matrix.CreateScale(scale, scale)
                      * Matrix.CreateTranslation((Bounds.Width - (100 * scale)) / 2, (Bounds.Height - (100 * scale)) / 2);
+        (IPen curlPen, IPen wispPen, IPen trailPen) = AppTheme.IsMonero(ActualThemeVariant) ? MoneroPens : Pens;
         using (context.PushTransform(fit))
         {
-            context.DrawGeometry(null, CurlPen, Curl);
+            context.DrawGeometry(null, curlPen, Curl);
             using (context.PushOpacity(0.55))
             {
-                context.DrawGeometry(null, WispPen, Wisp);
+                context.DrawGeometry(null, wispPen, Wisp);
             }
 
             using (context.PushOpacity(0.4))
             {
-                context.DrawGeometry(null, TrailPen, Trail);
+                context.DrawGeometry(null, trailPen, Trail);
             }
 
             context.DrawGeometry(Blade, null, BladeShape);

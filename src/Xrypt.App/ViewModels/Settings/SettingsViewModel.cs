@@ -36,7 +36,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public static string SystemLockProblem => ScreenLockMonitor.Problem ?? string.Empty;
 
     /// <summary>Gets or sets the appearance: 0 dark (the default), 1 light, 2 as set in the operating
-    /// system.</summary>
+    /// system, 3 Monero (black and orange).</summary>
     [ObservableProperty] private int _themeMode;
 
     /// <summary>Gets or sets whether History shows the detailed ledger instead of two-line rows (<see
@@ -47,6 +47,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         AppTheme.Light => 1,
         AppTheme.System => 2,
+        AppTheme.Monero => 3,
         _ => 0,
     };
 
@@ -54,6 +55,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         1 => AppTheme.Light,
         2 => AppTheme.System,
+        3 => AppTheme.Monero,
         _ => AppTheme.Dark,
     };
 

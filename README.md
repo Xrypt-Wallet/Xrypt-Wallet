@@ -182,7 +182,7 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Browser link | A Chrome and Firefox extension that pays `monero:` links and addresses from web pages and gets fresh receive addresses through the program. It holds no key, seed or balance, stores nothing, and every payment is confirmed in Xrypt. |
 | Windows installers | A per-user setup program or `.msi` (no administrator rights) with a Start menu entry and an uninstaller. Neither touches the vault in `%APPDATA%`. The zip works as well. |
 | Price rates | Optional, off by default. The balance in USD, CAD, EUR or GBP beside XMR, from a chosen service (CoinGecko, Coinpaprika or Kraken), asked through the Tor or SOCKS route about every 5 minutes while a wallet is open. |
-| Light or dark | Settings, Appearance offers the dark theme (the default), a light theme, or the system's choice. It is the same for every password. |
+| Themes | Settings, Appearance offers the dark theme (the default), a light theme, a Monero theme in black and orange, or the system's choice of dark or light. It is the same for every password. |
 | No custom cryptography | All key derivation, signing, proofs and address logic is done by the official `monero-wallet-rpc`. |
 
 ## Getting started
@@ -542,9 +542,11 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/extension-popup.png" alt="The extension popup" width="300" /><br/>The extension popup, which holds nothing. | <img src="docs/screenshots/wallet-send-confirm-request.png" alt="Confirming a browser request" /><br/>A browser request, sent only after Send now. |
 | <img src="docs/screenshots/wallet-request-held.png" alt="A held request" /><br/>A request held behind Open it while the form is in use. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="The integrity check warning" /><br/>The integrity check reporting a changed browser connection. |
 | <img src="docs/screenshots/settings-enhanced-security.png" alt="Enhanced Security" /><br/>Enhanced Security, off by default, Windows only. | <img src="docs/screenshots/wallet-enhanced-security-light.png" alt="Enhanced Security on in the light theme" /><br/>The green border of Enhanced Security, light theme. |
-| <img src="docs/screenshots/settings-price-rates.png" alt="Price rates" /><br/>Price rates, off by default, with what each service learns. | <img src="docs/screenshots/settings-appearance.png" alt="Appearance" /><br/>Dark, Light, or the system's choice. |
+| <img src="docs/screenshots/settings-price-rates.png" alt="Price rates" /><br/>Price rates, off by default, with what each service learns. | <img src="docs/screenshots/settings-appearance.png" alt="Appearance" /><br/>Dark, Light, Monero, or the system's choice. |
 | <img src="docs/screenshots/unlock-light.png" alt="Unlock in the light theme" /><br/>Unlock in the light theme. | <img src="docs/screenshots/wallet-send-confirm-light.png" alt="Confirm in the light theme" /><br/>A confirmation in the light theme. |
 | <img src="docs/screenshots/wallet-receive-light.png" alt="Receive in the light theme" /><br/>Receive in the light theme. | <img src="docs/screenshots/wallet-history-light.png" alt="History in the light theme" /><br/>History in the light theme. |
+| <img src="docs/screenshots/unlock-monero.png" alt="Unlock in the Monero theme" /><br/>Unlock in the Monero theme. | <img src="docs/screenshots/wallet-history-monero.png" alt="History in the Monero theme" /><br/>History in the Monero theme. |
+| <img src="docs/screenshots/wallet-receive-monero.png" alt="Receive in the Monero theme" /><br/>Receive in the Monero theme. | <img src="docs/screenshots/wallet-send-confirm-monero.png" alt="Confirm in the Monero theme" /><br/>A confirmation in the Monero theme. |
 
 ## Restore heights
 
