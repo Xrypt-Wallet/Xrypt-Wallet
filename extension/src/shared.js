@@ -20,9 +20,15 @@
 
   // Characters Xrypt refuses in a link and removes from displayed text, by the same rule as the app: control and
   // format characters (line breaks, overrides that reverse text, invisible joiners), line and paragraph
-  // separators, and private-use, unassigned and broken (lone surrogate) characters.
-  const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}]/u;
-  const HIDDEN_ALL = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}]/gu;
+  // separators, private-use, unassigned and broken (lone surrogate) characters, and the code points of other kinds
+  // that show as nothing (ForeignText.IsBlank): the combining grapheme joiner, the Hangul and halfwidth fillers, the
+  // Khmer inherent vowels, the Mongolian and other variation selectors, the Braille blank and the object replacement.
+  const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u{34F}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}-\u{180F}\u{2800}\u{3164}\u{FE00}-\u{FE0F}\u{FFA0}\u{FFFC}\u{E0100}-\u{E01EF}]/u;
+  const HIDDEN_ALL = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u{34F}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}-\u{180F}\u{2800}\u{3164}\u{FE00}-\u{FE0F}\u{FFA0}\u{FFFC}\u{E0100}-\u{E01EF}]/gu;
+
+  // A selection is only searched for one address and its text is never sent, so there only the characters that
+  // change how text reads count. An emoji's variation selector or a Mongolian or Japanese name stays selectable.
+  const CONTROL = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}]/u;
 
   // The complete set of values a reply may carry.
   const ERROR_CODES = new Set(["bad-request", "too-large", "unsupported-version", "unknown-type", "not-running", "no-vault",
@@ -183,7 +189,7 @@
       return "monero:" + t;
     }
 
-    if (t.length > MAX_SELECTION || HIDDEN.test(t.replace(/\s+/gu, " "))) {
+    if (t.length > MAX_SELECTION || CONTROL.test(t.replace(/\s+/gu, " "))) {
       return null;
     }
 
@@ -473,7 +479,7 @@
 
     // Links the popup would refuse are not counted, so ten broken links cannot push valid ones out. The rules match
     // parseUri, which this function cannot call from inside the page.
-    const hidden = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}]/u;
+    const hidden = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u{34F}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}-\u{180F}\u{2800}\u{3164}\u{FE00}-\u{FE0F}\u{FFA0}\u{FFFC}\u{E0100}-\u{E01EF}]/u;
     const addressShape = new RegExp(`^[45789AB][${base58}]{94}(?:[${base58}]{11})?$`);
     const payable = (href) => {
       const m = /^monero:(?:\/\/)?([^?]*)(?:\?([\s\S]*))?$/i.exec(href);

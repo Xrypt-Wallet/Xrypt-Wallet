@@ -41,8 +41,9 @@ browserApi.contextMenus.onClicked.addListener(async (info) => {
     return;
   }
 
-  // The origin is that of the frame holding the selection, since a page can embed another site.
-  const reply = await ask({ type: "pay", uri, origin: originOf(info.frameUrl || info.pageUrl || "") });
+  // The origin is that of the frame holding the selection, since a page can embed another site. A frame with no web
+  // address of its own (srcdoc, about:blank, data:, blob:) is named after the page around it.
+  const reply = await ask({ type: "pay", uri, origin: originOf(info.frameUrl || "") || originOf(info.pageUrl || "") });
   if (reply.ok) {
     await flag("");
   } else {

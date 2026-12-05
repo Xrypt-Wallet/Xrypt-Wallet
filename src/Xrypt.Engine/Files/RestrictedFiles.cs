@@ -32,6 +32,10 @@ public static class RestrictedFiles
     /// <summary>Test hook that makes a seed backup's mode stay as it was, as on a file system that keeps no modes.</summary>
     internal static readonly AsyncLocal<bool> ModesIgnoredForTesting = new();
 
+    /// <summary>Test hook run on Linux and macOS between the link check and the open of <see cref="OpenWrite"/>, where
+    /// another program could put a link in place of the file.</summary>
+    internal static readonly AsyncLocal<Action<string>?> BeforeOpenForTesting = new();
+
     /// <summary>Creates <paramref name="path"/> as a 0700 folder or narrows an existing one to 0700. A link to a
     /// folder is left untouched, as everywhere in this class, since a mode set through it would apply to its
     /// target. Missing folders between the home folder and <paramref name="path"/> are created 0700 as well.</summary>
@@ -254,13 +258,18 @@ public static class RestrictedFiles
             }
         }
 
+        // A fresh write opens without truncating and empties the file only after the link check below, made while the
+        // file is open. Opened with truncation, a link put in place after the check above would have emptied the file
+        // it points to before anything could refuse it.
+        bool emptyAfterCheck = mode == FileMode.Create;
         var options = new FileStreamOptions
         {
-            Mode = mode,
+            Mode = emptyAfterCheck ? FileMode.OpenOrCreate : mode,
             Access = FileAccess.Write,
             Share = share,
             UnixCreateMode = OwnerFile,
         };
+        BeforeOpenForTesting.Value?.Invoke(path);
         var fs = new FileStream(path, options);
         try
         {
@@ -276,6 +285,11 @@ public static class RestrictedFiles
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
                 // Some file systems behind a handle have no POSIX modes; the write continues without one.
+            }
+
+            if (emptyAfterCheck)
+            {
+                fs.SetLength(0);
             }
 
             return fs;

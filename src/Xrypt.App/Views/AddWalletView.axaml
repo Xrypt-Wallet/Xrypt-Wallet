@@ -44,6 +44,10 @@
             <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         </Style>
+        <!-- The card with the keyboard focus carries the focus ring, as the history chips do -->
+        <Style Selector="RadioButton.modeCard:focus-visible /template/ Border#Card">
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid>
@@ -366,15 +370,15 @@
                     </StackPanel>
                     <StackPanel Spacing="5">
                         <TextBlock AutomationProperties.AutomationId="AddWallet.Verify.Prompt1" Text="{Binding VerifyPrompt1}" Classes="eyebrow"/>
-                        <TextBox x:Name="VerifyFirstInput" Classes="mono" AutomationProperties.AutomationId="AddWallet.Verify.Input1" AutomationProperties.Name="First word" Text="{Binding VerifyInput1}"/>
+                        <TextBox x:Name="VerifyFirstInput" Classes="mono" AutomationProperties.AutomationId="AddWallet.Verify.Input1" AutomationProperties.Name="{Binding VerifyPrompt1, StringFormat='First word to check, {0}'}" Text="{Binding VerifyInput1}"/>
                     </StackPanel>
                     <StackPanel Spacing="5">
                         <TextBlock AutomationProperties.AutomationId="AddWallet.Verify.Prompt2" Text="{Binding VerifyPrompt2}" Classes="eyebrow"/>
-                        <TextBox Classes="mono" AutomationProperties.AutomationId="AddWallet.Verify.Input2" AutomationProperties.Name="Second word" Text="{Binding VerifyInput2}"/>
+                        <TextBox Classes="mono" AutomationProperties.AutomationId="AddWallet.Verify.Input2" AutomationProperties.Name="{Binding VerifyPrompt2, StringFormat='Second word to check, {0}'}" Text="{Binding VerifyInput2}"/>
                     </StackPanel>
                     <StackPanel Spacing="5">
                         <TextBlock AutomationProperties.AutomationId="AddWallet.Verify.Prompt3" Text="{Binding VerifyPrompt3}" Classes="eyebrow"/>
-                        <TextBox Classes="mono" AutomationProperties.AutomationId="AddWallet.Verify.Input3" AutomationProperties.Name="Third word" Text="{Binding VerifyInput3}"/>
+                        <TextBox Classes="mono" AutomationProperties.AutomationId="AddWallet.Verify.Input3" AutomationProperties.Name="{Binding VerifyPrompt3, StringFormat='Third word to check, {0}'}" Text="{Binding VerifyInput3}"/>
                     </StackPanel>
                     <TextBlock AutomationProperties.AutomationId="AddWallet.Verify.Message" AutomationProperties.LiveSetting="Assertive" Text="{Binding VerifyMessage}" Foreground="{DynamicResource DangerBrush}"
                                FontSize="12.5" TextWrapping="Wrap" IsVisible="{Binding VerifyMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>

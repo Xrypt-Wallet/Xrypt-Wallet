@@ -77,7 +77,8 @@
                                             <TextBlock Text="{Binding Initials}"/>
                                         </Border>
                                         <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14"/>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"
+                                                       AutomationProperties.AutomationId="Contacts.Name"/>
                                             <TextBlock Text="{Binding ShortAddress}" Classes="caption mono"/>
                                             <TextBlock Text="{Binding Note}" Classes="caption" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasNote}"/>
                                         </StackPanel>

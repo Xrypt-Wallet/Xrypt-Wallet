@@ -285,8 +285,8 @@ public static class BrowserRegistration
             throw new PlatformNotSupportedException("The Browser link needs the registry on Windows.");
         }
 
-        string directory = Path.GetDirectoryName(manifest)!;
-        Directory.CreateDirectory(directory);
+        // A folder the browser has not made yet is created owner-only; the browser's own folders keep their modes.
+        OwnerOnlyFolders.CreateMissing(Path.GetDirectoryName(manifest)!, paths.Home);
         string tmp = manifest + ".tmp";
         RestrictedFiles.WriteAllText(tmp, ManifestJson(browser, executable));
         File.Move(tmp, manifest, overwrite: true);

@@ -1209,7 +1209,7 @@ internal static partial class Program
             string? saved = null;
             add.SaveBackupHandler = (contents, _) =>
             {
-                saved = contents;
+                saved = contents();
                 return Task.FromResult(true);
             };
             bool offered = OnScreen(w, "AddWallet.SaveBackup");

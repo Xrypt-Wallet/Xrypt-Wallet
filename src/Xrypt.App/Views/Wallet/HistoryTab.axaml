@@ -209,8 +209,15 @@
                                    AutomationProperties.AutomationId="History.RowAmount" Text="{Binding AmountText}"/>
 
                         <Button Grid.Column="6" Classes="ghost icon" VerticalAlignment="Center"
-                                AutomationProperties.AutomationId="History.Details" AutomationProperties.Name="Details" ToolTip.Tip="Details and the note"
+                                AutomationProperties.AutomationId="History.Details" ToolTip.Tip="Details and the note"
                                 Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.ToggleRowCommand}" CommandParameter="{Binding}">
+                            <!-- Named after its row (what happened and when), so each button of the list is told apart -->
+                            <AutomationProperties.Name>
+                                <MultiBinding StringFormat="Details of {0} {1}">
+                                    <Binding Path="Title"/>
+                                    <Binding Path="DateText"/>
+                                </MultiBinding>
+                            </AutomationProperties.Name>
                             <c:Icon Classes="chevron" Classes.open="{Binding IsExpanded}" Data="{StaticResource IconChevronDown}" Width="15" Height="15"/>
                         </Button>
                     </Grid>
@@ -275,8 +282,15 @@
                         <TextBlock Grid.Column="10" Classes="figure" Foreground="{DynamicResource TextSecondary}" Text="{Binding BalanceText}"/>
 
                         <Button Grid.Column="12" Classes="ghost icon" VerticalAlignment="Center"
-                                AutomationProperties.AutomationId="History.Details" AutomationProperties.Name="Details" ToolTip.Tip="Details and the note"
+                                AutomationProperties.AutomationId="History.Details" ToolTip.Tip="Details and the note"
                                 Command="{Binding $parent[w:HistoryTab].((vm:WalletViewModel)DataContext)?.ToggleRowCommand}" CommandParameter="{Binding}">
+                            <!-- Named after its row (what happened and when), so each button of the list is told apart -->
+                            <AutomationProperties.Name>
+                                <MultiBinding StringFormat="Details of {0} {1}">
+                                    <Binding Path="Title"/>
+                                    <Binding Path="DateText"/>
+                                </MultiBinding>
+                            </AutomationProperties.Name>
                             <c:Icon Classes="chevron" Classes.open="{Binding IsExpanded}" Data="{StaticResource IconChevronDown}" Width="15" Height="15"/>
                         </Button>
                     </Grid>

@@ -466,14 +466,17 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
 The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md)).
 
 - `CompanionProtocol` is version 1 of the messages. `Parse(utf8Json, via?, out error)` returns a
-  `CompanionRequest(Id, Type, Via, Uri, Origin, Label)` (with `CompanionRequestType` and `CompanionCaller`), or null and
+  `CompanionRequest(Id, Type, Via, Uri, Origin, Label, Address)` (with `CompanionRequestType` `Status`, `Show`, `Pay`,
+  `Receive` or `Copy`, and `CompanionCaller`), or null and
   a `CompanionError(Code, Message)` (codes in `CompanionErrors`, whose `All` lists every code, `watch-only` among them, though the program never sends it).
   Parsing is strict: one JSON object, `"v": 1`, an id of 1 to 64 letters, digits, `-` or `_`, a known `type`, no field
   twice, and at most `MaxRequestBytes`. A `pay` needs a `monero:` link that passes `CleanPaymentUri` (at most 4096
   characters, nothing hidden in it), `origin` is reduced to `scheme://host[:port]` (an ASCII host, an IPv6 address in
   brackets) by `NormalizeOrigin`, which returns null for a host .NET reads as localhost that was not written that way,
-  and a `label` is cleaned by `CleanLabel` (at most 40 characters). With `via` given (the native host's own knowledge
-  of its caller) a `"via"` field in the request is ignored, and without it the field is required (the local channel).
+  a `label` is cleaned by `CleanLabel` (at most 40 characters), and a `copy` needs an `address` that passes
+  `CleanAddress` (a standard address or subaddress of 95 characters and nothing else). With `via` given (the native
+  host's own knowledge of its caller) a `"via"` field in the request is ignored, and without it the field is required
+  (the local channel).
   `Serialize(request)`, `Ok(id, body?)`, `Fail(id, error)`, `RebuildReply(reply, request)` (the reply as the browser
   gets it, with only the fields of that kind of request, each checked, or null when it is not a usable answer),
   `TryReadId(json)`, `HostOf(origin)`, and `IsInsecureOrigin(origin)` (a plain http page off this computer, following

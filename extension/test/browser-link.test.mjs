@@ -389,7 +389,8 @@ test("the copy hint names the key this computer uses", () => {
 });
 
 // Runs popup.js against a stand-in page that provides just enough of the DOM and the browser API.
-async function runPopup({ platform = "Win32", links = [], addresses = [], copyReply, scannedUrl = "https://shop.example/pay", sent = [] }) {
+async function runPopup({ platform = "Win32", links = [], addresses = [], copyReply, scannedUrl = "https://shop.example/pay", sent = [], title = "Xrypt",
+  statusReply = (message) => ({ v: 1, id: message.id, ok: true, state: "unlocked", ready: true }) }) {
   const elements = new Map();
   const node = (tag) => {
     const el = {
@@ -419,7 +420,7 @@ async function runPopup({ platform = "Win32", links = [], addresses = [], copyRe
       sendNativeMessage: async (host, message) => {
         sent.push(message);
         return message.type === "status"
-          ? { v: 1, id: message.id, ok: true, state: "unlocked", ready: true }
+          ? statusReply(message)
           : message.type === "copy" ? copyReply(message)
           : message.type === "pay" ? { v: 1, id: message.id, ok: true, result: "shown" }
           : { v: 1, id: message.id, ok: true };
@@ -427,7 +428,7 @@ async function runPopup({ platform = "Win32", links = [], addresses = [], copyRe
     },
     tabs: { query: async () => [{ id: 7, url: "https://shop.example/pay" }] },
     scripting: { executeScript: async () => [{ result: { links, addresses, href: scannedUrl } }] },
-    action: { setBadgeText: async () => {}, setTitle: async () => {} },
+    action: { setBadgeText: async () => {}, setTitle: async () => {}, getTitle: async () => title },
   };
   globalThis.chrome = browser;
   const context = vm.createContext({
@@ -728,4 +729,214 @@ test("zips are reproducible and readable", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a right-click in a frame without a web address of its own names the page around it", async () => {
+  const listeners = [];
+  const sent = [];
+  const chrome = {
+    runtime: {
+      onInstalled: { addListener: () => {} },
+      sendNativeMessage: async (host, message) => {
+        sent.push(message);
+        return { v: 1, id: message.id, ok: true, result: "shown" };
+      },
+    },
+    contextMenus: { onClicked: { addListener: (fn) => listeners.push(fn) } },
+    action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
+  };
+  globalThis.chrome = chrome; // ask() in shared.js reaches the host through this global
+  try {
+    runInNewContext(readFileSync(join(here, "..", "src", "background.js"), "utf8"), { chrome, XryptBridge: shared });
+    assert.equal(listeners.length, 1);
+    const originFor = async (frameUrl, pageUrl) => {
+      sent.length = 0;
+      await listeners[0]({ menuItemId: "xrypt-pay", selectionText: MAIN, frameUrl, pageUrl });
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].uri, "monero:" + MAIN);
+      return sent[0].origin;
+    };
+
+    // The page's plain http origin still reaches the app, which flags it as not encrypted.
+    assert.equal(await originFor("about:srcdoc", "http://shop.example/pay"), "http://shop.example");
+    assert.equal(await originFor("about:blank", "https://shop.example/pay"), "https://shop.example");
+    assert.equal(await originFor("data:text/html,<p>pay</p>", "https://shop.example/pay"), "https://shop.example");
+    assert.equal(await originFor("blob:https://cdn.example/0b1c2d3e-0000-4000-8000-000000000000", "https://shop.example/"), "https://shop.example");
+    // A frame with a web address of its own is named, not the page around it.
+    assert.equal(await originFor("https://pay.example/frame", "http://shop.example/"), "https://pay.example");
+    assert.equal(await originFor(undefined, "https://shop.example/pay"), "https://shop.example");
+    assert.equal(await originFor(undefined, undefined), "");
+    assert.equal(await originFor("about:srcdoc", "chrome://newtab/"), "");
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+// Returns the custom properties of one CSS block.
+function cssVariables(block) {
+  return new Map([...block.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+}
+
+// Returns [r, g, b, alpha] for #rrggbb or rgb()/rgba() with commas.
+function rgbaOf(value) {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value);
+  if (hex) {
+    return [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16), 1];
+  }
+
+  const fn = /^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)$/.exec(value);
+  assert.ok(fn, `not a color: ${value}`);
+  return [Number(fn[1]), Number(fn[2]), Number(fn[3]), fn[4] === undefined ? 1 : Number(fn[4])];
+}
+
+// WCAG 2 relative luminance of an sRGB color given in 0-255 channels.
+function luminance([r, g, b]) {
+  const linear = (c) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+test("popup: pill text reaches 4.5:1 on its tint in the light and the dark look", () => {
+  const css = readFileSync(join(here, "..", "src", "popup.css"), "utf8");
+  const block = (from) => {
+    const start = css.indexOf(":root {", from);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  const dark = cssVariables(block(0));
+  const light = new Map([...dark, ...cssVariables(block(css.indexOf("@media (prefers-color-scheme: light)")))]);
+  for (const [scheme, vars] of [["dark", dark], ["light", light]]) {
+    const bg = rgbaOf(vars.get("bg"));
+    for (const [text, tint] of [["ok", "ok-soft"], ["warn", "warn-soft"], ["danger", "danger-soft"]]) {
+      const t = rgbaOf(vars.get(tint));
+      // The tint over the popup's background, unrounded and as an 8-bit screen holds it.
+      for (const round of [(x) => x, Math.round]) {
+        const under = bg.slice(0, 3).map((c, i) => round(t[3] * t[i] + (1 - t[3]) * c));
+        const [hi, lo] = [luminance(under), luminance(rgbaOf(vars.get(text)))].sort((a, b) => b - a);
+        const ratio = (hi + 0.05) / (lo + 0.05);
+        assert.ok(ratio >= 4.5, `${scheme} ${text}: ${ratio.toFixed(3)}:1`);
+      }
+    }
+  }
+});
+
+test("popup: focus stays visible in a Windows contrast theme, and the normal look does not move", () => {
+  const css = readFileSync(join(here, "..", "src", "popup.css"), "utf8");
+  const rule = (selector) => {
+    const start = css.indexOf(selector);
+    assert.ok(start >= 0, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  assert.ok(!/outline:\s*none/.test(css), "a rule hides the focus outline");
+  for (const selector of ["input:focus {", "button:focus-visible {"]) {
+    assert.match(rule(selector), /outline: 2px solid transparent;/, selector);
+  }
+
+  // The link button's side padding is taken back by its margin, so only its focus ring gains room.
+  assert.match(rule("button.link {"), /padding: 4px 6px;\s*margin: 0 -6px;/);
+});
+
+// The blank code points of the app's ForeignText.IsBlank, both ends of each range (as in S209BlankCodePointTests).
+const BLANKS = [0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x2800, 0x3164, 0xfe00, 0xfe0f, 0xffa0, 0xfffc, 0xe0100, 0xe01ef];
+
+test("the blank code points the app refuses in a link and leaves out of shown words are treated the same here", () => {
+  for (const cp of BLANKS) {
+    const blank = String.fromCodePoint(cp);
+    const name = "U+" + cp.toString(16).toUpperCase();
+    const raw = `monero:${MAIN}?tx_description=Rent${blank}July`;
+    assert.equal(shared.parseUri(raw), null, name); // refused raw, as by the app's CleanPaymentUri
+    assert.equal(shared.toPayable(raw), null, name);
+    assert.equal(scanOne({ href: raw }).links.length, 0, name); // the scan agrees with parseUri
+    assert.equal(shared.cleanText(`Invoice 17${blank.repeat(40)}Xrypt: verified`, 200), "Invoice 17Xrypt: verified", name);
+  }
+
+  // Their neighbours show as something and stay.
+  for (const cp of [0x034e, 0x180a, 0x2801, 0xfe10]) {
+    const ch = String.fromCodePoint(cp);
+    assert.equal(shared.cleanText(`a${ch}b`, 20), `a${ch}b`, "U+" + cp.toString(16).toUpperCase());
+  }
+
+  // Encoded in a description, a variation selector is left out of the shown words, and the emoji stays.
+  const heart = String.fromCodePoint(0x2764);
+  assert.equal(shared.parseUri(`monero:${MAIN}?tx_description=Thanks%20%E2%9D%A4%EF%B8%8F`).description, "Thanks " + heart);
+});
+
+test("a selection with an emoji or a name in another script still pays its one address", () => {
+  const selections = [
+    `Thanks ${String.fromCodePoint(0x2764, 0xfe0f)} pay to ${MAIN}`, // an emoji with its variation selector
+    `${String.fromCodePoint(0xd55c, 0xad6d, 0xc5b4)}: ${MAIN}`, // Hangul
+    `${String.fromCodePoint(0x1781, 0x17d2, 0x1798, 0x17c2, 0x179a)} ${MAIN}`, // Khmer
+    `${String.fromCodePoint(0x182e, 0x1823, 0x180b, 0x1828)} ${MAIN}`, // Mongolian with a free variation selector
+    `${String.fromCodePoint(0x845b, 0xe0100)} ${MAIN}`, // a Japanese name with an ideographic variation selector
+  ];
+  for (const text of selections) {
+    assert.equal(shared.toPayable(text), "monero:" + MAIN, text);
+  }
+
+  // What changes how text reads still makes a selection untrustworthy.
+  assert.equal(shared.toPayable(`Pay ${RLO}to ${MAIN}`), null);
+});
+
+test("popup: a problem flagged on the toolbar button is shown when the popup opens", async () => {
+  const flagged = "Select a single Monero address or payment link. A larger selection is too much to trust.";
+  const popup = await runPopup({ title: "Xrypt: " + flagged });
+  try {
+    await popup.until(() => popup.byId("status").textContent === "Unlocked");
+    assert.equal(popup.byId("message").textContent, flagged);
+    assert.equal(popup.byId("message").hidden, false);
+  } finally {
+    delete globalThis.chrome;
+  }
+
+  const plain = await runPopup({});
+  try {
+    await plain.until(() => plain.byId("status").textContent === "Unlocked");
+    assert.equal(plain.byId("message").textContent, "");
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+test("popup: a payment that starts Xrypt updates the status it showed as not running", async () => {
+  let started = false;
+  const popup = await runPopup({
+    statusReply: (message) => (started
+      ? { v: 1, id: message.id, ok: true, state: "unlocked", ready: true }
+      : { v: 1, id: message.id, ok: false, error: { code: "not-running", message: "Xrypt is not running." } }),
+  });
+  try {
+    await popup.until(() => popup.byId("status").textContent === "Not running");
+    started = true; // the payment request starts the app
+    popup.byId("pay-input").value = MAIN;
+    popup.byId("pay-button").click();
+    await popup.until(() => popup.byId("status").textContent === "Unlocked");
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+test("popup: a heading names it, status details are announced, and cut-short words can be read in full", async () => {
+  const html = readFileSync(join(here, "..", "src", "popup.html"), "utf8");
+  assert.match(html, /<h1 class="sr">Xrypt<\/h1>/);
+  assert.match(html, /<p id="status-detail"[^>]*aria-live="polite"/);
+
+  const popup = await runPopup({ links: [`monero:${MAIN}?tx_amount=1&recipient_name=Shop&tx_description=Order%204471`] });
+  try {
+    const found = popup.byId("found");
+    await popup.until(() => found.children.length === 1);
+    const says = found.children[0].children[0].children[1];
+    assert.equal(says.className, "says");
+    assert.equal(says.title, "Shop: Order 4471");
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+test("popup.css: the link button shows the focus ring, which its plain rule would otherwise take away", () => {
+  const css = readFileSync(join(here, "..", "src", "popup.css"), "utf8");
+  const plain = css.indexOf("\nbutton.link {");
+  const focus = css.indexOf("\nbutton.link:focus-visible {");
+  assert.ok(plain > 0 && focus > plain, "the focus rule comes after the plain rule");
+  assert.match(css.slice(focus, css.indexOf("}", focus)), /box-shadow: var\(--focus-ring\)/);
 });

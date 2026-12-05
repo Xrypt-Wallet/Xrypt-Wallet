@@ -5,8 +5,17 @@ using Xunit;
 
 namespace Xrypt.Engine.Tests.Review103;
 
+/// <summary>Runs the tests that look at a buffer before and after a collection apart from every other test: a
+/// collection that another test provokes in between would zero the buffer before the first look, and fail the test.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class CollectionTimingCollection
+{
+    public const string Name = "Collection timing";
+}
+
 /// <summary>M1-08: a secret buffer whose Dispose is missed is zeroed when it is collected, and a disposed one is not
 /// finalized again.</summary>
+[Collection(CollectionTimingCollection.Name)]
 public class M108SecretFinalizerTests
 {
     // Each helper drops its holder before returning, keeping only the array, so the holder can be collected while the

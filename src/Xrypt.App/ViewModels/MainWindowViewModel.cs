@@ -476,6 +476,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             _addWalletUnderSettings?.ScrubForLock(); // it will not be shown again
             _addWalletUnderSettings = null;
             Current = BuildUnlock();
+
+            // A copy whose clear failed earlier is tried again now, also when the wallet screen (whose departure tries
+            // too) was not showing: Settings, Add wallet or a browser copy. Not awaited, since the lock before sleep
+            // must not wait on a clipboard that another program holds; the clear never throws.
+            _ = GuardedClipboard.ClearIfStillOursAsync();
         };
         profile.SettingsRequested += OpenSettings;
         profile.AddWalletRequested += () => OpenAddWallet(profile);

@@ -15,12 +15,36 @@ public partial class ReceiveTab : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        Follow(VisualRoot is null ? null : DataContext as WalletViewModel);
+    }
+
+    // Subscribed only while on screen, as in SendTab, so a tab that is gone (Settings opened, the wallet locked) neither
+    // grows the handler list of the view model nor keeps this view alive through it.
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Follow(DataContext as WalletViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        Follow(null);
+    }
+
+    private void Follow(WalletViewModel? vm)
+    {
+        if (ReferenceEquals(_vm, vm))
+        {
+            return;
+        }
+
         if (_vm is not null)
         {
             _vm.AddressRevealed -= OnAddressRevealed;
         }
 
-        _vm = DataContext as WalletViewModel;
+        _vm = vm;
         if (_vm is not null)
         {
             _vm.AddressRevealed += OnAddressRevealed;

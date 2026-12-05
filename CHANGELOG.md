@@ -5,8 +5,8 @@ release notes.
 
 ## Unreleased
 
-Still a beta and unaudited. This release fixes six findings of another code review of 1.0.3, and adds three
-themes.
+Still a beta and unaudited. This release fixes six findings of one outside code review of 1.0.3 and the findings of a
+second one that held up when checked, and adds three themes.
 
 ### Fixed
 - A seed backup file is written only where no other ordinary account on the computer can read it. A file that
@@ -25,6 +25,55 @@ themes.
   makes the save durable has succeeded, so a failed flush cannot cost both versions.
 - When the lock file in the data folder cannot be opened although the folder can be written, the program no longer
   runs without the lock, where a second copy could write the same vault. It says what to do and exits.
+- A save dialog for a seed backup that is still open when the vault locks, the computer sleeps or the screen is left
+  now writes nothing when it closes, and the backup no longer counts as saved. A history export whose wallet left the
+  screen while its dialog was open writes nothing either.
+- Locking now also clears an address or key the program copied when the wallet screen was not showing (Settings, Add
+  wallet, or a copy for the browser), as it did when the wallet screen was open.
+- The words typed into the backup check of Add wallet are cleared with the seed at a lock, as on the create screen.
+- A SOCKS proxy in `settings.json` that is not an IP address and port (a hand edit, or a host name kept from an
+  older version) is no longer used as written. Nothing is sent to a node on another computer until it is corrected in
+  Settings and saved, as for a settings file that cannot be read. An IPv6 proxy with a zone id is refused in Settings.
+- A price rate request whose connection broke while the answer was read is now counted as a failed request, so the
+  next try waits as after any other failure.
+- On macOS, `netstat` output in a layout the program does not read no longer counts as "nothing listens" when the
+  program checks who took a port of the built-in Tor, so the open profile locks as it does when the owner is unknown.
+- On Windows, a secure wallet folder that is a link to a network share, or to a mapped network drive, is refused like
+  the share itself, when chosen and when the files are written.
+- On Linux and macOS, a file the program rewrites is emptied only after it is confirmed not to be reached through a
+  link, so a link put in its place at that moment cannot make the program empty another file.
+- A temporary file name taken by a broken link no longer blocks every later save of the vault or the sync cache.
+- A payment chosen with right-click, *Pay with Xrypt*, inside a frame that has no web address of its own (one written
+  into the page, or blank) now names the page around it, so the Send tab shows the site and flags a plain http page.
+- On Linux and macOS, a folder that connecting a browser or opening monero: links with Xrypt has to create, because
+  the browser or the desktop has not made it yet, is created readable by you alone. Folders that already exist keep
+  their permissions.
+- The Browser link refuses links holding the blank characters the program refuses (fillers, the Braille blank,
+  variation selectors), and leaves them out of the words it shows, as the program does. A selected address next to
+  an emoji or a name in another script can still be paid.
+- In the Browser link's light look, the status badges are a shade darker so their small text is easy to read, and
+  with a Windows contrast theme every focused field and button shows where the focus is.
+- The Browser link shows the problem flagged on its toolbar button when it opens, updates its status once a payment
+  has started Xrypt, and shows a request's full words when you point at a shortened line.
+- An all-users uninstall removes the monero: link handler only when it starts this copy of Xrypt, not when another
+  program's command merely contains its path.
+- The idle lock countdown now shows over the send review and the Manage sheet, at the top of the window there, so
+  *Keep it unlocked* can be clicked while a sheet is open. A screen reader announces the countdown at its start and in its last seconds, not every second.
+- A wallet screen that was left (for Settings, Add wallet or a secure wallet) is no longer kept in memory by its
+  Receive tab until the vault locks, or by a warning closed on it until the program closes.
+- In Settings, Appearance, the official address no longer runs under the buttons beside it in a narrow window. It
+  moves to a line of its own and wraps there.
+- The cards of Add wallet and of the secure wallet form show the focus ring when they have the keyboard focus, and a
+  quiet, help, danger or link button keeps its focus ring while the pointer rests on it, in every theme.
+- When the address sheet of a secure wallet or the question before automatic destroy closes, the keyboard focus goes
+  back to where it was before it opened.
+- Screen readers hear which word each field of the backup check asks for, and each Details button of the history is
+  named after its row.
+- A long address label, coin label or contact name no longer pushes its pills out of view or runs under the buttons of
+  its row, and a long message wraps inside the toast.
+- An open explanation of a help note closes when its screen is left, a paste that ends after its password field left
+  the screen is dropped, and a file picked in Settings or on the first screen that is not on this computer is ignored
+  instead of being read as a path.
 
 ### Added
 - Three more themes in Settings, Appearance, each the same for every password like the others:

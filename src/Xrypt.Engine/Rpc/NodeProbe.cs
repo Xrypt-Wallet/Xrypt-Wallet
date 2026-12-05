@@ -72,9 +72,11 @@ public readonly record struct NodeProbe(bool StartBuiltInTor, string? Proxy)
                && IsProxyHost(proxy[..colonAt]);
     }
 
+    // A zone id ("%eth0") is refused: the program's own SOCKS connections parse the text as a URI, which rejects it.
     private static bool IsProxyHost(string host) =>
         host is ['[', .. var inner, ']']
-            ? IPAddress.TryParse(inner, out IPAddress? address) && address.AddressFamily == AddressFamily.InterNetworkV6
+            ? !inner.Contains('%', StringComparison.Ordinal)
+              && IPAddress.TryParse(inner, out IPAddress? address) && address.AddressFamily == AddressFamily.InterNetworkV6
             : IPAddress.TryParse(host, out IPAddress? v4) && v4.AddressFamily == AddressFamily.InterNetwork
               && v4.ToString() == host; // dotted form only, not "127.1" or a single number
 }

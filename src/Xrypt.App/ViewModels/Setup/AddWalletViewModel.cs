@@ -339,6 +339,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         SeedWords.Clear();
         SeedGenerated = SeedVerified = SeedBackedUp = ShowVerifyOverlay = false;
         _verifyIndices = Array.Empty<int>();
+        VerifyInput1 = VerifyInput2 = VerifyInput3 = VerifyMessage = string.Empty; // words typed into the backup check
     }
 
     /// <summary>Sets a seed as generation would leave it, without a backend (for the
@@ -360,8 +361,9 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     // ------------------------------------------------------------------ backup file (as on the create screen)
 
     /// <summary>Gets or sets the save handler supplied by the view: (file contents, suggested name) to saved or
-    /// not, using the platform save dialog.</summary>
-    public Func<string, string, Task<bool>>? SaveBackupHandler { get; set; }
+    /// not, using the platform save dialog. The contents are asked for once the place is chosen and are null when the
+    /// screen was left, or the seed changed, while the dialog was open; then nothing is written.</summary>
+    public Func<Func<string?>, string, Task<bool>>? SaveBackupHandler { get; set; }
 
     /// <summary>Gets whether a backup file of the new seed was saved, which replaces the three-word check as on the
     /// create screen.</summary>
@@ -396,14 +398,20 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             return;
         }
 
-        string content = CreateWalletViewModel.BackupText(_mnemonic, _generatedHeight, Network, needsPassphrase: NewPassphrase.Length > 0);
-        (bool saved, string? problem) = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, content);
+        // The words are read once the place is chosen: a dialog left open across a lock, or a departure from the
+        // screen, writes nothing.
+        string mnemonic = _mnemonic;
+        bool StillShown() => !Abandoned && string.Equals(_mnemonic, mnemonic, StringComparison.Ordinal);
+        string? Content() => StillShown()
+            ? CreateWalletViewModel.BackupText(mnemonic, _generatedHeight, Network, needsPassphrase: NewPassphrase.Length > 0)
+            : null;
+        (bool saved, string? problem) = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, Content);
         if (problem is not null)
         {
             Error = string.Empty; // shows a closed callout again when the same text returns
             Error = problem;
         }
-        else if (saved)
+        else if (saved && StillShown())
         {
             SeedBackedUp = true;
             BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";

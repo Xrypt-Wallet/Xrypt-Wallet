@@ -159,7 +159,7 @@ public static class MoneroLinkRegistration
         }
 
         string desktop = DesktopFilePath(paths);
-        Directory.CreateDirectory(Path.GetDirectoryName(desktop)!);
+        OwnerOnlyFolders.CreateMissing(Path.GetDirectoryName(desktop)!, paths.Home); // an existing folder keeps its mode
         string entry = "[Desktop Entry]\nType=Application\nName=Xrypt\nComment=Pay monero: links with Xrypt\n" +
                        "Exec=" + DesktopExec(executable) + "\nTerminal=false\nNoDisplay=true\nMimeType=" + MimeType + ";\n";
         WriteAtomically(desktop, entry, followLink: false);

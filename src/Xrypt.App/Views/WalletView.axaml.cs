@@ -22,6 +22,8 @@ public partial class WalletView : UserControl
     private bool _balanceShown;
     private int _toastSequence;
     private System.Threading.CancellationTokenSource? _toastMotion;
+    private readonly SheetFocus _reviewFocus = new();
+    private readonly SheetFocus _manageFocus = new();
 
     public WalletView()
     {
@@ -80,6 +82,11 @@ public partial class WalletView : UserControl
 
         e.Handled = true;
         string selected = block.SelectedText;
+        if (string.IsNullOrEmpty(selected))
+        {
+            return; // nothing selected: nothing is copied, and no toast says the clipboard failed
+        }
+
         _ = CopyToClipboardAsync(selected, MoneroAddress.AddressIn(selected) is not null ? "Address" : "Text");
     }
 
@@ -350,15 +357,24 @@ public partial class WalletView : UserControl
                 _ = Motion.RiseInAsync(ConfirmSheet, distance: 16, milliseconds: 300);
 
                 // Keyboard focus moves to the review (to Cancel, the only button a key may press)
-                // instead of staying on the form behind the scrim.
+                // instead of staying on the form behind the scrim. Where it was is noted, and it goes back there when
+                // the review closes (never to Send now, which takes no focus).
+                _reviewFocus.Opening(ConfirmScrim);
                 Dispatcher.UIThread.Post(() => ConfirmCancel.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
+                break;
+            case nameof(WalletViewModel.ShowSendConfirm):
+                _reviewFocus.Closed(ConfirmScrim);
                 break;
             case nameof(WalletViewModel.ShowManage) when _vm.ShowManage:
                 _ = Motion.FadeInAsync(ManageScrim, 180);
                 _ = Motion.RiseInAsync(ManageSheet, distance: 16, milliseconds: 300);
 
-                // As with the review, focus moves to the sheet, where Tab then cycles.
+                // As with the review, focus moves to the sheet, where Tab then cycles, and back when it closes.
+                _manageFocus.Opening(ManageScrim);
                 Dispatcher.UIThread.Post(ManageSheet.FocusClose, DispatcherPriority.Loaded);
+                break;
+            case nameof(WalletViewModel.ShowManage):
+                _manageFocus.Closed(ManageScrim);
                 break;
         }
     }
@@ -425,6 +441,10 @@ public partial class WalletView : UserControl
         Toast.IsVisible = false;
     }
 
+    /// <summary>Returns whether this view still shows <paramref name="vm"/>. A lock or another screen detaches the view
+    /// and drops its wallet, so an export whose dialog outlived that writes nothing.</summary>
+    internal bool ShowsWallet(WalletViewModel vm) => _vm is not null && ReferenceEquals(_vm, vm);
+
     /// <summary>Saves the history as CSV through the platform save dialog.</summary>
     private async Task ExportHistoryAsync()
     {
@@ -451,6 +471,11 @@ public partial class WalletView : UserControl
             if (file is null)
             {
                 return; // canceled by the user
+            }
+
+            if (!ShowsWallet(vm))
+            {
+                return; // the vault locked, or another screen replaced the wallet, while the dialog was open
             }
 
             await PickedFile.WriteTextAsync(file, vm.BuildHistoryCsv());

@@ -512,7 +512,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
 
-        if (proxy.Length > 0 && !IsValidProxy(proxy))
+        if (NetworkMode == 2 && !IsValidProxy(proxy))
         {
             SavedMessage = "A proxy is written IP address:port (127.0.0.1:9050 for Tor, for example). Not saved.";
             return;
@@ -574,7 +574,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.AutoRefreshSeconds = AutoRefreshSeconds;
             s.AutoLockMinutes = AutoLockMinutes;
             string proxyBefore = s.ProxyAddress.Trim();
-            s.ProxyAddress = NetworkMode == 0 ? string.Empty : proxy;
+            s.ProxyAddress = NetworkMode == 2 || (NetworkMode == 1 && IsValidProxy(proxy)) ? proxy : string.Empty; // an unused one that is not valid is not kept
             bool torWasOn = s.UseBuiltInTor;
             string torPathBefore = s.TorBinaryPath;
             s.UseBuiltInTor = NetworkMode == 1;
@@ -722,10 +722,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
 
         Busy = true;
+        char[]? heldCurrent = null, heldNext = null; // zeroed in the finally, also when a failure comes before the change takes them
         try
         {
             char[] curChars = CurrentPassword.ToPinnedArray();
+            heldCurrent = curChars;
             char[] nextChars = NewPassword.ToPinnedArray();
+            heldNext = nextChars;
             CurrentPassword.Clear();
             NewPassword.Clear();
             NewPasswordConfirm.Clear();
@@ -791,6 +794,16 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
         finally
         {
+            if (heldCurrent is not null)
+            {
+                Array.Clear(heldCurrent);
+            }
+
+            if (heldNext is not null)
+            {
+                Array.Clear(heldNext);
+            }
+
             Busy = false;
         }
     }

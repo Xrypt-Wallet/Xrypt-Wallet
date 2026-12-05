@@ -34,6 +34,10 @@
             <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         </Style>
+        <!-- The card with the keyboard focus carries the focus ring, as the history chips do -->
+        <Style Selector="RadioButton.modeCard:focus-visible /template/ Border#Card">
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid>

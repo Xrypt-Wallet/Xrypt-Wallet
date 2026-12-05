@@ -185,7 +185,8 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   page's own words in quotes. Text cut short by its own box, covered by another element, masked, blurred, very small
   or the color of its background is still listed.
   Nothing goes to Xrypt until Pay is pressed. Names and descriptions in the list come from the page, so check the
-  address itself. A right-click payment names the frame the selection is in, not the page around it.
+  address itself. A right-click payment names the frame the selection is in, not the page around it, unless the frame
+  has no web address of its own (srcdoc, about:blank, data: or blob:), when it names the page.
 - **Other extensions.** The native host answers only the Browser link's id (Chrome checks the origin, Firefox the
   add-on id, and the host checks both again). An unpacked extension carrying the Browser link's public key gets the same
   Chrome id, so this keeps out other installed extensions, not a copy someone loads on purpose.

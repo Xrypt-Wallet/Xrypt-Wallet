@@ -114,7 +114,8 @@ Filename: "{app}\Xrypt.exe"; Parameters: "--remove-registrations"; Flags: runhid
 
 [Code]
 // An all-users uninstall does not start the program with --remove-registrations. It removes what it can
-// without starting it, which is the monero: link handler when that handler points at this program.
+// without starting it, which is the monero: link handler when that handler points at this program: its command
+// starts with this program's quoted path, as the program writes it, and does not merely contain the path.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command: String;
@@ -123,7 +124,7 @@ begin
   begin
     if RegQueryStringValue(HKCU, 'Software\Classes\monero\shell\open\command', '', Command) then
     begin
-      if Pos(Lowercase(ExpandConstant('{app}\Xrypt.exe')), Lowercase(Command)) > 0 then
+      if Pos(Lowercase('"' + ExpandConstant('{app}\Xrypt.exe') + '"'), Lowercase(Command)) = 1 then
         RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\monero');
     end;
   end;

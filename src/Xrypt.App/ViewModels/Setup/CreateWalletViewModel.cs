@@ -392,8 +392,9 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     [ObservableProperty] private bool _busy;
 
     /// <summary>Gets or sets the save handler supplied by the view: (file contents, suggested name) to saved or
-    /// not. It uses the platform save dialog.</summary>
-    public Func<string, string, Task<bool>>? SaveBackupHandler { get; set; }
+    /// not. It uses the platform save dialog. The contents are asked for once the place is chosen and are null when the
+    /// screen was left, or the seed changed, while the dialog was open; then nothing is written.</summary>
+    public Func<Func<string?>, string, Task<bool>>? SaveBackupHandler { get; set; }
 
     public event Action? Created;
 
@@ -690,14 +691,21 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             return; // no words to save (the form was cleared)
         }
 
-        string content = BackupText(RealMnemonic, _generatedRestoreHeight, Network, needsPassphrase: RealPassphrase.Length > 0);
-        (bool saved, string? problem) = await SaveBackupFileAsync(SaveBackupHandler, content);
+        // The words are read once the place is chosen: a dialog left open while the screen was left (Settings, a lock,
+        // sleep) or the seed changed writes nothing.
+        int epoch = _seedEpoch;
+        string mnemonic = RealMnemonic;
+        bool StillShown() => epoch == _seedEpoch && string.Equals(RealMnemonic, mnemonic, StringComparison.Ordinal);
+        string? Content() => StillShown()
+            ? BackupText(mnemonic, _generatedRestoreHeight, Network, needsPassphrase: RealPassphrase.Length > 0)
+            : null;
+        (bool saved, string? problem) = await SaveBackupFileAsync(SaveBackupHandler, Content);
         if (problem is not null)
         {
             Error = string.Empty; // shows a closed callout again when the same text returns
             Error = problem;
         }
-        else if (saved)
+        else if (saved && StillShown())
         {
             RealBackedUp = true;
             BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";
@@ -716,8 +724,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         // The decoy backup records the generation height of the decoy, not of the real wallet. Its
         // suggested file name follows the same scheme as the real one, because a name must not
         // reveal a decoy.
-        string content = BackupText(DuressMnemonic, _duressRestoreHeight, Network);
-        if ((await SaveBackupFileAsync(SaveBackupHandler, content)).Problem is { } problem)
+        int epoch = _seedEpoch;
+        string mnemonic = DuressMnemonic;
+        string? Content() => epoch == _seedEpoch && string.Equals(DuressMnemonic, mnemonic, StringComparison.Ordinal)
+            ? BackupText(mnemonic, _duressRestoreHeight, Network)
+            : null;
+        if ((await SaveBackupFileAsync(SaveBackupHandler, Content)).Problem is { } problem)
         {
             Error = string.Empty;
             Error = problem;
@@ -734,8 +746,9 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
     /// <summary>Saves a seed backup through <paramref name="save"/>. Returns whether it was saved (false when the dialog
     /// was canceled) and, when writing failed or was refused, the text that says so, so the seed stays on screen and
-    /// another place can be chosen instead of the failure ending the program.</summary>
-    internal static async Task<(bool Saved, string? Problem)> SaveBackupFileAsync(Func<string, string, Task<bool>> save, string content)
+    /// another place can be chosen instead of the failure ending the program. <paramref name="content"/> is read after
+    /// the place is chosen, and null there means the screen was left meanwhile: nothing is written.</summary>
+    internal static async Task<(bool Saved, string? Problem)> SaveBackupFileAsync(Func<Func<string?>, string, Task<bool>> save, Func<string?> content)
     {
         try
         {

@@ -286,6 +286,8 @@ internal static partial class Program
         CheckReview103Browser();
         CheckAutoDestroy(outDir);
         CheckReview103SendAndWallet(outDir);
+        CheckReview104Logic();
+        CheckReview104Ui(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

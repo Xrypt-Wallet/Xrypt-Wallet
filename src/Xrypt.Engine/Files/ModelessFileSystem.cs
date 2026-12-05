@@ -31,7 +31,7 @@ internal static partial class ModelessFileSystem
 
         try
         {
-            string full = Path.GetFullPath(path);
+            string full = Money.KeptWalletFiles.RealPath(path); // the mount of where the file really is, not of a link to it
             string? type = OperatingSystem.IsLinux()
                 ? LinuxType(File.ReadLines("/proc/self/mountinfo"), full)
                 : OperatingSystem.IsMacOS() ? MacType(MountOutput(), full) : null;

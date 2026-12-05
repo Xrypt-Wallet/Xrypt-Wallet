@@ -809,11 +809,13 @@
                                             <Run Text="Xrypt"/><Run Text="  " FontSize="12"/><Run Text="{Binding AppVersion}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextTertiary}"/>
                                         </c:NamedTextBlock>
                                         <TextBlock Classes="caption" TextWrapping="Wrap" Text="Beta, not audited · BSD 3-Clause license"/>
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <!-- Where the buttons beside leave too little room (a narrow window), the address goes on
+                                             a line of its own and wraps there, rather than running under the buttons -->
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="6">
                                             <TextBlock Classes="caption" VerticalAlignment="Center" Text="Official source:"/>
-                                            <c:NamedTextBlock Classes="caption mono" VerticalAlignment="Center" Text="{Binding OfficialSourceText}"
+                                            <c:NamedTextBlock Classes="caption mono" VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding OfficialSourceText}"
                                                               AutomationProperties.AutomationId="Settings.OfficialSourceText"/>
-                                        </StackPanel>
+                                        </WrapPanel>
                                         <TextBlock Classes="caption" TextWrapping="Wrap" Text="Download Xrypt only from there."/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">

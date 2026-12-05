@@ -579,14 +579,16 @@ that another account owns, or whose permissions cannot be made yours alone, is r
 what it held. A file system that keeps no permissions at all, which is how a USB drive formatted FAT or exFAT shows
 in the system's mount list, is accepted as it is, and a backup there is as private as the drive while it is plugged
 in. A network share, or a mount that gives every file the same mode, is refused, and so is a file system whose type
-cannot be read.
+cannot be read. The words are read only once the place is chosen: a save dialog that is still open when the vault
+locks, the computer sleeps or the screen is left writes nothing when it closes, and the same holds for a history
+export whose wallet left the screen meanwhile.
 
 A vault export is never written over the vault, under any of its names, or into the folder that holds it, where it
 would be one copy reported as two. It is written in full and flushed under a temporary name beside the place you
 chose, and only then takes that name, so an earlier backup there is replaced only by a complete one, and then
 overwritten. The earlier backup waits under the chosen name plus `.prev` while that happens. A file that already has
 that name is never touched: the export stops and says so. On Linux and macOS, when the folder cannot be flushed, the
-earlier backup stays under that name until the same name is exported again.
+earlier backup stays under that name until you delete it.
 
 Other traces that show the program was used, none of them secret:
 
@@ -618,6 +620,12 @@ file stated, Direct included, is shown as it was; that Save keeps the file as it
 review screen shows defaults for what could not be read (the program hashes among them). A file that becomes
 damaged while the program runs is kept as `settings.json.bad` before a save replaces it, and is not written over
 when an earlier damaged copy is kept there already.
+
+A SOCKS proxy in the file that is not an IP address and port (`127.0.0.1:9050`, `[::1]:9050`), such as a hand edit
+or a host name kept from an older version, is treated the same way: Settings never saves one in another form, and
+written as it is it would reach monero-wallet-rpc's options and the program's own connections. Nothing is sent to a
+node on another computer, and nothing is downloaded, until the proxy is corrected in Settings and saved; the notice and
+Settings say so, and Settings shows the proxy as the file has it.
 
 Meanwhile the program still saves what says nothing about routes or programs: the way back from Enhanced
 Security (`--no-enhanced-security`), the browsers connected to the Browser link and the ones allowed or refused,
@@ -811,7 +819,7 @@ after tor exits, before the program holds its ports, and the hand-over of the po
 restart, where a program that binds a port first also makes Tor fail to start. The ports are given up only once
 the new tor is checked and its files are written, right before it starts. If the program then finds a
 program of another account on this computer listening on one of the ports, or one whose account it cannot read
-twice in a row (on macOS when `netstat` cannot be read, for example), it locks the open profile when a
+twice in a row (on macOS when `netstat` cannot be read or prints a layout the program does not read, for example), it locks the open profile when a
 wallet sends through Tor. A port it could not hold is tried again each time it guards the ports. Its backend stops, and the next unlock starts the wallets through Tor again once Tor
 runs.
 
@@ -1138,9 +1146,10 @@ or a stolen seed, does not reach it without the passphrase.
   and proofs last only for the session, and new addresses start again from the first subaddress.
 - **Its files can optionally be kept** in a folder you choose, under a name you type. The wallet files' password
   is derived from the passphrase with Argon2id (at vault strength, salted with the seed words and the network), so
-  the passphrase must be at least 12 characters. Network folders and Xrypt's own folders are refused (on Linux and
-  macOS, a folder whose mount .NET reports as a network file system: NFS, SMB, 9p, sshfs, WebDAV and the like; a
-  mount of a type it does not know is not refused). The files are written back at close or lock, after the same
+  the passphrase must be at least 12 characters. Network folders and Xrypt's own folders are refused, judged where the
+  folder leads, so a folder that is a link to a share is refused too (on Linux and macOS, a folder whose mount .NET
+  reports as a network file system: NFS, SMB, 9p, sshfs, WebDAV and the like; a mount of a type it does not know is
+  not refused). The files are written back at close or lock, after the same
   network check. A failed write at close keeps the wallet open and offers *Close and
   do not keep its files*, and a failure at a lock is reported only at the next unlock with the same password, and
   only while the program keeps running: it is held in memory, so quitting the program loses the report (the folder

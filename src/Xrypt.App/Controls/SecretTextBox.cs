@@ -234,8 +234,9 @@ public sealed class SecretTextBox : TextBox
 
         try
         {
-            // The clipboard text is already a string; it goes into the holder instead of Text.
-            if (await clipboard.TryGetTextAsync() is { Length: > 0 } text && Secret is not null)
+            // The clipboard text is already a string; it goes into the holder instead of Text. A field that left the screen
+            // (a lock) or turned read-only while the clipboard was read takes nothing.
+            if (await clipboard.TryGetTextAsync() is { Length: > 0 } text && Secret is not null && VisualRoot is not null && !IsReadOnly)
             {
                 Insert(text);
             }

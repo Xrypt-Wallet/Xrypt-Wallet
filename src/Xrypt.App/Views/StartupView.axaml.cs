@@ -31,6 +31,6 @@ public partial class StartupView : UserControl
             AllowMultiple = false,
         });
 
-        return files.Count > 0 ? files[0].Path.LocalPath : null;
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null; // null for a file not on this computer
     }
 }

@@ -1278,6 +1278,14 @@
             <Setter Property="Background" Value="Transparent" />
         </Style>
 
+        <!-- Keyboard focus on a quiet, help, danger or link button keeps the edge and ring of Button:focus-visible, also
+             under the pointer. Of two rules that set the same thing the later one wins, so this comes after their rest and
+             hover rules above, which clear the edge and the glow. -->
+        <Style Selector="Button.ghost:focus-visible /template/ ContentPresenter#PART_ContentPresenter, Button.helpInfo:focus-visible /template/ ContentPresenter#PART_ContentPresenter, Button.danger:focus-visible /template/ ContentPresenter#PART_ContentPresenter, Button.link:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource IonBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}" />
+        </Style>
+
         <!-- ================= Inputs: dark wells that light up cyan when focused ================= -->
         <!-- The resting fill and edge are set on the TextBox itself. The template binds its border to them, and a
              template binding outranks a plain style without classes on the template part, so a setter on

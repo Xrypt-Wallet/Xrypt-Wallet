@@ -130,7 +130,9 @@ apphost pack for the system it runs on, and a publish for that system takes the 
 downloads that pack and requires the SDK's `singlefilehost` and `apphost` to equal the pinned package's (it needs
 `unzip`). The pack's other files never reach a published program, and the macOS SDK's `libnethost.dylib` differs
 from the NuGet copy, so they are not compared. After publishing, `tools/runtime-packs.sh locks` fails if the publish
-restore added any package to a lock file beyond the single-file analyzer tasks. CI checks all this on every push and
+restore added any package to a lock file beyond the single-file analyzer tasks.
+It compares package names only, since the locked restore that runs first (`dotnet restore Xrypt.sln --locked-mode`)
+has already held every version and content hash to the committed lock files. CI checks all this on every push and
 the release after publishing, so a pack that is not the pinned one stops the release. After raising the SDK in
 `global.json`, run `bash tools/runtime-packs.sh update` and review the new hashes in the same change. The script needs
 `openssl`, which is present on the GitHub runners and in Git for Windows.

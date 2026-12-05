@@ -137,6 +137,18 @@
             <Setter Property="Orientation" Value="Horizontal"/>
             <Setter Property="Spacing" Value="10"/>
         </Style>
+
+        <!-- The idle lock countdown: at the bottom of the screen, and at the top while the send review or Manage is open.
+             Send now sits near the end of the review, so its scrolled place is never under the top strip, and closing the
+             countdown with a double click cannot uncover it under the pointer. -->
+        <Style Selector="Border.lockCountdown">
+            <Setter Property="VerticalAlignment" Value="Bottom"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+        </Style>
+        <Style Selector="Border.lockCountdown.overReview, Border.lockCountdown.overManage">
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid Margin="28,14,28,22" RowDefinitions="Auto,Auto,*">
@@ -431,16 +443,6 @@
             </TabItem>
         </TabControl>
 
-        <!-- ===== Idle lock countdown, so the wallet never disappears while being read ===== -->
-        <Border app:CloseButtons.Enabled="True" Grid.Row="0" Grid.RowSpan="3" IsVisible="{Binding Profile.LockImminent}" VerticalAlignment="Bottom"
-                Classes="callout warning" Margin="0,0,0,2" Background="{DynamicResource SurfaceSolid}">
-            <Grid ColumnDefinitions="Auto,*,Auto">
-                <c:Icon Grid.Column="0" Data="{StaticResource IconLock}" Foreground="{DynamicResource WarningBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" Foreground="{DynamicResource TextOnWarning}" Text="{Binding Profile.LockCountdownText}"/>
-                <Button Grid.Column="2" Content="Keep it unlocked" Classes="accent" AutomationProperties.AutomationId="Wallet.StayUnlocked" Command="{Binding Profile.StayUnlockedCommand}"/>
-            </Grid>
-        </Border>
-
         <!-- ===== Send confirmation (Monero payments cannot be reversed, so they are always confirmed) ===== -->
         <Border x:Name="ConfirmScrim" Grid.Row="0" Grid.RowSpan="3" Margin="-28,-14,-28,-22" AutomationProperties.AutomationId="SendConfirm" IsVisible="{Binding ShowSendConfirm}" Background="{DynamicResource Scrim}">
           <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -633,6 +635,23 @@
             </ScrollViewer>
         </Border>
 
+        <!-- ===== Idle lock countdown, so the wallet never disappears while being read. It comes after the two sheets, so it
+             shows and takes clicks over them too, and over a sheet it sits at the top (styles: Border.lockCountdown). ===== -->
+        <Border app:CloseButtons.Enabled="True" Grid.Row="0" Grid.RowSpan="3" IsVisible="{Binding Profile.LockImminent}"
+                Classes="callout warning lockCountdown" Classes.overReview="{Binding ShowSendConfirm}" Classes.overManage="{Binding ShowManage}"
+                AutomationProperties.AutomationId="Wallet.LockCountdown" Background="{DynamicResource SurfaceSolid}">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <c:Icon Grid.Column="0" Data="{StaticResource IconLock}" Foreground="{DynamicResource WarningBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" VerticalAlignment="Center" Foreground="{DynamicResource TextOnWarning}" Text="{Binding Profile.LockCountdownText}"
+                           AutomationProperties.AutomationId="Wallet.LockCountdownText" AutomationProperties.LiveSetting="Off"/>
+                <!-- What a screen reader announces: the same words, but changed at 30, 15, 10, 5, 3 and 1 seconds only,
+                     since the text above changes every second. It lies over that text and draws nothing. -->
+                <TextBlock Grid.Column="1" VerticalAlignment="Center" Opacity="0" IsHitTestVisible="False" Text="{Binding Profile.LockCountdownAnnouncement}"
+                           AutomationProperties.AutomationId="Wallet.LockCountdownAnnouncement" AutomationProperties.LiveSetting="Polite"/>
+                <Button Grid.Column="2" Content="Keep it unlocked" Classes="accent" AutomationProperties.AutomationId="Wallet.StayUnlocked" Command="{Binding Profile.StayUnlockedCommand}"/>
+            </Grid>
+        </Border>
+
         <!-- ===== Toast: copy and export feedback on whichever tab is open. It sits at the bottom left, because the
              copy buttons and the addresses just copied are to the right and in the middle, and a toast over them would
              hide what was copied. ===== -->
@@ -643,7 +662,8 @@
                         Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
                 <c:Icon x:Name="ToastProblem" Data="{StaticResource IconWarning}" Width="15" Height="15"
                         Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center" IsVisible="False"/>
-                <TextBlock x:Name="ToastText" VerticalAlignment="Center" FontSize="12.5" AutomationProperties.LiveSetting="Polite"/>
+                <!-- A long message (a file path in an error, a long contact name) wraps inside the pill -->
+                <TextBlock x:Name="ToastText" VerticalAlignment="Center" FontSize="12.5" TextWrapping="Wrap" MaxWidth="560" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
         </Border>
     </Grid>

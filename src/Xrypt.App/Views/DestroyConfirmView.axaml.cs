@@ -8,6 +8,7 @@ namespace Xrypt.App.Views;
 public partial class DestroyConfirmView : UserControl
 {
     private DestroyConfirmViewModel? _vm;
+    private readonly SheetFocus _sheetFocus = new();
 
     public DestroyConfirmView()
     {
@@ -58,9 +59,15 @@ public partial class DestroyConfirmView : UserControl
             _ = Motion.FadeInAsync(Scrim, 180);
             _ = Motion.RiseInAsync(Sheet, distance: 16, milliseconds: 300);
 
-            // Focus starts on the answer that destroys nothing, where a stray Enter should land.
+            // Focus starts on the answer that destroys nothing, where a stray Enter should land. Where it was is noted, and
+            // it goes back there when the question closes.
+            _sheetFocus.Opening(this);
             Avalonia.Threading.Dispatcher.UIThread.Post(
                 () => CancelButton.Focus(NavigationMethod.Unspecified), Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+        else if (e.PropertyName == nameof(DestroyConfirmViewModel.IsOpen))
+        {
+            _sheetFocus.Closed(this);
         }
     }
 }

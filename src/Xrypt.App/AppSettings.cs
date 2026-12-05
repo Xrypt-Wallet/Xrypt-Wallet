@@ -320,6 +320,15 @@ public sealed class AppSettings
             try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
             settings.RequireReview("These settings were unreadable and went back to their defaults: " + string.Join(", ", lost) + ".");
         }
+        else if (!settings.UseBuiltInTor && settings.ProxyAddress.Trim() is { Length: > 0 } proxy && !Xrypt.Engine.Rpc.NodeProbe.IsSocksHostPort(proxy))
+        {
+            // Settings never saves a proxy in another form, so this one is a hand edit or a host name from an older
+            // version. It would reach wallet-rpc's config file and the program's own SOCKS connections as written, so
+            // nothing leaves until it is corrected in Settings, as for a damaged file. With the built-in Tor the
+            // proxy is never used, so it is not looked at.
+            try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
+            settings.RequireReview("The SOCKS proxy in settings.json is not an IP address and port, such as 127.0.0.1:9050.");
+        }
         else if (!string.IsNullOrWhiteSpace(settings.ReviewPending))
         {
             // An earlier run could not trust the file and saved only what is safe to save, so it is still

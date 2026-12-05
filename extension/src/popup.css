@@ -70,14 +70,15 @@
     --accent-edge: rgba(21, 100, 184, 0.4);
     --accent-hover-edge: rgba(17, 80, 143, 0.8);
     --highlight: #1767c2;
-    --ok: #0b7853;
+    /* The three pill colors are a shade darker than the app's, so small pill text reaches 4.5:1 on its tint. */
+    --ok: #0b7553;
     --ok-soft: rgba(11, 120, 83, 0.12);
     --ok-edge: rgba(11, 120, 83, 0.3);
-    --warn: #9a6200;
+    --warn: #975f00;
     --warn-soft: rgba(240, 160, 32, 0.14);
     --warn-edge: rgba(154, 98, 0, 0.35);
     --on-warn: #6b4300;
-    --danger: #c2334d;
+    --danger: #bb314b;
     --danger-soft: rgba(194, 51, 77, 0.12);
     --danger-edge: rgba(194, 51, 77, 0.35);
     --on-danger: #8e1f33;
@@ -228,9 +229,12 @@ input::placeholder {
   opacity: 1;
 }
 
+/* The transparent outline draws nothing here, and a Windows contrast theme, which drops the shadow, paints it in its
+   own color so the focus stays visible. */
 textarea:focus,
 input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--highlight);
   box-shadow: var(--shadow-field);
 }
@@ -260,7 +264,8 @@ button:active:not(:disabled) {
 }
 
 button:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--highlight);
   box-shadow: var(--focus-ring);
 }
@@ -296,9 +301,11 @@ button.accent:focus-visible {
   box-shadow: var(--focus-ring), var(--shadow-accent);
 }
 
+/* The side padding, taken back by the margin, keeps the focus ring off the text without moving it. */
 button.link {
   min-height: 0;
-  padding: 4px 0;
+  padding: 4px 6px;
+  margin: 0 -6px;
   border: 0;
   background: none;
   color: var(--accent);
@@ -310,6 +317,11 @@ button.link:hover:not(:disabled) {
   color: var(--highlight);
   box-shadow: none;
   text-decoration: underline;
+}
+
+/* Declared after the plain rule above, which would otherwise take the ring away at the same weight. */
+button.link:focus-visible {
+  box-shadow: var(--focus-ring);
 }
 
 .row {

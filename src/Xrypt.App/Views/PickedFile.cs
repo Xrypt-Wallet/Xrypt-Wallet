@@ -10,9 +10,10 @@ namespace Xrypt.App.Views;
 internal static class PickedFile
 {
     /// <summary>Saves a seed backup (.txt) where the user chooses, from the window of <paramref name="owner"/>.
-    /// Returns false when the dialog was canceled or there is no window. Throws <see cref="NotPrivateException"/>,
+    /// Returns false when the dialog was canceled or there is no window, and when <paramref name="contents"/>, read
+    /// once the place is chosen, is null because the screen was left meanwhile. Throws <see cref="NotPrivateException"/>,
     /// with nothing written, when other accounts could read the file there.</summary>
-    public static async Task<bool> SaveSeedBackupAsync(Avalonia.Visual owner, string contents, string suggestedName)
+    public static async Task<bool> SaveSeedBackupAsync(Avalonia.Visual owner, Func<string?> contents, string suggestedName)
     {
         if (Avalonia.Controls.TopLevel.GetTopLevel(owner) is not { } top)
         {
@@ -34,6 +35,12 @@ internal static class PickedFile
             return false;
         }
 
+        // The dialog may have stayed open while the vault locked or the screen was left, which scrubbed the words.
+        if (contents() is not { } text)
+        {
+            return false;
+        }
+
         // The recovery words are written only through a local path, where the app sets the file's permissions itself
         // and reads them back. A file the dialog hands over only as a stream gets whatever the system gives it.
         if (file.TryGetLocalPath() is not { } path)
@@ -41,7 +48,7 @@ internal static class PickedFile
             throw new NotPrivateException();
         }
 
-        await Task.Run(() => RestrictedFiles.WriteAllTextPrivate(path, contents));
+        await Task.Run(() => RestrictedFiles.WriteAllTextPrivate(path, text));
         return true;
     }
 

@@ -73,7 +73,9 @@ internal static class SecureDelete
     /// for example), so the name is free afterwards whenever the system allows. Failures are swallowed.</summary>
     public static void Discard(string path)
     {
-        if (System.IO.File.Exists(path))
+        // File.Exists follows a link and reads a dangling one as no file, which would keep the name taken for every
+        // later write; File removes any link as a link.
+        if (System.IO.File.Exists(path) || HasLinkAt(path))
         {
             File(path);
         }
@@ -88,6 +90,20 @@ internal static class SecureDelete
         catch
         {
             // The next write of that name shreds it again.
+        }
+    }
+
+    /// <summary>Returns true when a symbolic link (or junction) is at <paramref name="path"/>, also one whose target is
+    /// missing.</summary>
+    private static bool HasLinkAt(string path)
+    {
+        try
+        {
+            return new FileInfo(path).LinkTarget is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
         }
     }
 

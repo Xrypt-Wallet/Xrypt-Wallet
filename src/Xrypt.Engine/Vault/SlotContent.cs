@@ -134,8 +134,13 @@ internal static class SlotContent
         };
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (WalletDto w in dto.Wallets ?? [])
+        foreach (WalletDto? w in dto.Wallets ?? [])
         {
+            if (w is null)
+            {
+                continue; // a null entry is skipped, as a null payment is
+            }
+
             string id = string.IsNullOrEmpty(w.Id) || !seen.Add(w.Id) ? WalletCredentials.NewId() : w.Id;
             seen.Add(id);
             profile.Wallets.Add(new WalletCredentials
@@ -167,8 +172,13 @@ internal static class SlotContent
             throw new InvalidDataException("This vault contains no wallet.");
         }
 
-        foreach (ContactDto c in dto.Contacts ?? [])
+        foreach (ContactDto? c in dto.Contacts ?? [])
         {
+            if (c is null)
+            {
+                continue;
+            }
+
             profile.Contacts.Add(new Contact
             {
                 Id = string.IsNullOrEmpty(c.Id) ? WalletCredentials.NewId() : c.Id,

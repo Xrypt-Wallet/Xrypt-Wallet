@@ -880,6 +880,16 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     [ObservableProperty] private bool _lockImminent;
     [ObservableProperty] private string _lockCountdownText = string.Empty;
 
+    /// <summary>The words a screen reader announces while the countdown runs: changed at a few moments only (the start and
+    /// the last seconds), because the text above changes every second and would be read out every second.</summary>
+    [ObservableProperty] private string _lockCountdownAnnouncement = string.Empty;
+
+    /// <summary>The seconds at which <see cref="LockCountdownAnnouncement"/> changes, largest first.</summary>
+    private static readonly int[] AnnouncedSeconds = [30, 15, 10, 5, 3, 1];
+
+    /// <summary>The announcement last made, in seconds left; larger than any other until the countdown starts.</summary>
+    private int _announcedAt = int.MaxValue;
+
     /// <summary>Called by the window on any user input.</summary>
     public void NotifyActivity()
     {
@@ -927,7 +937,21 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
                     LockImminent = remaining <= TimeSpan.FromSeconds(30);
                     if (LockImminent)
                     {
-                        LockCountdownText = $"Locks in {Math.Max(1, (int)remaining.TotalSeconds)} s, because nothing was used";
+                        int seconds = Math.Max(1, (int)remaining.TotalSeconds);
+                        LockCountdownText = $"Locks in {seconds} s, because nothing was used";
+                        foreach (int at in AnnouncedSeconds)
+                        {
+                            if (seconds <= at && at < _announcedAt)
+                            {
+                                _announcedAt = at;
+                                LockCountdownAnnouncement = $"Locks in {seconds} s, because nothing was used";
+                                break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _announcedAt = int.MaxValue;
                     }
                 }
                 else

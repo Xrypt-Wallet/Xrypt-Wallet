@@ -81,8 +81,9 @@ public sealed class RateFetcher
         {
             throw new RateException("The service did not respond within the time limit.");
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
+            // An IOException (HttpIOException) is a connection reset or broken framing while the body is read.
             throw new RateException("The service was unreachable.");
         }
     }

@@ -113,6 +113,15 @@ public sealed class HelpNote : Control
         }
     }
 
+    // A note that leaves the screen with its explanation open (a lock, another tab) closes it and stops watching the keys of
+    // the window, which would otherwise keep this note alive through its handler.
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _ = CloseDetail();
+        StopWatchingKeys();
+    }
+
     private void Apply()
     {
         string summary = Summary ?? string.Empty;

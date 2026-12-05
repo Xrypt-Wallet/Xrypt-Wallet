@@ -92,6 +92,9 @@ async function pay(uri, origin = "") {
   }
 
   say(WHERE.get(reply.result) ?? WHERE.get("shown"), true);
+  if (state === "not-running") {
+    await refreshStatus(); // the payment started Xrypt
+  }
 }
 
 async function receive() {
@@ -197,6 +200,7 @@ function foundItem(item, origin) {
     says.className = "says";
     const quoted = document.createElement("bdi");
     quoted.textContent = words;
+    says.title = words; // the line is cut short with an ellipsis
     says.append("“", quoted, "”");
     what.append(says);
   }
@@ -287,6 +291,16 @@ async function start() {
 
   tabUrl = (tab && tab.url) || "";
   $("label-input").value = fit(hostOf(tabUrl), 40);
+  try {
+    // A problem flagged on the toolbar button (by the right-click menu) is shown here before the flag is cleared.
+    const title = await browserApi.action.getTitle({});
+    if (typeof title === "string" && title.startsWith("Xrypt: ")) {
+      say(title.slice("Xrypt: ".length));
+    }
+  } catch {
+    // some browsers lack this call
+  }
+
   try {
     // Opening the popup counts as seeing a problem flagged on the toolbar button.
     await browserApi.action.setBadgeText({ text: "" });

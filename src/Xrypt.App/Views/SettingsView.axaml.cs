@@ -163,7 +163,7 @@ public partial class SettingsView : UserControl
             FileTypeChoices = new[] { new FilePickerFileType("Xrypt vault") { Patterns = new[] { "*.dat" } } },
         });
 
-        return file?.Path.LocalPath;
+        return file?.TryGetLocalPath(); // null for a place not on this computer
     }
 
     private async Task<string?> PickBackupSourceAsync()
@@ -185,7 +185,7 @@ public partial class SettingsView : UserControl
             },
         });
 
-        return files.Count > 0 ? files[0].Path.LocalPath : null;
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
     private async Task<string?> BrowseForTorAsync()
@@ -202,7 +202,7 @@ public partial class SettingsView : UserControl
             AllowMultiple = false,
         });
 
-        return files.Count > 0 ? files[0].Path.LocalPath : null;
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
     private async Task<string?> BrowseForBinaryAsync()
@@ -219,6 +219,6 @@ public partial class SettingsView : UserControl
             AllowMultiple = false,
         });
 
-        return files.Count > 0 ? files[0].Path.LocalPath : null;
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 }

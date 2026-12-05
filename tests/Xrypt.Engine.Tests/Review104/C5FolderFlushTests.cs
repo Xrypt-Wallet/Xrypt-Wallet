@@ -114,6 +114,37 @@ public class C5FolderFlushTests : IDisposable
     }
 
     [Fact]
+    public void SaveThatCarriesAPendingWipeLeavesNoDisplacedVersionAfterAFailedFlush()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        PendingDuressWork.CreateVault(VaultPath);
+        Directory.CreateDirectory(VaultPath + ".tmp"); // the wipe cannot be written at the unlock
+        using PinnedSecret duress = PendingDuressWork.Pw(PendingDuressWork.Duress);
+        using OpenVault session = VaultStore.Load(VaultPath).OpenSession(duress)!;
+        Directory.Delete(VaultPath + ".tmp");
+        Assert.True(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+
+        AtomicReplace.FailFolderSyncForTesting.Value = true;
+        try
+        {
+            session.Save(); // the decoy's own save writes the pending wipe
+        }
+        finally
+        {
+            AtomicReplace.FailFolderSyncForTesting.Value = false;
+        }
+
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+        Assert.False(File.Exists(AtomicReplace.PreviousPath(VaultPath))); // it held the real profile
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+    }
+
+    [Fact]
     public void DuressWipeRemovesTheDisplacedVersionEvenWithoutAFlush()
     {
         if (OperatingSystem.IsWindows())

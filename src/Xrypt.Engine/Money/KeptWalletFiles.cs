@@ -181,24 +181,28 @@ public static class KeptWalletFiles
     }
 
     /// <summary>
-    /// Returns true when <paramref name="folder"/> lies on a network file system: on Windows a drive letter mapped to a
-    /// share, elsewhere the mount that holds the folder (the longest mount point above its real path) when .NET reports
-    /// its file system type as a network one (NFS, SMB and CIFS, 9p, Ceph, AFS, sshfs, WebDAV, AFP and others). A mount
-    /// whose type is not known is not refused. The disk is consulted.
+    /// Returns true when <paramref name="folder"/>, followed through every link and junction, lies on a network file
+    /// system: on Windows a share or a drive letter mapped to one, elsewhere the mount that holds the folder (the
+    /// longest mount point above its real path) when .NET reports its file system type as a network one (NFS, SMB and
+    /// CIFS, 9p, Ceph, AFS, sshfs, WebDAV, AFP and others). A mount whose type is not known is not refused. The disk is
+    /// consulted.
     /// </summary>
     public static bool IsOnNetworkMount(string folder)
     {
         ArgumentNullException.ThrowIfNull(folder);
         try
         {
+            // Judged where the folder leads, so a local folder that is a link to a share or to a mapped drive counts as
+            // the network folder it is.
+            string real = RealPath(folder);
             if (OperatingSystem.IsWindows())
             {
-                // A typed \\?\C:\x folder is read as C:\x, as FolderProblem reads it: DriveInfo refuses a \\?\C:\ root.
-                return Path.GetPathRoot(Path.GetFullPath(WithoutLongPrefix(folder))) is { Length: > 0 } root
-                       && new DriveInfo(root).DriveType == DriveType.Network;
+                // A share has no DriveInfo, so its path is recognized by its form first. RealPath reads a typed \\?\C:\x
+                // folder as C:\x, as FolderProblem does: DriveInfo refuses a \\?\C:\ root.
+                return IsNetworkPath(real)
+                       || (Path.GetPathRoot(real) is { Length: > 0 } root && new DriveInfo(root).DriveType == DriveType.Network);
             }
 
-            string real = RealPath(folder);
             DriveInfo? mount = DriveInfo.GetDrives()
                 .Where(d => real == d.Name || real.StartsWith(d.Name.EndsWith('/') ? d.Name : d.Name + "/", StringComparison.Ordinal))
                 .MaxBy(d => d.Name.Length);

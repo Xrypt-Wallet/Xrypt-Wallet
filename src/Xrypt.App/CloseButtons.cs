@@ -117,20 +117,10 @@ public static class CloseButtons
             }
         }
 
+        var callout = new WeakReference<Border>(border);
         for (Visual? above = border.GetVisualParent(); above is not null; above = above.GetVisualParent())
         {
-            bool hidden = false;
-            watches.Add(above.GetObservable(Visual.IsVisibleProperty).Subscribe(new Changes<bool>(visible =>
-            {
-                if (!visible)
-                {
-                    hidden = true;
-                }
-                else if (hidden)
-                {
-                    Reshow(border);
-                }
-            })));
+            watches.Add(WatchAncestor(above, callout));
         }
 
         watches.Add(border.GetObservable(Visual.IsVisibleProperty).Subscribe(new Changes<bool>(visible =>
@@ -143,6 +133,34 @@ public static class CloseButtons
 
         Watching.AddOrUpdate(border, watches);
         border.SetCurrentValue(Visual.IsVisibleProperty, false);
+    }
+
+    /// <summary>Shows the callout again once <paramref name="above"/> has been hidden and shown. The window and the other
+    /// ancestors that outlive a screen hold this watch, so it holds the callout weakly: a screen that is gone is not kept
+    /// alive by a callout closed on it, and the watch of a callout that is gone ends at the next change. While the callout
+    /// lives, it returns exactly as before.</summary>
+    private static IDisposable WatchAncestor(Visual above, WeakReference<Border> callout)
+    {
+        bool hidden = false;
+        IDisposable? watch = null;
+        watch = above.GetObservable(Visual.IsVisibleProperty).Subscribe(new Changes<bool>(visible =>
+        {
+            if (!callout.TryGetTarget(out Border? border))
+            {
+                watch?.Dispose();
+                return;
+            }
+
+            if (!visible)
+            {
+                hidden = true;
+            }
+            else if (hidden)
+            {
+                Reshow(border);
+            }
+        }));
+        return watch;
     }
 
     private static void Reshow(Border border)

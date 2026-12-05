@@ -104,6 +104,19 @@ public class C4VaultExportTests : IDisposable
     }
 
     [Fact]
+    public void FolderNamedLikeTheDisplacedBackupIsLeftAlone()
+    {
+        string previous = Backup + ".prev";
+        Directory.CreateDirectory(previous);
+        File.WriteAllText(Path.Combine(previous, "kept.txt"), "kept");
+
+        Assert.Throws<IOException>(() => VaultExport.Write(File.ReadAllBytes(VaultPath), VaultPath, Backup));
+
+        Assert.Equal("kept", File.ReadAllText(Path.Combine(previous, "kept.txt")));
+        Assert.False(File.Exists(Backup));
+    }
+
+    [Fact]
     public void NewBackupIsWrittenOwnerOnly()
     {
         byte[] vault = File.ReadAllBytes(VaultPath);

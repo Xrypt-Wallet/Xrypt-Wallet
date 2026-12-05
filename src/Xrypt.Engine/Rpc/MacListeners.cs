@@ -42,12 +42,21 @@ internal static class MacListeners
     /// one entry per socket, from the lines of <c>netstat -anv -p tcp</c>. A listener bound to a loopback address
     /// (127.0.0.0/8, ::1) or to all addresses counts, over IPv4 and IPv6, since the wildcard one would receive the
     /// connection too. A pid that cannot be read is 0.</summary>
-    internal static List<int> ListenerPids(IEnumerable<string> lines, int port)
+    internal static List<int> ListenerPids(IEnumerable<string> lines, int port) => ListenerPids(lines, port, out _);
+
+    /// <inheritdoc cref="ListenerPids(IEnumerable{string}, int)"/>
+    /// <param name="lines">The lines of <c>netstat -anv -p tcp</c>.</param>
+    /// <param name="port">The port asked about.</param>
+    /// <param name="layoutKnown">Set when the lines hold the column header the rows are read by (protocol, the two
+    /// queues, local and foreign address, state). Without it an empty result says nothing about the port.</param>
+    private static List<int> ListenerPids(IEnumerable<string> lines, int port, out bool layoutKnown)
     {
         var pids = new List<int>();
+        layoutKnown = false;
         foreach (string line in lines)
         {
             string[] columns = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            layoutKnown |= columns is ["Proto", "Recv-Q", "Send-Q", "Local", "Address", "Foreign", "Address", "(state)", ..];
             if (columns.Length < 6 || !columns[0].StartsWith("tcp", StringComparison.Ordinal) || columns[5] != "LISTEN")
             {
                 continue;
@@ -79,13 +88,15 @@ internal static class MacListeners
     }
 
     /// <summary>Implements <see cref="PortOwnerCheck.ListenerOwner"/> on macOS. <paramref name="uidOf"/> returns the
-    /// account of a pid, or null when it cannot be read, which counts as another account's.</summary>
+    /// account of a pid, or null when it cannot be read, which counts as another account's. No listener counts as
+    /// <see cref="PortOwnerCheck.Listener.None"/> only in output of the known layout; in any other (a future netstat
+    /// whose columns moved, so that every row was skipped) the owner is unknown, and the callers refuse.</summary>
     internal static PortOwnerCheck.Listener ListenerOwner(IEnumerable<string> lines, int port, uint euid, Func<int, uint?> uidOf)
     {
-        List<int> pids = ListenerPids(lines, port);
+        List<int> pids = ListenerPids(lines, port, out bool layoutKnown);
         if (pids.Count == 0)
         {
-            return PortOwnerCheck.Listener.None;
+            return layoutKnown ? PortOwnerCheck.Listener.None : PortOwnerCheck.Listener.Unknown;
         }
 
         foreach (int pid in pids.Distinct())

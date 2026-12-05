@@ -51,6 +51,11 @@ public sealed class OpenVault : IDisposable
             _sealedKey = _seal.Seal(opened.Key.Span);
             _salt = (byte[])opened.Salt.Clone();
         }
+        catch
+        {
+            _seal?.Dispose(); // a seal made before the failure ends here, its pool zeroed and its pages unlocked
+            throw;
+        }
         finally
         {
             opened.Dispose();
