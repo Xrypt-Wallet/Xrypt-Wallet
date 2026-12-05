@@ -3,7 +3,7 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
-## Unreleased
+## 1.0.4
 
 Still a beta and unaudited. This release fixes six findings of one outside code review of 1.0.3 and the findings of a
 second one that held up when checked, and adds three themes.
