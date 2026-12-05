@@ -3,6 +3,17 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## Unreleased
+
+### Added
+- Three more themes in Settings, Appearance, each the same for every password like the others:
+  - Dreamland, the dark theme on a twilight ground in purple and blue with white text. A little sunset pink and peach
+    stays at the edges of the backdrop and in the mark, never on a pane.
+  - Regal, the light theme in white and gold. Buttons and links are a deep antique gold that keeps text readable on
+    white, and warnings are burnt orange so they stay apart from the gold.
+  - Sinister, the dark theme on a black ground in gold, with warnings in orange and danger in red.
+- In these three themes, checked radio buttons, check boxes and switches take the theme's own accent.
+
 ## 1.0.3
 
 Still a beta and unaudited. 1.0.2 was not released on its own, so its changes are part of this release and are

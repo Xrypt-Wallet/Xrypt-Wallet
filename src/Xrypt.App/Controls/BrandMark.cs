@@ -8,7 +8,8 @@ namespace Xrypt.App.Controls;
 /// <summary>The app mark, drawn on a 100×100 grid and scaled to the control size. One axis is a
 /// straight blade tapering to two sharp points (<see cref="Blade"/>: pale on the dark screens, dark
 /// on a bright field). The other is a single cursive stroke in blue fading to cyan (orange in the
-/// Monero theme), which curls in at the top, sweeps through the blade and trails off in two wisps.</summary>
+/// Monero theme, violet and blue in Dreamland, gold in Regal and Sinister), which curls in at the top,
+/// sweeps through the blade and trails off in two wisps.</summary>
 public sealed class BrandMark : Control
 {
     public static readonly StyledProperty<IBrush?> BladeProperty =
@@ -50,8 +51,22 @@ public sealed class BrandMark : Control
         },
     };
 
+    /// <summary>The stroke for the Dreamland theme: violet into blue, fading out through a trace of sunset
+    /// pink.</summary>
+    private static readonly IBrush DreamlandInk = Stroke("#8B7CFF", "#7FB2FF", "#00F28CC6");
+
+    /// <summary>The stroke for the Regal theme: antique gold into bright gold, dark enough at its start to
+    /// read on white.</summary>
+    private static readonly IBrush RegalInk = Stroke("#8A6A12", "#D4AF37", "#00D4AF37");
+
+    /// <summary>The stroke for the Sinister theme: gold into a brighter gold on the black ground.</summary>
+    private static readonly IBrush SinisterInk = Stroke("#D4AF37", "#F2D06B", "#00F2D06B");
+
     private static readonly (IPen Curl, IPen Wisp, IPen Trail) Pens = PensOf(Ink);
     private static readonly (IPen Curl, IPen Wisp, IPen Trail) MoneroPens = PensOf(MoneroInk);
+    private static readonly (IPen Curl, IPen Wisp, IPen Trail) DreamlandPens = PensOf(DreamlandInk);
+    private static readonly (IPen Curl, IPen Wisp, IPen Trail) RegalPens = PensOf(RegalInk);
+    private static readonly (IPen Curl, IPen Wisp, IPen Trail) SinisterPens = PensOf(SinisterInk);
 
     static BrandMark()
     {
@@ -70,6 +85,20 @@ public sealed class BrandMark : Control
         get => GetValue(BladeProperty);
         set => SetValue(BladeProperty, value);
     }
+
+    /// <summary>Returns a stroke brush like <see cref="Ink"/>: one color into another at the middle, fading out at
+    /// the tail (relative to the bounds of each stroke).</summary>
+    private static IBrush Stroke(string start, string middle, string tail) => new LinearGradientBrush
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+        GradientStops =
+        {
+            new GradientStop(Color.Parse(start), 0),
+            new GradientStop(Color.Parse(middle), 0.55),
+            new GradientStop(Color.Parse(tail), 1),
+        },
+    };
 
     private static (IPen Curl, IPen Wisp, IPen Trail) PensOf(IBrush ink) =>
         (new Pen(ink, 4.2, lineCap: PenLineCap.Round), new Pen(ink, 1.2, lineCap: PenLineCap.Round), new Pen(ink, 0.7, lineCap: PenLineCap.Round));
@@ -93,7 +122,14 @@ public sealed class BrandMark : Control
 
         Matrix fit = Matrix.CreateScale(scale, scale)
                      * Matrix.CreateTranslation((Bounds.Width - (100 * scale)) / 2, (Bounds.Height - (100 * scale)) / 2);
-        (IPen curlPen, IPen wispPen, IPen trailPen) = AppTheme.IsMonero(ActualThemeVariant) ? MoneroPens : Pens;
+        (IPen curlPen, IPen wispPen, IPen trailPen) = AppTheme.LookOf(ActualThemeVariant) switch
+        {
+            AppTheme.Look.Monero => MoneroPens,
+            AppTheme.Look.Dreamland => DreamlandPens,
+            AppTheme.Look.Regal => RegalPens,
+            AppTheme.Look.Sinister => SinisterPens,
+            _ => Pens,
+        };
         using (context.PushTransform(fit))
         {
             context.DrawGeometry(null, curlPen, Curl);

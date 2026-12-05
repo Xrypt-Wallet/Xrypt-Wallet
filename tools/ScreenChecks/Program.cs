@@ -161,17 +161,18 @@ internal static partial class Program
             window.Close();
         }
 
-        // A preview run renders only the shots named in XRYPT_SHOTS (comma separated, "-light" for the light theme,
-        // "-monero" for the Monero theme) and skips the checks. It is for looking at one screen while it is being
-        // changed.
+        // A preview run renders only the shots named in XRYPT_SHOTS (comma separated, with the theme's suffix:
+        // "-light", "-monero", "-dreamland", "-regal" or "-sinister") and skips the checks. It is for looking at one
+        // screen while it is being changed.
         string? preview = Environment.GetEnvironmentVariable("XRYPT_SHOTS");
         if (!string.IsNullOrWhiteSpace(preview))
         {
             string[] wanted = preview.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light, AppTheme.Monero })
+            foreach (string theme in AllThemes)
             {
                 AppTheme.Apply(theme);
-                string suffix = theme switch { AppTheme.Light => "-light", AppTheme.Monero => "-monero", _ => string.Empty };
+                AppServices.Instance.Settings.Theme = theme; // Settings, Appearance shows the theme chosen
+                string suffix = SuffixOf(theme);
                 foreach ((string name, Func<ViewModelBase> screen, Action<Window>? arrange) in shots)
                 {
                     if (wanted.Contains(name + suffix, StringComparer.Ordinal))
@@ -196,17 +197,25 @@ internal static partial class Program
             Shoot(name + "-light", name, screen, arrange);
         }
 
-        // The Monero theme repeats the screens that show its look best, with the same checks (the QR decode on Receive
-        // included). Its colors are the dark theme's, swapped one for one, and CheckContrast measures its text.
-        AppTheme.Apply(AppTheme.Monero);
-        string[] moneroShots = ["startup", "unlock", "wallet-history", "wallet-receive", "wallet-send-confirm", "settings-appearance"];
-        foreach ((string name, Func<ViewModelBase> screen, Action<Window>? arrange) in shots)
+        // The Monero, Dreamland, Regal and Sinister themes repeat the screens that show their looks best, with the same
+        // checks (the QR decode on Receive included). Their colors are the dark or light theme's, swapped one for one,
+        // and CheckContrast measures their text.
+        string[] themeShots = ["startup", "unlock", "wallet-history", "wallet-receive", "wallet-send-confirm", "settings-appearance"];
+        string savedTheme = AppServices.Instance.Settings.Theme;
+        foreach (string theme in new[] { AppTheme.Monero, AppTheme.Dreamland, AppTheme.Regal, AppTheme.Sinister })
         {
-            if (moneroShots.Contains(name, StringComparer.Ordinal))
+            AppTheme.Apply(theme);
+            AppServices.Instance.Settings.Theme = theme; // Settings, Appearance shows the theme chosen
+            foreach ((string name, Func<ViewModelBase> screen, Action<Window>? arrange) in shots)
             {
-                Shoot(name + "-monero", name, screen, arrange);
+                if (themeShots.Contains(name, StringComparer.Ordinal))
+                {
+                    Shoot(name + SuffixOf(theme), name, screen, arrange);
+                }
             }
         }
+
+        AppServices.Instance.Settings.Theme = savedTheme;
 
         AppTheme.Apply(AppTheme.Dark);
 
@@ -640,6 +649,13 @@ internal static partial class Program
             Console.WriteLine("WARN: zbarimg is not installed, so the QR code was not decoded.");
         }
     }
+
+    /// <summary>Every theme a check or a preview can render, Dark first.</summary>
+    private static readonly string[] AllThemes =
+        [AppTheme.Dark, AppTheme.Light, AppTheme.Monero, AppTheme.Dreamland, AppTheme.Regal, AppTheme.Sinister];
+
+    /// <summary>Returns the suffix a theme's shot names carry ("-light", "-monero", ...); none for Dark.</summary>
+    private static string SuffixOf(string theme) => theme == AppTheme.Dark ? string.Empty : "-" + theme.ToLowerInvariant();
 
     /// <summary>Lets layout, bindings and entrance animations finish before a capture. The longest entrance, the
     /// last fade of the startup screen, takes 1 s.</summary>

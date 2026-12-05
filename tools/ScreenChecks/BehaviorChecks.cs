@@ -647,10 +647,10 @@ internal static partial class Program
         }
     }
 
-    /// <summary>Checks the light and Monero themes. Every color token has a light and a Monero value, Dark is the default
-    /// and the meaning of an unknown value, the Monero variant falls back to Dark, Light and Monero save and apply at
-    /// once, and an open window repaints, including the backdrop drawn in code (black and warm in the Monero
-    /// theme).</summary>
+    /// <summary>Checks the themes. Every color token has a value in each theme, Dark is the default and the meaning of an
+    /// unknown value, each variant falls back to Dark or Light as it should, every theme saves and applies at once, and
+    /// an open window repaints, including the backdrop drawn in code (black and warm in the Monero theme, dark in
+    /// Dreamland and Sinister, light in Regal).</summary>
     private static void CheckTheme()
     {
         AppSettings settings = AppServices.Instance.Settings;
@@ -662,14 +662,42 @@ internal static partial class Program
             var dark = (ResourceDictionary)themes[ThemeVariant.Dark];
             var light = (ResourceDictionary)themes[ThemeVariant.Light];
             var monero = (ResourceDictionary)themes[AppTheme.MoneroVariant];
-            bool sameKeys = dark.Count == light.Count && dark.Keys.All(light.ContainsKey)
-                            && dark.Count == monero.Count && dark.Keys.All(monero.ContainsKey);
+            var others = new[] { light, monero, (ResourceDictionary)themes[AppTheme.DreamlandVariant],
+                                 (ResourceDictionary)themes[AppTheme.RegalVariant], (ResourceDictionary)themes[AppTheme.SinisterVariant] };
+            // Every theme has every Dark token. Light and Monero have no others; the newer themes also name the Fluent
+            // brushes of a checked radio button, check box and switch, which Fluent would otherwise take from the base.
+            // The names are Fluent's own (a misspelled one would be ignored and leave the base theme's accent), so the extras
+            // of each newer theme are exactly this list.
+            string[] fluentBrushes =
+            [
+                "CheckBoxCheckBackgroundFillChecked", "CheckBoxCheckBackgroundFillCheckedPointerOver", "CheckBoxCheckBackgroundFillCheckedPressed",
+                "CheckBoxCheckBackgroundStrokeCheckedPointerOver", "CheckBoxCheckBackgroundStrokeCheckedPressed",
+                "CheckBoxCheckGlyphForegroundChecked", "CheckBoxCheckGlyphForegroundCheckedPointerOver", "CheckBoxCheckGlyphForegroundCheckedPressed",
+                "RadioButtonCheckGlyphFill", "RadioButtonCheckGlyphFillPointerOver", "RadioButtonCheckGlyphFillPressed",
+                "RadioButtonOuterEllipseCheckedFill", "RadioButtonOuterEllipseCheckedFillPointerOver", "RadioButtonOuterEllipseCheckedFillPressed",
+                "RadioButtonOuterEllipseCheckedStroke", "RadioButtonOuterEllipseCheckedStrokePointerOver", "RadioButtonOuterEllipseCheckedStrokePressed",
+                "ToggleSwitchFillOn", "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed",
+                "ToggleSwitchKnobFillOn", "ToggleSwitchKnobFillOnPointerOver", "ToggleSwitchKnobFillOnPressed",
+                "ToggleSwitchStrokeOn", "ToggleSwitchStrokeOnPointerOver", "ToggleSwitchStrokeOnPressed",
+            ];
+            var newThemes = new[] { (ResourceDictionary)themes[AppTheme.DreamlandVariant], (ResourceDictionary)themes[AppTheme.RegalVariant],
+                                (ResourceDictionary)themes[AppTheme.SinisterVariant] };
+            bool sameKeys = others.All(d => dark.Keys.All(d.ContainsKey))
+                            && newThemes.All(d => d.Keys.Where(k => !dark.ContainsKey(k)).Select(k => k as string).Order(StringComparer.Ordinal)
+                                .SequenceEqual(fluentBrushes))
+                            && light.Count == dark.Count && monero.Count == dark.Count;
             bool defaults = new AppSettings().Theme == AppTheme.Dark
                             && AppTheme.VariantFor(null) == ThemeVariant.Dark
                             && AppTheme.VariantFor("Sepia") == ThemeVariant.Dark
                             && AppTheme.VariantFor(AppTheme.System) == ThemeVariant.Default
                             && AppTheme.VariantFor(AppTheme.Monero) == AppTheme.MoneroVariant
-                            && AppTheme.MoneroVariant.InheritVariant == ThemeVariant.Dark;
+                            && AppTheme.MoneroVariant.InheritVariant == ThemeVariant.Dark
+                            && AppTheme.VariantFor(AppTheme.Dreamland) == AppTheme.DreamlandVariant
+                            && AppTheme.DreamlandVariant.InheritVariant == ThemeVariant.Dark
+                            && AppTheme.VariantFor(AppTheme.Regal) == AppTheme.RegalVariant
+                            && AppTheme.RegalVariant.InheritVariant == ThemeVariant.Light
+                            && AppTheme.VariantFor(AppTheme.Sinister) == AppTheme.SinisterVariant
+                            && AppTheme.SinisterVariant.InheritVariant == ThemeVariant.Dark;
 
             var window = new MainWindow { DataContext = new MainWindowViewModel(new UnlockViewModel()), Width = 1080, Height = 760 };
             window.Show();
@@ -708,6 +736,20 @@ internal static partial class Program
             double moneroGround = Brightness(window, corner);
             int moneroTint = Tint();
 
+            // Dreamland and Sinister draw on a dark ground, Regal on a light one, each saved and applied at once.
+            var newer = new List<(string Name, bool Saved, double Ground)>();
+            foreach ((int mode, string name, ThemeVariant variant) in new[]
+                     {
+                         (4, AppTheme.Dreamland, AppTheme.DreamlandVariant), (5, AppTheme.Regal, AppTheme.RegalVariant),
+                         (6, AppTheme.Sinister, AppTheme.SinisterVariant),
+                     })
+            {
+                vm.ThemeMode = mode;
+                Run(vm.SaveCommand.ExecuteAsync(null));
+                Settle();
+                newer.Add((name, settings.Theme == name && app.ActualThemeVariant == variant, Brightness(window, corner)));
+            }
+
             vm.ThemeMode = 0;
             Run(vm.SaveCommand.ExecuteAsync(null));
             Settle();
@@ -715,10 +757,12 @@ internal static partial class Program
             window.Close();
 
             bool warm = darkTint != 0 && moneroTint == -darkTint;
-            Expect(sameKeys && defaults && unsaved && savedLight && savedMonero && warm
+            bool newerOk = newer.All(n => n.Saved)
+                           && newer[0].Ground < 200 && newer[1].Ground > 600 && newer[2].Ground < 120;
+            Expect(sameKeys && defaults && unsaved && savedLight && savedMonero && warm && newerOk
                    && darkGround < 120 && lightGround > 600 && moneroGround < 120 && backToDark < 120,
-                "Theme ok: each color token has a light and a Monero value, Dark is the default, Light and Monero save and apply at once, and an open window repaints.",
-                $"Theme: same keys={sameKeys} ({dark.Count}/{light.Count}/{monero.Count}), defaults={defaults}, unsaved={unsaved}, saved light={savedLight}, saved monero={savedMonero}, warm={warm} ({darkTint}/{moneroTint}), ground {darkGround:F0} -> {lightGround:F0} -> {moneroGround:F0} -> {backToDark:F0}");
+                "Theme ok: each color token has a value in every theme, Dark is the default, each theme saves and applies at once, and an open window repaints.",
+                $"Theme: same keys={sameKeys} ({dark.Count}/{string.Join("/", others.Select(o => o.Count))}), defaults={defaults}, unsaved={unsaved}, saved light={savedLight}, saved monero={savedMonero}, warm={warm} ({darkTint}/{moneroTint}), ground {darkGround:F0} -> {lightGround:F0} -> {moneroGround:F0} -> {backToDark:F0}, newer {string.Join(", ", newer.Select(n => $"{n.Name} saved={n.Saved} ground={n.Ground:F0}"))}");
         }
         finally
         {

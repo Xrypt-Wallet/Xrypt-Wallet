@@ -595,7 +595,7 @@ internal static partial class Program
     {
         var failed = new List<string>();
         var report = new List<string>();
-        foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light, AppTheme.Monero })
+        foreach (string theme in AllThemes)
         {
             AppTheme.Apply(theme);
             void Measure(Window window, string what, TextBlock? text, double need)
@@ -760,7 +760,7 @@ internal static partial class Program
         }
 
         Expect(failed.Count == 0,
-            $"Contrast ok: {report.Count} measures in the dark, light and Monero themes, text 4.5:1 and more on every pane (rows over the wisps included), outlines 3:1 and more.",
+            $"Contrast ok: {report.Count} measures in all six themes, text 4.5:1 and more on every pane (rows over the wisps included), outlines 3:1 and more.",
             "Contrast: " + string.Join("; ", failed));
     }
 }

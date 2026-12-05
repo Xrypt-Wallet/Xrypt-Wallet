@@ -164,13 +164,12 @@ public abstract class ReactiveField : Control
     /// <summary>Lays the field out for a new size.</summary>
     protected abstract void Rebuild(Size size);
 
-    /// <summary>Gets whether the light theme is on (Settings, Appearance), in which case the field
-    /// draws dark dots on a light ground.</summary>
-    protected bool IsLight => ActualThemeVariant == ThemeVariant.Light;
+    /// <summary>Gets which theme's look the field draws (Settings, Appearance).</summary>
+    protected AppTheme.Look ThemeLook => AppTheme.LookOf(ActualThemeVariant);
 
-    /// <summary>Gets whether the Monero theme is on, in which case the field draws orange dots on a black
-    /// ground.</summary>
-    protected bool IsMonero => AppTheme.IsMonero(ActualThemeVariant);
+    /// <summary>Gets whether the field draws on a light ground (the light and Regal themes), with dark
+    /// dots.</summary>
+    protected bool IsLight => AppTheme.IsLightGround(ThemeLook);
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -364,6 +363,84 @@ public sealed class HudBackdrop : ReactiveField
         StrandC = Strand("#00FF6600", "#38FFB27A", "#00FF8F3F", 0.6),
     };
 
+    /// <summary>The Dreamland look, the dark composition on a twilight ground: a purple dusk rising from
+    /// the bottom edge, a violet bloom, a sunset pink flare and a peach glow low on the horizon, and pale
+    /// lavender dots that turn blue near the pointer. The sunset colors stay in the backdrop.</summary>
+    private static readonly Look DreamlandLook = new()
+    {
+        Ground = new ImmutableSolidColorBrush(Color.Parse("#0C0A22")),
+        Layers =
+        [
+            new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(Color.Parse("#002A1F66"), 0.40), new GradientStop(Color.Parse("#292A1F66"), 1) },
+            },
+            Bloom(0.82, -0.06, 0.62, 0.80, ("#388B7CFF", 0), ("#128B7CFF", 0.55), ("#008B7CFF", 1)),
+            Bloom(0.06, 1.08, 0.55, 0.70, ("#1CF28CC6", 0), ("#00F28CC6", 1)),
+            Bloom(0.34, 1.04, 0.30, 0.40, ("#16FFB27A", 0), ("#00FFB27A", 1)),
+            Bloom(0.5, 0.5, 0.75, 0.75, ("#000C0A22", 0.5), ("#C70C0A22", 1)),
+        ],
+        Dot = new DotInk(0xDC, 0xD6, 0xFF),
+        Hot = new DotInk(0x7F, 0xB2, 0xFF),
+        Strength = 0.6,
+        CalmStrength = 0.35,
+        PointerLift = 0.55,
+        StrandA1 = Strand("#008B7CFF", "#69B4B0FF", "#007FB2FF", 1.4),
+        StrandA2 = Strand("#008B7CFF", "#3FB4B0FF", "#007FB2FF", 0.8),
+        StrandB = Strand("#00F28CC6", "#3EF28CC6", "#008B7CFF", 1.2),
+        StrandC = Strand("#008B7CFF", "#38B4B0FF", "#007FB2FF", 0.6),
+    };
+
+    /// <summary>The Regal look, the light composition in white and gold: a gold bloom, a champagne
+    /// flare and a bright gold glow low down, a faint warm vignette, and dark dots that turn gold near
+    /// the pointer.</summary>
+    private static readonly Look RegalLook = new()
+    {
+        Ground = new ImmutableSolidColorBrush(Color.Parse("#FBF9F4")),
+        Layers =
+        [
+            Bloom(0.82, -0.06, 0.62, 0.80, ("#33D4AF37", 0), ("#10D4AF37", 0.55), ("#00D4AF37", 1)),
+            Bloom(0.06, 1.08, 0.55, 0.70, ("#18E8C77A", 0), ("#00E8C77A", 1)),
+            Bloom(0.34, 1.04, 0.30, 0.40, ("#14F2D06B", 0), ("#00F2D06B", 1)),
+            Bloom(0.5, 0.5, 0.75, 0.75, ("#001C1810", 0.5), ("#1A1C1810", 1)),
+        ],
+        Dot = new DotInk(0x3A, 0x30, 0x1E),
+        Hot = new DotInk(0xB8, 0x93, 0x2A),
+        Strength = 0.42,
+        CalmStrength = 0.25,
+        PointerLift = 0.45,
+        StrandA1 = Strand("#00D4AF37", "#59D4AF37", "#00A8841E", 1.4),
+        StrandA2 = Strand("#00D4AF37", "#38D4AF37", "#00A8841E", 0.8),
+        StrandB = Strand("#00E8C77A", "#38E8C77A", "#00D4AF37", 1.2),
+        StrandC = Strand("#00D4AF37", "#2ED4AF37", "#00A8841E", 0.6),
+    };
+
+    /// <summary>The Sinister look, the dark composition on a black ground in gold: a gold bloom, a deep
+    /// bronze flare, a bright gold glow low down, and gold dots that turn a brighter gold near the
+    /// pointer.</summary>
+    private static readonly Look SinisterLook = new()
+    {
+        Ground = new ImmutableSolidColorBrush(Color.Parse("#050403")),
+        Layers =
+        [
+            Bloom(0.82, -0.06, 0.62, 0.80, ("#38D4AF37", 0), ("#12D4AF37", 0.55), ("#00D4AF37", 1)),
+            Bloom(0.06, 1.08, 0.55, 0.70, ("#1C8C5A1A", 0), ("#008C5A1A", 1)),
+            Bloom(0.34, 1.04, 0.30, 0.40, ("#12F2D06B", 0), ("#00F2D06B", 1)),
+            Bloom(0.5, 0.5, 0.75, 0.75, ("#00050403", 0.5), ("#C7050403", 1)),
+        ],
+        Dot = new DotInk(0xC9, 0xA2, 0x27),
+        Hot = new DotInk(0xF2, 0xD0, 0x6B),
+        Strength = 0.6,
+        CalmStrength = 0.35,
+        PointerLift = 0.55,
+        StrandA1 = Strand("#00D4AF37", "#69E6CF8F", "#00F2D06B", 1.4),
+        StrandA2 = Strand("#00D4AF37", "#3FE6CF8F", "#00F2D06B", 0.8),
+        StrandB = Strand("#008C5A1A", "#3E8C5A1A", "#00D4AF37", 1.2),
+        StrandC = Strand("#00D4AF37", "#38E6CF8F", "#00F2D06B", 0.6),
+    };
+
     /// <summary>Returns how much of the vignette covers a point (0 in the clear middle, up to 0.78
     /// in the corners), as the last layer of a look draws it.</summary>
     private static double VignetteAt(double x, double y, Size size)
@@ -463,7 +540,15 @@ public sealed class HudBackdrop : ReactiveField
             return;
         }
 
-        Look look = IsLight ? LightLook : IsMonero ? MoneroLook : DarkLook;
+        Look look = ThemeLook switch
+        {
+            AppTheme.Look.Light => LightLook,
+            AppTheme.Look.Monero => MoneroLook,
+            AppTheme.Look.Dreamland => DreamlandLook,
+            AppTheme.Look.Regal => RegalLook,
+            AppTheme.Look.Sinister => SinisterLook,
+            _ => DarkLook,
+        };
         EnsureAtmosphere(Bounds.Size, look);
         PixelSize pixels = _atmosphere!.PixelSize;
         context.DrawImage(_atmosphere, new Rect(0, 0, pixels.Width, pixels.Height), new Rect(Bounds.Size));
@@ -565,13 +650,20 @@ public sealed class DotCloud : ReactiveField
     private const double Reach = 150;
 
     // The two tones are pale dots that turn cyan on the dark ground, dark dots that turn blue on the light one,
-    // and orange dots that turn a lighter orange on the black ground of the Monero theme.
+    // and orange dots that turn a lighter orange on the black ground of the Monero theme. Dreamland's are pale
+    // lavender turning blue, Regal's dark turning gold, and Sinister's gold turning a brighter gold.
     private static readonly DotInk Frost = new(0x8F, 0xD3, 0xFF);
     private static readonly DotInk Hot = new(0x6E, 0xF3, 0xFF);
     private static readonly DotInk InkDot = new(0x1C, 0x2C, 0x48);
     private static readonly DotInk ArcHot = new(0x3D, 0xA9, 0xFF);
     private static readonly DotInk Ember = new(0xFF, 0x7A, 0x1F);
     private static readonly DotInk EmberHot = new(0xFF, 0xB0, 0x66);
+    private static readonly DotInk Dusk = new(0xDC, 0xD6, 0xFF);
+    private static readonly DotInk DuskHot = new(0x7F, 0xB2, 0xFF);
+    private static readonly DotInk Sepia = new(0x3A, 0x30, 0x1E);
+    private static readonly DotInk SepiaHot = new(0xB8, 0x93, 0x2A);
+    private static readonly DotInk Gilt = new(0xC9, 0xA2, 0x27);
+    private static readonly DotInk GiltHot = new(0xF2, 0xD0, 0x6B);
 
     private readonly float[] _lattice;
     private float[] _phases = [];
@@ -626,9 +718,15 @@ public sealed class DotCloud : ReactiveField
         double time = Time;
         Point pointer = Pointer;
         bool light = IsLight;
-        bool monero = IsMonero;
-        DotInk restInk = light ? InkDot : monero ? Ember : Frost;
-        DotInk hotInk = light ? ArcHot : monero ? EmberHot : Hot;
+        (DotInk restInk, DotInk hotInk) = ThemeLook switch
+        {
+            AppTheme.Look.Light => (InkDot, ArcHot),
+            AppTheme.Look.Monero => (Ember, EmberHot),
+            AppTheme.Look.Dreamland => (Dusk, DuskHot),
+            AppTheme.Look.Regal => (Sepia, SepiaHot),
+            AppTheme.Look.Sinister => (Gilt, GiltHot),
+            _ => (Frost, Hot),
+        };
         double maxAlpha = (light ? 0.7 : 0.55) * Strength;
         bool clear = ClearCenter;
 
@@ -749,11 +847,18 @@ public static class Spotlight
         if (state.Brush is null)
         {
             // Over whatever the element showed at rest; the glow fades out into the hover color. Cyan on
-            // the dark theme, blue on the light one, where cyan would barely show on white glass, and
-            // orange on the Monero theme.
-            bool light = border.ActualThemeVariant == ThemeVariant.Light;
-            bool monero = AppTheme.IsMonero(border.ActualThemeVariant);
-            Color fallback = Color.Parse(light ? "#0D0A1A33" : monero ? "#1AFFB27A" : "#1A8FD3FF");
+            // the dark theme, blue on the light one, where cyan would barely show on white glass, orange
+            // on the Monero theme, blue on Dreamland, and gold on Regal and Sinister.
+            (string glow, string fallbackColor) = AppTheme.LookOf(border.ActualThemeVariant) switch
+            {
+                AppTheme.Look.Light => ("#243DA9FF", "#0D0A1A33"),
+                AppTheme.Look.Monero => ("#2EFF8F3F", "#1AFFB27A"),
+                AppTheme.Look.Dreamland => ("#2E7FB2FF", "#1AB4B0FF"),
+                AppTheme.Look.Regal => ("#24D4AF37", "#0D1C1810"),
+                AppTheme.Look.Sinister => ("#2EF2D06B", "#1AE6CF8F"),
+                _ => ("#2E6EF3FF", "#1A8FD3FF"),
+            };
+            Color fallback = Color.Parse(fallbackColor);
             Color rest = (border.Background as ISolidColorBrush)?.Color ?? fallback;
             state.Brush = new RadialGradientBrush
             {
@@ -761,7 +866,7 @@ public static class Spotlight
                 RadiusY = new RelativeScalar(Radius, RelativeUnit.Absolute),
                 GradientStops =
                 {
-                    new GradientStop(Color.Parse(light ? "#243DA9FF" : monero ? "#2EFF8F3F" : "#2E6EF3FF"), 0),
+                    new GradientStop(Color.Parse(glow), 0),
                     new GradientStop(rest.A > 0 ? rest : fallback, 1),
                 },
             };

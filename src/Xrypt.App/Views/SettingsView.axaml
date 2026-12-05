@@ -757,6 +757,27 @@
                                                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black, lit in Monero orange."/>
                                             </StackPanel>
                                         </RadioButton>
+                                        <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeDreamland" AutomationProperties.Name="Dreamland"
+                                                     IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=4}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Dreamland" FontWeight="SemiBold"/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Twilight purple and blue, with a little sunset."/>
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeRegal" AutomationProperties.Name="Regal"
+                                                     IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=5}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Regal" FontWeight="SemiBold"/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="White and gold, for bright places."/>
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeSinister" AutomationProperties.Name="Sinister"
+                                                     IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=6}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Sinister" FontWeight="SemiBold"/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black, lit in gold."/>
+                                            </StackPanel>
+                                        </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeSystem" AutomationProperties.Name="Follow the system"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}">
                                             <StackPanel Spacing="1">

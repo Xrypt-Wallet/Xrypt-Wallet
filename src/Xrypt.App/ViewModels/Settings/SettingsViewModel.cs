@@ -68,6 +68,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
         AppTheme.Light => 1,
         AppTheme.System => 2,
         AppTheme.Monero => 3,
+        AppTheme.Dreamland => 4,
+        AppTheme.Regal => 5,
+        AppTheme.Sinister => 6,
         _ => 0,
     };
 
@@ -76,6 +79,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
         1 => AppTheme.Light,
         2 => AppTheme.System,
         3 => AppTheme.Monero,
+        4 => AppTheme.Dreamland,
+        5 => AppTheme.Regal,
+        6 => AppTheme.Sinister,
         _ => AppTheme.Dark,
     };
 
