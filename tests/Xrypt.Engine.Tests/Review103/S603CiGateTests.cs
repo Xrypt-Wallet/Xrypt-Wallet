@@ -8,11 +8,13 @@ namespace Xrypt.Engine.Tests.Review103;
 /// release must not stop for it.</summary>
 public sealed class S603CiGateTests
 {
-    private static string Release()
+    private static string Release() => Workflow("release.yml");
+
+    private static string Workflow(string name)
     {
         for (string? dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
         {
-            string file = Path.Combine(dir, ".github", "workflows", "release.yml");
+            string file = Path.Combine(dir, ".github", "workflows", name);
             if (File.Exists(Path.Combine(dir, "Xrypt.sln")))
             {
                 return File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -35,11 +37,32 @@ public sealed class S603CiGateTests
     [Fact]
     public void ACancelledMacJobDoesNotStopTheRelease()
     {
-        string mac = ConditionAfter(Release(), "Build + unit tests (macos-15)");
+        string mac = ConditionAfter(Release(), "Build + unit tests (macos-15-intel)");
         Assert.Contains("$2 == \"completed\"", mac, StringComparison.Ordinal);
         Assert.Contains("$3 != \"success\"", mac, StringComparison.Ordinal);
         Assert.Contains("$3 != \"skipped\"", mac, StringComparison.Ordinal);
         Assert.Contains("$3 != \"cancelled\"", mac, StringComparison.Ordinal);
+    }
+
+    /// <summary>The gate finds CI's jobs by name, and the build job's name comes from the runner image in ci.yml's matrix.
+    /// A new macOS image there would drop the macOS jobs out of the gate without a sound, so the gate must name the
+    /// macOS jobs that CI runs.</summary>
+    [Fact]
+    public void TheGateNamesTheMacJobsCiRuns()
+    {
+        string ci = Workflow("ci.yml");
+        string release = Release();
+        Match matrix = Regex.Match(ci, @"\n\s*os: \[([^\]]*)\]");
+        Assert.True(matrix.Success, "no os matrix in ci.yml");
+        string[] macs = Array.FindAll(
+            Array.ConvertAll(matrix.Groups[1].Value.Split(','), s => s.Trim()),
+            s => s.StartsWith("macos", StringComparison.Ordinal));
+        string mac = Assert.Single(macs);
+        _ = ConditionAfter(release, $"Build + unit tests ({mac})"); // the macOS loop starts with this job
+
+        const string integration = "Integration vs real monero-wallet-rpc on macOS (private regtest chain)";
+        Assert.Contains("name: " + integration, ci, StringComparison.Ordinal);
+        Assert.Contains("\"" + integration + "\"", release, StringComparison.Ordinal);
     }
 
     [Fact]

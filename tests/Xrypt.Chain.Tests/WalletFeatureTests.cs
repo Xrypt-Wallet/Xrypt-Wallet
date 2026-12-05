@@ -316,7 +316,8 @@ public sealed class WalletFeatureTests
 
     private async Task EventuallyAsync(Func<Task<bool>> condition, string what)
     {
-        var deadline = DateTime.UtcNow.AddMinutes(3);
+        // A wait ends as soon as its condition holds; the long limit is for GitHub's Intel Mac, the slowest runner.
+        var deadline = DateTime.UtcNow.AddMinutes(10);
         while (DateTime.UtcNow < deadline)
         {
             if (await condition())

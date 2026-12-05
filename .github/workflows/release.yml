@@ -123,9 +123,9 @@ jobs:
 
             # A draft is made only for a commit on which CI has finished and passed. The integration suite (the
             # byte-for-byte proxy test among them), the headless end-to-end and the screen checks run there, not here.
-            # A job still running counts as not passed, so wait for CI and run again. The macOS jobs count only when
-            # they ran: GitHub's Apple Silicon runners do not always pick them up, and a job no runner took ends
-            # cancelled, so cancelled and skipped pass there and only a macOS job that ran and failed stops the release.
+            # A job still running counts as not passed, so wait for CI and run again. The macOS jobs (on GitHub's Intel
+            # image, see ci.yml) count only when they ran: a job no runner took ends cancelled, so cancelled and skipped
+            # pass there and only a macOS job that ran and failed stops the release. Their names must match ci.yml's.
             if [ "$publish" = "true" ]; then
               runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
                 --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
@@ -136,7 +136,7 @@ jobs:
                   echo "::error::CI has not passed '$job' on ${GITHUB_SHA::7} (still running, failed or not run). Wait for CI to pass, then run again."; exit 1
                 fi
               done
-              for job in "Build + unit tests (macos-15)" "Integration vs real monero-wallet-rpc on macOS (private regtest chain)"; do
+              for job in "Build + unit tests (macos-15-intel)" "Integration vs real monero-wallet-rpc on macOS (private regtest chain)"; do
                 if awk -F'\t' -v j="$job" '$1 == j && $2 == "completed" && $3 != "success" && $3 != "skipped" && $3 != "cancelled" { bad = 1 } END { exit !bad }' <<<"$runs"; then
                   echo "::error::CI failed '$job' on ${GITHUB_SHA::7}."; exit 1
                 fi

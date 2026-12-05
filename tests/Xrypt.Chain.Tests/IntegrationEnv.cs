@@ -66,22 +66,39 @@ internal static class IntegrationEnv
     /// make monerod reject one block ("Block not accepted").</summary>
     private static readonly SemaphoreSlim MiningGate = new(1, 1);
 
-    /// <summary>Mines <paramref name="blocks"/> regtest blocks whose coinbase pays <paramref name="address"/>.</summary>
+    /// <summary>The most blocks one generateblocks call mines. On GitHub's Intel Mac, the slowest runner, a call of several
+    /// hundred blocks ran past the old two-minute limit; the harness gave up while monerod kept mining, and every later
+    /// call queued behind it until the suite failed. Short calls stay far inside the limit.</summary>
+    private const int BlocksPerCall = 10;
+
+    /// <summary>Mines <paramref name="blocks"/> regtest blocks whose coinbase pays <paramref name="address"/>, in calls of
+    /// at most <see cref="BlocksPerCall"/>. With XRYPT_MINING_LOG set, it appends how long each call took to that file.</summary>
     public static async Task MineAsync(string address, int blocks)
     {
         await MiningGate.WaitAsync();
         try
         {
-            for (int attempt = 1; ; attempt++)
+            for (int done = 0; done < blocks;)
             {
-                try
+                int batch = Math.Min(BlocksPerCall, blocks - done);
+                var took = System.Diagnostics.Stopwatch.StartNew();
+                for (int attempt = 1; ; attempt++)
                 {
-                    await MineOnceAsync(address, blocks);
-                    return;
+                    try
+                    {
+                        await MineOnceAsync(address, batch);
+                        break;
+                    }
+                    catch (InvalidOperationException ex) when (attempt < 3 && ex.Message.Contains("Block not accepted", StringComparison.Ordinal))
+                    {
+                        await Task.Delay(500); // the template was stale, so the next call builds on the new tip
+                    }
                 }
-                catch (InvalidOperationException ex) when (attempt < 3 && ex.Message.Contains("Block not accepted", StringComparison.Ordinal))
+
+                done += batch;
+                if (Get("XRYPT_MINING_LOG") is { } log)
                 {
-                    await Task.Delay(500); // the template was stale, so the next call builds on the new tip
+                    File.AppendAllText(log, $"{DateTime.UtcNow:HH:mm:ss} mined {batch} block(s) in {took.Elapsed.TotalSeconds:0.0} s{Environment.NewLine}");
                 }
             }
         }
@@ -93,7 +110,8 @@ internal static class IntegrationEnv
 
     private static async Task MineOnceAsync(string address, int blocks)
     {
-        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(2) };
+        // A short call needs seconds on a fast runner; the headroom is for the slowest one.
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(10) };
         var body = new
         {
             jsonrpc = "2.0",
