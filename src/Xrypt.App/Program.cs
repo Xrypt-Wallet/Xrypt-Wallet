@@ -125,9 +125,23 @@ internal static class Program
         // so a copy started in another session (another terminal, setsid, a second Windows session) is caught by
         // the lock on the data folder instead.
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceName, out bool createdNew);
-        if (createdNew && !InstanceLock.TryTake(AppServices.Instance.DataDirectory, out _instanceLock))
+        bool isLockFileRefused = false;
+        if (createdNew && !InstanceLock.TryTake(AppServices.Instance.DataDirectory, out _instanceLock, out isLockFileRefused))
         {
             createdNew = false;
+        }
+
+        if (isLockFileRefused)
+        {
+            // The data folder can be written but its lock file cannot be opened (another account's file, or an access
+            // list of its own). Running without the lock could let a second copy write the same vault, so the program
+            // stops and says what to do.
+            Log.Initialize(AppServices.Instance.LogsDirectory);
+            Log.Warn("The lock file in the data folder cannot be opened, so the program did not start.");
+            Tell("Xrypt cannot open the file instance.lock in its data folder, so it cannot make sure that no other copy " +
+                 "of Xrypt uses the same wallets. If no other copy is running, delete that file and start Xrypt again. " +
+                 "The data folder is " + AppServices.Instance.DataDirectory);
+            return 5;
         }
 
         if (!createdNew)

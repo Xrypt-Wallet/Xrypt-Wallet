@@ -680,11 +680,9 @@ internal static partial class Program
                 "ToggleSwitchKnobFillOn", "ToggleSwitchKnobFillOnPointerOver", "ToggleSwitchKnobFillOnPressed",
                 "ToggleSwitchStrokeOn", "ToggleSwitchStrokeOnPointerOver", "ToggleSwitchStrokeOnPressed",
             ];
-            var newThemes = new[] { (ResourceDictionary)themes[AppTheme.DreamlandVariant], (ResourceDictionary)themes[AppTheme.RegalVariant],
-                                (ResourceDictionary)themes[AppTheme.SinisterVariant] };
-            bool sameKeys = others.All(d => dark.Keys.All(d.ContainsKey))
-                            && newThemes.All(d => d.Keys.Where(k => !dark.ContainsKey(k)).Select(k => k as string).Order(StringComparer.Ordinal)
-                                .SequenceEqual(fluentBrushes))
+            bool sameKeys = others.All(d => dark.Keys.All(d.ContainsKey)
+                                            && d.Keys.Where(k => !dark.ContainsKey(k)).Select(k => k as string).Order(StringComparer.Ordinal)
+                                                .SequenceEqual(d.Count == dark.Count ? [] : fluentBrushes))
                             && light.Count == dark.Count && monero.Count == dark.Count;
             bool defaults = new AppSettings().Theme == AppTheme.Dark
                             && AppTheme.VariantFor(null) == ThemeVariant.Dark

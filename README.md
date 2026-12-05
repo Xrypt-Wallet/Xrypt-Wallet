@@ -597,7 +597,8 @@ network on the create screen resets generated seeds and heights.
 | Browser connections and `monero:` links (only once turned on in Settings) | Native messaging host manifests and registry keys naming this Xrypt ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md#install)) | Not secret, but they show that Xrypt is installed |
 
 On Linux and macOS the `Xrypt` folder is `0700` and its files `0600` whatever the umask (an existing folder is
-tightened at startup), and exports and seed backups are written `0600` too. On macOS the vault, the Monero and Tor
+tightened at startup), and exports are written `0600` too. A seed backup is written only where other ordinary accounts
+cannot read it. On macOS the vault, the Monero and Tor
 installs and Tor's state all sit in the one folder `~/Library/Application Support/Xrypt`, since macOS has no separate
 local data folder.
 

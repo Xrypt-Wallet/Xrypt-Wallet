@@ -1,0 +1,140 @@
+using Xrypt.Engine.Memory;
+using Xrypt.Engine.Money;
+using Xrypt.Engine.Vault;
+using Xunit;
+
+namespace Xrypt.Engine.Tests.Review104;
+
+/// <summary>C2: a duress wipe that could not be written holds for every later password test in this process, in the
+/// same store and in a store loaded after a lock, until a write of it succeeds, and it is written as the app exits. A
+/// different vault restored under the same name is left alone.</summary>
+[Collection(PendingDuressWork.Name)]
+public class C2PendingWipeTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("xrt-c2-").FullName;
+
+    private string VaultPath => Path.Combine(_dir, "wallets.dat");
+
+    private string Blocker => VaultPath + ".tmp"; // a folder under the temporary name makes every write fail
+
+    public void Dispose()
+    {
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        try
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+        catch (IOException)
+        {
+            // A temporary folder left behind is harmless.
+        }
+    }
+
+    [Fact]
+    public void UnwrittenWipeHoldsInTheSameStoreAndInAStoreLoadedLater()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        Directory.CreateDirectory(Blocker);
+        VaultStore first = VaultStore.Load(VaultPath);
+        Assert.True(PendingDuressWork.Opens(first, PendingDuressWork.Duress));
+        Assert.True(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+
+        VaultStore later = VaultStore.Load(VaultPath); // what the next unlock attempt after a lock loads
+        Assert.False(PendingDuressWork.Opens(first, PendingDuressWork.Real));
+        Assert.False(PendingDuressWork.Opens(later, PendingDuressWork.Real));
+        using (PinnedSecret real = PendingDuressWork.Pw(PendingDuressWork.Real))
+        {
+            Assert.False(first.CheckPassword(real));
+            Assert.False(later.CheckPassword(real));
+        }
+
+        Assert.True(PendingDuressWork.Opens(later, PendingDuressWork.Duress)); // the decoy still opens
+        Assert.True(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+    }
+
+    [Fact]
+    public void WipeIsWrittenOnceWritesWorkAgain()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        Directory.CreateDirectory(Blocker);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+        Directory.Delete(Blocker);
+
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress)); // this write carries the wipe
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath); // a new process knows nothing of it
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+    }
+
+    [Fact]
+    public void WipeIsWrittenAsTheAppExits()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        Directory.CreateDirectory(Blocker);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+        Directory.Delete(Blocker);
+
+        VaultStore.FinishPendingDuressWork(VaultPath); // what the app runs as it closes, for this vault alone
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+    }
+
+    [Fact]
+    public void AnotherVaultRestoredUnderTheNameIsLeftAlone()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        Directory.CreateDirectory(Blocker);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+        Directory.Delete(Blocker);
+
+        File.Delete(VaultPath);
+        PendingDuressWork.CreateVault(VaultPath); // new salts in every slot
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe); // its first write settled it
+    }
+}
+
+/// <summary>The tests that leave duress work pending share one collection, so that one of them finishing the work of the
+/// process (as the app does at exit) cannot finish another's while it runs.</summary>
+internal static class PendingDuressWork
+{
+    public const string Name = "Pending duress work";
+
+    public const string Real = "main-password-123";
+
+    public const string Duress = "duress-password-456";
+
+    private static readonly VaultCipher.Argon2Parameters FastArgon = new(19_456, 2, 1);
+
+    public static PinnedSecret Pw(string s) => PinnedSecret.FromPassword(s.ToCharArray());
+
+    /// <summary>Creates a vault whose duress profile wipes the real one at its unlock.</summary>
+    public static void CreateVault(string path)
+    {
+        using PinnedSecret mp = Pw(Real);
+        using PinnedSecret dp = Pw(Duress);
+        VaultStore.Create(path, mp, Wallet("real seed words"), dp, Wallet("decoy seed words", wipe: true), FastArgon);
+    }
+
+    /// <summary>Returns whether <paramref name="password"/> opens a profile of <paramref name="store"/>.</summary>
+    public static bool Opens(VaultStore store, string password)
+    {
+        using PinnedSecret pw = Pw(password);
+        using OpenVault? session = store.OpenSession(pw);
+        return session is not null;
+    }
+
+    private static WalletCredentials Wallet(string words, bool wipe = false) => new()
+    {
+        Network = MoneroNetwork.Stagenet,
+        Mnemonic = words,
+        DaemonAddress = "http://127.0.0.1:38081",
+        EphemeralWalletPassword = "ABCDEF",
+        WipeOtherSlotOnUnlock = wipe,
+    };
+}

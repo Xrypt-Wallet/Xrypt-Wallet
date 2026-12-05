@@ -68,7 +68,7 @@ public static class ScanCache
     public static void Delete(string vaultPath)
     {
         string path = PathFor(vaultPath);
-        AtomicReplace.DiscardPrevious(path); // clears a version an interrupted write left beside it
+        AtomicReplace.DiscardPrevious(path, requireDurable: false); // clears a version an interrupted write left beside it; the cache is going away, so no flush is waited for
         if (File.Exists(path))
         {
             SecureDelete.File(path);

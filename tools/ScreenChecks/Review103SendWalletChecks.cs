@@ -35,6 +35,7 @@ internal static partial class Program
         CheckReserveProofSaysWhatItShows();
         CheckRestoreHeightRaiseWaits();
         CheckBackupWriteFailureIsReported();
+        CheckBackupNotPrivateIsReported();
         CheckRemoveCountsWhatGoes();
         CheckShownPasswordDragSelectionIsCollapsed();
         CheckShownPasswordMaskedAfterMenu();
@@ -538,6 +539,20 @@ internal static partial class Program
         Expect(reported,
             "Backup write failure ok: a backup file that cannot be written is reported and the seed stays on screen.",
             $"Backup write failure: threw={threw}, error='{vm.Error}', counted as saved={vm.RealBackedUp}");
+    }
+
+    /// <summary>1.0.4: a seed backup refused because other accounts could have read the file there says so, apart from a
+    /// full or unplugged drive, and keeps the seed on screen; the file does not count as saved.</summary>
+    private static void CheckBackupNotPrivateIsReported()
+    {
+        var vm = new CreateWalletViewModel { RealMnemonic = CreateWords, RealSeedGenerated = true };
+        vm.SaveBackupHandler = (_, _) => throw new Xrypt.Engine.Files.NotPrivateException();
+        Run(vm.DownloadRealBackupCommand.ExecuteAsync(null));
+
+        bool reported = vm.Error == CreateWalletViewModel.BackupNotPrivateText && !vm.RealBackedUp && vm.RealMnemonic == CreateWords;
+        Expect(reported,
+            "Backup not private ok: a seed backup that other accounts could read is refused, said so, and the seed stays on screen.",
+            $"Backup not private: error='{vm.Error}', counted as saved={vm.RealBackedUp}");
     }
 
     /// <summary>S3-08: the Remove section says how many payment proof keys go with the wallet, and how many payments still

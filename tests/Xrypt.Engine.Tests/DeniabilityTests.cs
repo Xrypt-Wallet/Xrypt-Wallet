@@ -359,6 +359,7 @@ public class DeniabilityTests : IDisposable
     public void UnwrittenDuressUnlockRetriesWipeNextTime()
     {
         CreateVault(withDecoy: true, decoyWipes: true);
+        byte[] before = File.ReadAllBytes(_path);
         VaultStore mgr = VaultStore.Load(_path);
         string blocker = _path + ".tmp";
         Directory.CreateDirectory(blocker);
@@ -375,10 +376,12 @@ public class DeniabilityTests : IDisposable
             }
         }
 
-        // Nothing could be written at the first unlock, and the next unlock on the same store still wipes.
+        // Nothing could be written at the first unlock, yet the wipe holds for the rest of the run, also in a store
+        // loaded later, and the next unlock on the same store writes it.
+        Assert.Equal(before, File.ReadAllBytes(_path));
         using (var mp = Pw("main-password-123"))
         {
-            Assert.NotNull(VaultStore.Load(_path).Unlock(mp));
+            Assert.Null(VaultStore.Load(_path).Unlock(mp));
         }
 
         using (var dp = Pw("duress-password-456"))

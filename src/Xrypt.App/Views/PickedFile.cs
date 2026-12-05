@@ -6,11 +6,12 @@ using Xrypt.Engine.Files;
 namespace Xrypt.App.Views;
 
 /// <summary>Writes text to a file the user chose in a save dialog, readable only by the owner (0600) where
-/// possible.</summary>
+/// possible. A seed backup is written only where that is established.</summary>
 internal static class PickedFile
 {
     /// <summary>Saves a seed backup (.txt) where the user chooses, from the window of <paramref name="owner"/>.
-    /// Returns false when the dialog was canceled or there is no window.</summary>
+    /// Returns false when the dialog was canceled or there is no window. Throws <see cref="NotPrivateException"/>,
+    /// with nothing written, when other accounts could read the file there.</summary>
     public static async Task<bool> SaveSeedBackupAsync(Avalonia.Visual owner, string contents, string suggestedName)
     {
         if (Avalonia.Controls.TopLevel.GetTopLevel(owner) is not { } top)
@@ -33,7 +34,14 @@ internal static class PickedFile
             return false;
         }
 
-        await WriteTextAsync(file, contents);
+        // The recovery words are written only through a local path, where the app sets the file's permissions itself
+        // and reads them back. A file the dialog hands over only as a stream gets whatever the system gives it.
+        if (file.TryGetLocalPath() is not { } path)
+        {
+            throw new NotPrivateException();
+        }
+
+        await Task.Run(() => RestrictedFiles.WriteAllTextPrivate(path, contents));
         return true;
     }
 
@@ -41,7 +49,7 @@ internal static class PickedFile
     {
         // With a local path the app creates the file with mode 0600 itself. The dialog stream
         // follows the umask, commonly 0644 and readable by every account on the machine, which is
-        // wrong for a plaintext seed backup and unnecessary for a transaction history.
+        // unnecessary for a transaction history.
         if (file.TryGetLocalPath() is { } path)
         {
             await Task.Run(() => RestrictedFiles.WriteAllText(path, contents));

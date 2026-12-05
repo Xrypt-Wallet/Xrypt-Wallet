@@ -25,10 +25,19 @@ public static class InstanceLock
     /// true otherwise, with <paramref name="held"/> the open file to keep until exit, or null when the file could not
     /// be created at all (a folder this account cannot write), in which case nothing is locked.
     /// </summary>
-    public static bool TryTake(string dataDirectory, out FileStream? held)
+    public static bool TryTake(string dataDirectory, out FileStream? held) => TryTake(dataDirectory, out held, out _);
+
+    /// <inheritdoc cref="TryTake(string, out FileStream?)"/>
+    /// <param name="dataDirectory">The data folder.</param>
+    /// <param name="held">The open lock file to keep until exit, or null.</param>
+    /// <param name="isLockFileRefused">Set when false is returned because the lock file itself cannot be opened
+    /// (another account's file, an access list of its own) while the folder can be written. Running unlocked there
+    /// would let two copies write the same vault, so the lock counts as held; the caller says why.</param>
+    public static bool TryTake(string dataDirectory, out FileStream? held, out bool isLockFileRefused)
     {
         ArgumentException.ThrowIfNullOrEmpty(dataDirectory);
         string path = Path.Combine(dataDirectory, FileName);
+        isLockFileRefused = false;
         for (int attempt = 1; ; attempt++)
         {
             try
@@ -36,10 +45,19 @@ public static class InstanceLock
                 held = RestrictedFiles.OpenWrite(path, FileMode.OpenOrCreate);
                 return true;
             }
+            catch (UnauthorizedAccessException) when (attempt < Attempts && ClearReadOnly(path))
+            {
+                // A read-only lock file (left by a restore or a sync tool) was made writable, and the open is tried again.
+            }
             catch (UnauthorizedAccessException)
             {
                 held = null;
-                return true;
+
+                // A folder this account cannot write holds no vault that this copy could change, so nothing needs a lock.
+                // A folder it can write, with a lock file it cannot open, counts as held: running there unlocked would
+                // let two copies write the same vault.
+                isLockFileRefused = CanWrite(dataDirectory);
+                return !isLockFileRefused;
             }
             catch (IOException) when (attempt < Attempts)
             {
@@ -51,6 +69,59 @@ public static class InstanceLock
                 return false; // held by another copy, or a file that cannot be opened, which is treated the same
             }
         }
+    }
+
+    /// <summary>Clears the read-only attribute of an existing lock file and returns whether there was one to clear.</summary>
+    private static bool ClearReadOnly(string path)
+    {
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            if (!attributes.HasFlag(FileAttributes.ReadOnly) || attributes.HasFlag(FileAttributes.Directory))
+            {
+                return false;
+            }
+
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns whether this account can create a file in <paramref name="directory"/>, by creating and
+    /// deleting an empty one. Only a refused access counts as no: any other failure leaves the folder possibly
+    /// writable, so the lock still counts as held.</summary>
+    private static bool CanWrite(string directory)
+    {
+        string probe = Path.Combine(directory, ".instance-probe-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (RestrictedFiles.OpenWrite(probe, FileMode.CreateNew))
+            {
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (Exception)
+        {
+            return true; // any other failure leaves the folder possibly writable, so the lock stays required
+        }
+
+        try
+        {
+            File.Delete(probe);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An empty file left behind holds nothing.
+        }
+
+        return true;
     }
 
     /// <summary>Returns true when a process holds the lock for <paramref name="dataDirectory"/>. The check opens the

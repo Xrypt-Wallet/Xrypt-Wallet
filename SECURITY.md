@@ -174,6 +174,14 @@ before, so a second restore in the same second, or one after a restore that was 
 copy already kept. The wipe overwrites every one of them except a name that is the live vault itself, which
 a cut-short restore can leave behind. That name is only removed.
 
+A wipe that cannot be written at once (another program holds the vault, or the disk is full) still holds in the
+running program: every later password test, also after a lock, treats the destroyed profile's password as wrong,
+every later save writes the wipe again, and the program writes it as it closes. A kept copy that another program
+holds open during the wipe (a backup tool reading it) is overwritten once it is free, at the next unlock attempt or
+save, or as the program closes; a copy that a later restore keeps is left alone. Nothing about a pending wipe is
+written to disk, since that would show a duress unlock, so a program killed before the wipe is written leaves the
+vault as it was.
+
 If the real seed is not backed up elsewhere, the funds are gone. This is a feature and also a hazard. Never
 use the duress password yourself.
 
@@ -195,7 +203,9 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   read-only media, a full disk) the unlock still succeeds and writes nothing, which differs from an unlock
   of the other profile on the same computer. The file's modification time, a short-lived `wallets.dat.tmp`,
   `wallets.dat.prev` (the version replaced, overwritten before it is deleted when that is its only name, and
-  only removed when the vault is hard-linked elsewhere), backup and sync-client activity, and file-system
+  only removed when the vault is hard-linked elsewhere; on Linux and macOS it stays until a later save when the
+  folder could not be flushed, since overwriting it before the save is on disk could cost both versions, and a
+  write that carries a duress wipe removes it at once), backup and sync-client activity, and file-system
   journals show that an unlock happened, never with which password. A duress unlock also shreds the
   `wallets.dat.replaced-*` copies. A copy of the vault taken before and after an unlock still shows which slot
   changed, which is the opened one.
@@ -558,9 +568,25 @@ While the program runs it holds `instance.lock`, an empty file in the data folde
 copy started for the same account (from another terminal or session, or with `setsid`) hands over to the first
 instead of running beside it. Two copies on one profile would each write their own over the other's, and a payment
 record lost that way cannot be computed again. An open wallet also refuses to save over its slot when anything else
-wrote that slot since, and says so.
+wrote that slot since, and says so. A lock file that cannot be opened in a data folder that can be written (it
+belongs to another account, or has an access list of its own) counts as held: the program says so and does not
+start (exit code 5), since running without the lock could let two copies write the same vault. A data folder this
+account cannot write at all holds nothing the program could change, so it starts there without a lock.
 
-A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk.
+A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk. The program writes
+it only where no other ordinary account on the computer can read it (an administrator or root always can): a file
+that another account owns, or whose permissions cannot be made yours alone, is refused with a message and keeps
+what it held. A file system that keeps no permissions at all, which is how a USB drive formatted FAT or exFAT shows
+in the system's mount list, is accepted as it is, and a backup there is as private as the drive while it is plugged
+in. A network share, or a mount that gives every file the same mode, is refused, and so is a file system whose type
+cannot be read.
+
+A vault export is never written over the vault, under any of its names, or into the folder that holds it, where it
+would be one copy reported as two. It is written in full and flushed under a temporary name beside the place you
+chose, and only then takes that name, so an earlier backup there is replaced only by a complete one, and then
+overwritten. The earlier backup waits under the chosen name plus `.prev` while that happens. A file that already has
+that name is never touched: the export stops and says so. On Linux and macOS, when the folder cannot be flushed, the
+earlier backup stays under that name until the same name is exported again.
 
 Other traces that show the program was used, none of them secret:
 
@@ -608,9 +634,9 @@ The data folder is `0700`, and everything the program writes in it (vault, setti
 is `0600`, whatever the umask. A folder above it that the program has to create inside your home folder (a
 missing `~/.config` on a new account) is `0700` too, so another account cannot swap the data folder through it. An existing data folder is tightened at startup. A link is never followed to
 change a mode, so a data folder that is a link to a folder of your own keeps the mode you gave that folder.
-Vault exports, seed backups and history exports are also written `0600` when the save dialog returns a local
-path. Without this, a umask of `022` (the common default) would leave the vault and any seed backup readable
-by every account on the computer. On Windows the per-user profile access lists on `%APPDATA%` give the same
+Vault exports and history exports are also written `0600` when the save dialog returns a local path, and a seed
+backup is written only through a local path, set to `0600` and read back. Without this, a umask of `022` (the
+common default) would leave the vault and any seed backup readable by every account on the computer. On Windows the per-user profile access lists on `%APPDATA%` give the same
 protection, and the program changes nothing there.
 
 ### Secure deletion on SSDs

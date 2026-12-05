@@ -397,13 +397,13 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         }
 
         string content = CreateWalletViewModel.BackupText(_mnemonic, _generatedHeight, Network, needsPassphrase: NewPassphrase.Length > 0);
-        bool? saved = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, content);
-        if (saved is null)
+        (bool saved, string? problem) = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, content);
+        if (problem is not null)
         {
             Error = string.Empty; // shows a closed callout again when the same text returns
-            Error = CreateWalletViewModel.BackupNotSavedText;
+            Error = problem;
         }
-        else if (saved.Value)
+        else if (saved)
         {
             SeedBackedUp = true;
             BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";

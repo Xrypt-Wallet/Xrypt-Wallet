@@ -506,15 +506,17 @@ public sealed class MultiWalletVaultTests : IDisposable
     public void UnwrittenDuressWipeIsAppliedByNextWrite()
     {
         CreateVault(withDecoy: true, decoyWipes: true);
+        byte[] before = File.ReadAllBytes(_path);
 
         // The write at the duress unlock fails because something occupies the temporary file name.
         string blocker = _path + ".tmp";
         Directory.CreateDirectory(blocker);
         using (OpenVault s = Open(DuressPw))
         {
+            Assert.Equal(before, File.ReadAllBytes(_path)); // nothing has been written yet
             using (var mp = Pw(MainPw))
             {
-                Assert.NotNull(VaultStore.Load(_path).Unlock(mp)); // nothing has been written yet
+                Assert.Null(VaultStore.Load(_path).Unlock(mp)); // yet the wipe holds for the rest of the run
             }
 
             Directory.Delete(blocker);

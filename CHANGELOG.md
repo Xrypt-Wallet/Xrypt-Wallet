@@ -5,6 +5,27 @@ release notes.
 
 ## Unreleased
 
+Still a beta and unaudited. This release fixes six findings of another code review of 1.0.3, and adds three
+themes.
+
+### Fixed
+- A seed backup file is written only where no other ordinary account on the computer can read it. A file that
+  another account owns, or whose permissions cannot be made yours alone, is refused with a message and keeps what it
+  held. A file system that keeps no permissions at all, such as a USB drive formatted FAT or exFAT, is accepted as
+  before. A network share or a mount that gives every file the same mode is refused.
+- A duress wipe that could not be written at once (the vault held by antivirus or backup software, or a full disk)
+  now holds for the rest of the run: every later password test, also after a lock, treats the wiped profile's
+  password as wrong, and the wipe is written at the next save or as the program closes.
+- A vault copy kept by Restore that another program held open during a duress wipe is removed once it is free, at
+  the next unlock attempt or save, or as the program closes. A copy that a later restore keeps is left alone.
+- A vault export can no longer be saved over the vault itself, a second name of it, or into the folder that holds
+  it. An earlier backup at the chosen place is replaced only once the new copy is complete and on disk, and a file
+  that already has the name the earlier backup waits under (the chosen name plus `.prev`) is never touched.
+- On Linux and macOS, the version of the vault that a save replaces is overwritten only after the folder flush that
+  makes the save durable has succeeded, so a failed flush cannot cost both versions.
+- When the lock file in the data folder cannot be opened although the folder can be written, the program no longer
+  runs without the lock, where a second copy could write the same vault. It says what to do and exits.
+
 ### Added
 - Three more themes in Settings, Appearance, each the same for every password like the others:
   - Dreamland, the dark theme on a twilight ground in purple and blue with white text. A little sunset pink and peach
@@ -13,6 +34,10 @@ release notes.
     white, and warnings are burnt orange so they stay apart from the gold.
   - Sinister, the dark theme on a black ground in gold, with warnings in orange and danger in red.
 - In these three themes, checked radio buttons, check boxes and switches take the theme's own accent.
+
+### Known limitation
+- The certificate of an `https://` node is still not checked on the wallet's own connection, as SECURITY.md says
+  under "Encryption to the node", and pinning it is not offered yet. An `.onion` node, or your own, avoids this.
 
 ## 1.0.3
 

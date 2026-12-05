@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Xrypt.App.Controls;
+using Xrypt.Engine.Files;
 using Xrypt.Engine.Memory;
 using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
@@ -690,13 +691,13 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         }
 
         string content = BackupText(RealMnemonic, _generatedRestoreHeight, Network, needsPassphrase: RealPassphrase.Length > 0);
-        bool? saved = await SaveBackupFileAsync(SaveBackupHandler, content);
-        if (saved is null)
+        (bool saved, string? problem) = await SaveBackupFileAsync(SaveBackupHandler, content);
+        if (problem is not null)
         {
             Error = string.Empty; // shows a closed callout again when the same text returns
-            Error = BackupNotSavedText;
+            Error = problem;
         }
-        else if (saved.Value)
+        else if (saved)
         {
             RealBackedUp = true;
             BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";
@@ -716,10 +717,10 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         // suggested file name follows the same scheme as the real one, because a name must not
         // reveal a decoy.
         string content = BackupText(DuressMnemonic, _duressRestoreHeight, Network);
-        if (await SaveBackupFileAsync(SaveBackupHandler, content) is null)
+        if ((await SaveBackupFileAsync(SaveBackupHandler, content)).Problem is { } problem)
         {
             Error = string.Empty;
-            Error = BackupNotSavedText;
+            Error = problem;
         }
     }
 
@@ -727,18 +728,26 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     internal const string BackupNotSavedText =
         "The backup file could not be saved there. Choose another place: the drive may be full, read-only or unplugged.";
 
+    /// <summary>Said when the backup file was not written because other accounts could have read it there.</summary>
+    internal const string BackupNotPrivateText =
+        "The backup file was not saved: other accounts on this computer could have read it there. Choose another place or file name.";
+
     /// <summary>Saves a seed backup through <paramref name="save"/>. Returns whether it was saved (false when the dialog
-    /// was canceled), or null when writing failed, so the seed stays on screen and another place can be chosen instead
-    /// of the failure ending the program.</summary>
-    internal static async Task<bool?> SaveBackupFileAsync(Func<string, string, Task<bool>> save, string content)
+    /// was canceled) and, when writing failed or was refused, the text that says so, so the seed stays on screen and
+    /// another place can be chosen instead of the failure ending the program.</summary>
+    internal static async Task<(bool Saved, string? Problem)> SaveBackupFileAsync(Func<string, string, Task<bool>> save, string content)
     {
         try
         {
-            return await save(content, SeedBackupFile.SuggestedName(DateTime.Now));
+            return (await save(content, SeedBackupFile.SuggestedName(DateTime.Now)), null);
+        }
+        catch (NotPrivateException)
+        {
+            return (false, BackupNotPrivateText);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            return null;
+            return (false, BackupNotSavedText);
         }
     }
 

@@ -1,7 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Xrypt.Engine.Files;
 
@@ -22,6 +24,13 @@ public static class RestrictedFiles
     /// check and the access-list write.
     /// </summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> PreparedAppendPaths = new(StringComparer.Ordinal);
+
+    /// <summary>Test hook that stands in for the owner lookup of a seed backup on Linux and macOS; null means the
+    /// owner cannot be read.</summary>
+    internal static readonly AsyncLocal<Func<string, uint?>?> UnixOwnerForTesting = new();
+
+    /// <summary>Test hook that makes a seed backup's mode stay as it was, as on a file system that keeps no modes.</summary>
+    internal static readonly AsyncLocal<bool> ModesIgnoredForTesting = new();
 
     /// <summary>Creates <paramref name="path"/> as a 0700 folder or narrows an existing one to 0700. A link to a
     /// folder is left untouched, as everywhere in this class, since a mode set through it would apply to its
@@ -106,6 +115,23 @@ public static class RestrictedFiles
 
     /// <summary>Writes <paramref name="text"/> as UTF-8 without a BOM to an owner-only file.</summary>
     public static void WriteAllText(string path, string text) => WriteAllBytes(path, Encoding.UTF8.GetBytes(text));
+
+    /// <summary>
+    /// Writes <paramref name="text"/> (UTF-8 without a BOM, flushed to the device) for a plaintext seed backup, to a
+    /// file that no other account can read. Unlike <see cref="WriteAllText"/>, nothing is written when that cannot be
+    /// established: a file of another account, or one whose access list or mode cannot be narrowed and read back, is
+    /// refused with <see cref="NotPrivateException"/> and keeps its content. A file system that keeps no permissions
+    /// at all (FAT and exFAT, as on most USB drives) has none to narrow, and a file there is as private as the drive.
+    /// </summary>
+    public static void WriteAllTextPrivate(string path, string text)
+    {
+        RejectLink(path);
+        bool existed = File.Exists(path);
+        using FileStream fs = OperatingSystem.IsWindows() ? OpenPrivateWindows(path, existed) : OpenPrivateUnix(path, existed);
+        fs.SetLength(0);
+        fs.Write(Encoding.UTF8.GetBytes(text));
+        fs.Flush(flushToDisk: true);
+    }
 
     /// <summary>
     /// Appends UTF-8 text. The first append to a path in this run creates or narrows the file and refuses links,
@@ -269,6 +295,224 @@ public static class RestrictedFiles
         }
     }
 
+    /// <summary>
+    /// Opens a seed backup on Windows for <see cref="WriteAllTextPrivate"/>, without truncating it. Changing and
+    /// reading the access list are asked for at the open, so a file whose list this account may not change is refused
+    /// there. On a volume that keeps access lists, an existing file must be owned by this account (or SYSTEM or
+    /// Administrators) and then gets the owner-only list, and the list and the owner are read back and checked. A new
+    /// file is created with that list.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static FileStream OpenPrivateWindows(string path, bool existed)
+    {
+        FileStream fs = FileSystemAclExtensions.Create(
+            new FileInfo(path),
+            existed ? FileMode.Open : FileMode.CreateNew,
+            FileSystemRights.Write | FileSystemRights.ReadPermissions | FileSystemRights.ChangePermissions | FileSystemRights.Synchronize,
+            FileShare.None,
+            4096,
+            FileOptions.None,
+            OwnerOnlyFileSecurity());
+        try
+        {
+            if (KeepsAccessLists(fs.SafeFileHandle) && !MadeOwnerOnly(fs, existed))
+            {
+                throw new NotPrivateException();
+            }
+
+            return fs;
+        }
+        catch
+        {
+            DiscardOpened(fs, path, existed);
+            throw;
+        }
+    }
+
+    /// <summary>Gives an open seed backup the owner-only list where it existed before, and returns whether its list and
+    /// owner now let no other account in. Another account's file is refused before its list is changed.</summary>
+    [SupportedOSPlatform("windows")]
+    private static bool MadeOwnerOnly(FileStream fs, bool existed)
+    {
+        try
+        {
+            HashSet<SecurityIdentifier> allowed = OwnerOnlySids();
+            if (existed)
+            {
+                if (fs.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner || !allowed.Contains(owner))
+                {
+                    return false; // its owner could always give itself access again
+                }
+
+                fs.SetAccessControl(OwnerOnlyFileSecurity());
+            }
+
+            return IsOwnerOnly(fs.GetAccessControl(), allowed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns whether <paramref name="security"/> lets in no one outside <paramref name="allowed"/>: a protected
+    /// list (nothing inherited) whose every allow entry names one of them, with one of them as owner.</summary>
+    [SupportedOSPlatform("windows")]
+    private static bool IsOwnerOnly(FileSecurity security, HashSet<SecurityIdentifier> allowed)
+    {
+        if (!security.AreAccessRulesProtected
+            || security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner
+            || !allowed.Contains(owner))
+        {
+            return false;
+        }
+
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType == AccessControlType.Allow
+                && (rule.IdentityReference is not SecurityIdentifier sid || !allowed.Contains(sid)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Returns the accounts that <see cref="OwnerOnlyFileSecurity"/> lets in: this account, SYSTEM and
+    /// Administrators.</summary>
+    [SupportedOSPlatform("windows")]
+    private static HashSet<SecurityIdentifier> OwnerOnlySids()
+    {
+        var allowed = new HashSet<SecurityIdentifier>
+        {
+            new(WellKnownSidType.LocalSystemSid, null),
+            new(WellKnownSidType.BuiltinAdministratorsSid, null),
+        };
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        if (identity.User is not null)
+        {
+            allowed.Add(identity.User);
+        }
+
+        return allowed;
+    }
+
+    /// <summary>Returns whether the volume of <paramref name="file"/> keeps and enforces access lists (NTFS and ReFS do,
+    /// FAT and exFAT do not). A volume that does not answer counts as keeping them, so the list is still checked.</summary>
+    [SupportedOSPlatform("windows")]
+    private static bool KeepsAccessLists(SafeFileHandle file) =>
+        !GetVolumeInformationByHandleW(file, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint flags, IntPtr.Zero, 0)
+        || (flags & FilePersistentAcls) != 0;
+
+    /// <summary>FILE_PERSISTENT_ACLS from winnt.h: the volume preserves and enforces access lists.</summary>
+    private const uint FilePersistentAcls = 0x0000_0008;
+
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeInformationByHandleW(
+        SafeFileHandle file,
+        IntPtr volumeName,
+        uint volumeNameSize,
+        IntPtr serialNumber,
+        IntPtr maximumComponentLength,
+        out uint fileSystemFlags,
+        IntPtr fileSystemName,
+        uint fileSystemNameSize);
+
+    /// <summary>
+    /// Opens a seed backup on Linux and macOS for <see cref="WriteAllTextPrivate"/>, without truncating it, and narrows
+    /// it to 0600 through the open handle. A file whose mode does not come out as 0600 is accepted only when this
+    /// account owns it, as on a file system that keeps no modes (FAT and exFAT, mounted for this account). A file of
+    /// another account is refused, since its owner could change the mode back whatever it is set to here.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    private static FileStream OpenPrivateUnix(string path, bool existed)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = existed ? FileMode.Open : FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+        };
+        if (!existed)
+        {
+            options.UnixCreateMode = OwnerFile;
+        }
+
+        var fs = new FileStream(path, options);
+        try
+        {
+            if (new FileInfo(path).LinkTarget is not null)
+            {
+                throw new IOException($"Writing through a symbolic link is not allowed ({path}).");
+            }
+
+            // A chmod that worked proves that this account owns the file, except for root, which can narrow anyone's file
+            // and leave its owner with access. Where the mode did not stick, the file must be this account's and lie on a
+            // file system that keeps no modes at all (a USB drive formatted FAT or exFAT), not on one that only ignored
+            // this call (a network share, or a mount whose umask leaves every file readable).
+            bool narrowed = NarrowedToOwner(fs.SafeFileHandle);
+            if ((!narrowed || Rpc.SessionSweeper.EffectiveUid() == 0)
+                && (UnixOwner(path) != Rpc.SessionSweeper.EffectiveUid() || (!narrowed && !ModelessFileSystem.Holds(path))))
+            {
+                throw new NotPrivateException();
+            }
+
+            return fs;
+        }
+        catch
+        {
+            DiscardOpened(fs, path, existed);
+            throw;
+        }
+    }
+
+    /// <summary>Sets 0600 on the open file and returns whether its mode reads back without group or other bits. Fails
+    /// on a file of another account, and on a file system without modes.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static bool NarrowedToOwner(SafeFileHandle file)
+    {
+        if (ModesIgnoredForTesting.Value)
+        {
+            return false;
+        }
+
+        try
+        {
+            File.SetUnixFileMode(file, OwnerFile);
+            return (File.GetUnixFileMode(file) & ~OwnerDirectory) == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns the owner uid of <paramref name="path"/>, or null when it cannot be read.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static uint? UnixOwner(string path) =>
+        UnixOwnerForTesting.Value is { } stand ? stand(path) : Rpc.SessionSweeper.OwnerUidOf(path);
+
+    /// <summary>Closes a seed backup that is refused, and removes it when this call created it (it is still empty).</summary>
+    private static void DiscardOpened(FileStream fs, string path, bool existed)
+    {
+        fs.Dispose();
+        if (existed)
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An empty file left behind holds nothing.
+        }
+    }
+
     [SupportedOSPlatform("windows")]
     private static FileSecurity OwnerOnlyFileSecurity()
     {
@@ -290,5 +534,15 @@ public static class RestrictedFiles
             FileSystemRights.FullControl,
             AccessControlType.Allow));
         return security;
+    }
+}
+
+/// <summary>Thrown by <see cref="RestrictedFiles.WriteAllTextPrivate"/> when the file could not be made readable by this
+/// account alone. Nothing was written to it.</summary>
+public sealed class NotPrivateException : IOException
+{
+    public NotPrivateException()
+        : base("Other accounts on this computer could read that file, so nothing was written to it.")
+    {
     }
 }

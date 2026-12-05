@@ -39,6 +39,13 @@ internal static class AtomicReplace
     /// <summary>Test hook called with the folder and the outcome each time a folder is synced (Unix).</summary>
     internal static readonly AsyncLocal<Action<string, bool>?> FolderSyncedForTesting = new();
 
+    /// <summary>Test hook that makes every folder flush report failure (Unix), as a file system that refuses it would.</summary>
+    internal static readonly AsyncLocal<bool> FailFolderSyncForTesting = new();
+
+    /// <summary>Test hook: true for a kept copy that another program holds open, which <see cref="ShredReplacedCopy"/>
+    /// then leaves as it is.</summary>
+    internal static readonly AsyncLocal<Func<string, bool>?> CopyHeldForTesting = new();
+
     /// <summary>
     /// Moves the complete, flushed <paramref name="written"/> into place at <paramref name="path"/> and then
     /// overwrites the version it displaced. If the swap breaks after the old version was already moved aside,
@@ -74,8 +81,14 @@ internal static class AtomicReplace
 
         // The rename is made durable before the displaced version is overwritten. Otherwise a power cut could leave
         // the overwrite on disk but not the rename: the name would then point at noise, and the new version would
-        // exist only under its temporary name.
-        SyncFolder(path);
+        // exist only under its temporary name. When the flush fails (Linux and macOS report it; Windows has no such
+        // call), the displaced version is kept, because overwriting it then could cost both versions. A later write,
+        // once its flush succeeds, or a duress wipe removes it.
+        if (!IsFolderDurable(path))
+        {
+            return;
+        }
+
         if (hasPrevious)
         {
             ShredPrevious(previous);
@@ -85,6 +98,11 @@ internal static class AtomicReplace
             DiscardPrevious(path); // clears a leftover from a time the name was free (ReplaceFile error 1177)
         }
     }
+
+    /// <summary>Returns whether a rename in the folder of <paramref name="path"/> can be relied on to survive a power
+    /// cut: the folder flush succeeded, or the system is Windows, which has no folder flush and journals the
+    /// rename.</summary>
+    private static bool IsFolderDurable(string path) => SyncFolder(path) || OperatingSystem.IsWindows();
 
     /// <summary>
     /// Destroys the displaced version at <paramref name="previous"/>. When that name is the only one, the file is
@@ -132,6 +150,11 @@ internal static class AtomicReplace
     {
         try
         {
+            if (CopyHeldForTesting.Value?.Invoke(copy) == true)
+            {
+                return;
+            }
+
             if (SecureDelete.IsLink(new FileInfo(copy)))
             {
                 File.Delete(copy);
@@ -173,7 +196,10 @@ internal static class AtomicReplace
     /// An earlier version is overwritten (subject to the name check in <see cref="ShredPrevious"/>); a second
     /// name of the live file, or a file with the same bytes, is only unlinked. Failures are swallowed.
     /// </summary>
-    public static void DiscardPrevious(string path)
+    /// <param name="path">The live file.</param>
+    /// <param name="requireDurable">Whether an earlier version is overwritten only after the folder flush succeeds
+    /// (see <see cref="Replace"/>). A duress wipe passes false: there the earlier version holds the wiped profile.</param>
+    public static void DiscardPrevious(string path, bool requireDurable = true)
     {
         string previous = PreviousPath(path);
         try
@@ -194,6 +220,13 @@ internal static class AtomicReplace
             if (File.Exists(path) && SameContent(previous, path))
             {
                 File.Delete(previous);
+                return;
+            }
+
+            // A live file whose rename may not have reached the disk yet could still come back as this earlier version
+            // after a power cut, so it is kept until the folder flush succeeds.
+            if (requireDurable && !IsFolderDurable(path))
+            {
                 return;
             }
 
@@ -263,6 +296,7 @@ internal static class AtomicReplace
             }
         }
 
+        isSynced &= !FailFolderSyncForTesting.Value;
         FolderSyncedForTesting.Value?.Invoke(folder, isSynced);
         return isSynced;
     }
@@ -303,8 +337,11 @@ internal static class AtomicReplace
                     try
                     {
                         File.Move(written, path);
-                        SyncFolder(path);
-                        ShredPrevious(previous);
+                        if (IsFolderDurable(path))
+                        {
+                            ShredPrevious(previous); // kept otherwise, as in Replace
+                        }
+
                         return true;
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

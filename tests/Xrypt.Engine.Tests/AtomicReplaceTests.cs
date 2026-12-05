@@ -383,7 +383,11 @@ public class AtomicReplaceTests : IDisposable
         Assert.False(File.Exists(kept));
         Assert.Equal(before, File.ReadAllBytes(VaultPath));
         using var again = Pw("main-password-123");
-        Assert.NotNull(VaultStore.Load(VaultPath).Unlock(again)); // the vault still opens because the wipe stayed pending
+        Assert.Null(VaultStore.Load(VaultPath).Unlock(again)); // the unwritten wipe holds for the rest of the run
+
+        // A new process knows nothing of the pending wipe, and the vault file itself was never damaged.
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        Assert.NotNull(VaultStore.Load(VaultPath).Unlock(again));
     }
 
     [Fact]

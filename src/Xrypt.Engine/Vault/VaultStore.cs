@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Xrypt.Engine.Files;
 using Xrypt.Engine.Memory;
@@ -33,21 +34,45 @@ public sealed class VaultStore
 
     private const string ReplacedSuffix = ".replaced-";
 
+    /// <summary>
+    /// The wipes that a duress unlock made in memory but could not write yet (antivirus or backup software holding
+    /// the file, a full disk), per vault file. Every later write of that vault wipes the slot again until one
+    /// succeeds, since a session saving its own slot from the file on disk would otherwise restore the wiped profile,
+    /// and every password test treats the slot as wiped, so the password of the wiped profile opens nothing.
+    ///
+    /// They are kept for the life of the process rather than per store, because the app loads a new store for every
+    /// unlock attempt and every Settings check: a store loaded after a lock must still refuse the wiped password. Each
+    /// names its slot and the salt that slot had, so it never touches a slot already overwritten or a different vault
+    /// restored under the same name. Nothing about them is written to disk, since a mark there would tell an examiner
+    /// that a duress unlock happened; <see cref="FinishPendingDuressWork"/> writes them as the app exits, and one still
+    /// pending when the process is killed is lost.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, PendingWipe> PendingWipes = new(PathKeys);
+
+    /// <summary>The earlier versions of a vault file (kept copies, <c>&lt;vault&gt;.replaced-*</c>, and the displaced
+    /// version) that a duress wipe could not remove yet, because another program held one open. Only those are tried
+    /// again, at every later unlock attempt and write of that vault and as the app exits, so a copy that a later
+    /// restore keeps is left alone. The lifetime and the reason are those of <see cref="PendingWipes"/>.</summary>
+    private static readonly ConcurrentDictionary<string, LeftCopies> PendingShreds = new(PathKeys);
+
     private readonly string _path;
     private readonly object _sync = new();
     private VaultImage _image;
-
-    /// <summary>The slot that a duress unlock wiped in memory but could not yet write, for example because antivirus
-    /// or backup software held the file. Every later write of the vault wipes it again until one succeeds, since a
-    /// session saving its own slot from the file on disk would otherwise restore the wiped profile without its
-    /// wipe flag.</summary>
-    private int? _pendingWipe;
 
     private VaultStore(string path, VaultImage image)
     {
         _path = path;
         _image = image;
     }
+
+    /// <summary>Compares vault paths the way the file system does: Linux is case-sensitive, Windows and macOS are not.</summary>
+    private static StringComparer PathKeys => OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>Gets the key of this vault in the pending-work registries.</summary>
+    private string Key => Path.GetFullPath(_path);
+
+    /// <summary>Gets the slot a pending wipe will destroy, or null when none is pending.</summary>
+    private int? PendingWipeSlot => PendingWipes.TryGetValue(Key, out PendingWipe? pending) ? pending.Slot : null;
 
     /// <summary>Gets the path of the vault file, next to which the sync cache lives.</summary>
     internal string FilePath => _path;
@@ -317,15 +342,19 @@ public sealed class VaultStore
                 // wallets.cache goes with the rekey below, which rewrites that file for every password change.
                 if (match.Wiped)
                 {
-                    _pendingWipe = OtherSlot(match.Slot.SlotIndex);
-                    ShredSiblingCopies();
+                    ArmPendingWipe(match);
+                    ShredSiblingCopies(_path);
                 }
 
                 RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
                 using PinnedSecret newKey = SealUnderNewPassword(candidate, match.Slot.SlotIndex, newPassword, match.Profile);
                 Persist(candidate);
                 _image = candidate;
-                _pendingWipe = null;
+                SettlePendingWipe(candidate);
+                if (match.Wiped)
+                {
+                    ShredSiblingCopies(_path); // the version this write displaced still holds the profile the wipe destroyed
+                }
 
                 // The slot now has a new key, so what Keep sync progress stored for this profile is sealed again under
                 // it, as an open session's password change does; otherwise every wallet would rescan once without
@@ -344,7 +373,15 @@ public sealed class VaultStore
         ArgumentNullException.ThrowIfNull(password);
         lock (_sync)
         {
-            using OpenedSlot? opened = _image.TryOpen(password);
+            // A wipe that could not be written yet still holds here: the wiped profile's password checks as wrong.
+            VaultImage image = _image;
+            if (PendingWipeSlot is not null)
+            {
+                image = _image.Copy();
+                ApplyPendingWipe(image);
+            }
+
+            using OpenedSlot? opened = image.TryOpen(password);
             return opened is not null;
         }
     }
@@ -370,7 +407,7 @@ public sealed class VaultStore
     {
         lock (_sync)
         {
-            VaultImage current = CurrentImageForWrite(slotIndex, salt);
+            VaultImage current = CurrentImageForWrite(slotIndex, salt, out bool appliedPendingWipe);
             if (payload.Length > VaultImage.MaxPayloadBytes)
             {
                 throw new VaultFullException();
@@ -379,7 +416,8 @@ public sealed class VaultStore
             current.SealSlot(slotIndex, key, salt, payload);
             Persist(current);
             _image = current;
-            _pendingWipe = null;
+            SettlePendingWipe(current);
+            AfterWrite(appliedPendingWipe);
         }
     }
 
@@ -391,11 +429,7 @@ public sealed class VaultStore
         lock (_sync)
         {
             VaultImage copy = _image.Copy();
-            if (_pendingWipe is int wipe)
-            {
-                copy.FillRandom(wipe);
-            }
-
+            ApplyPendingWipe(copy);
             return copy;
         }
     }
@@ -411,7 +445,7 @@ public sealed class VaultStore
     {
         lock (_sync)
         {
-            VaultImage current = CurrentImageForWrite(slotIndex, sessionSalt);
+            VaultImage current = CurrentImageForWrite(slotIndex, sessionSalt, out bool appliedPendingWipe);
             using PinnedSecret? written = payload is null ? WrittenPayload(current, slotIndex, sessionKey) : null;
             ReadOnlySpan<byte> content = payload is not null ? payload : written!.Span;
             if (content.Length > VaultImage.MaxPayloadBytes)
@@ -422,7 +456,8 @@ public sealed class VaultStore
             current.SealSlot(slotIndex, newKey, newSalt, content);
             Persist(current);
             _image = current;
-            _pendingWipe = null;
+            SettlePendingWipe(current);
+            AfterWrite(appliedPendingWipe);
         }
     }
 
@@ -558,7 +593,7 @@ public sealed class VaultStore
             }
 
             File.Move(tmp, _path, overwrite: false);
-            AtomicReplace.DiscardPrevious(_path); // clears an earlier vault's leftover from an interrupted write, as a replace would
+            AtomicReplace.DiscardPrevious(_path, requireDurable: false); // clears an earlier vault's leftover from an interrupted write; nothing newer than it is lost
         }
         catch (IOException) when (IsNameTaken(_path))
         {
@@ -578,6 +613,7 @@ public sealed class VaultStore
     {
         lock (_sync)
         {
+            RetryPendingShreds();
             Opened? match = OpenWithPolicy(password, out VaultImage candidate);
             if (match is null)
             {
@@ -586,7 +622,7 @@ public sealed class VaultStore
 
             if (match.Wiped)
             {
-                _pendingWipe = OtherSlot(match.Slot.SlotIndex);
+                ArmPendingWipe(match);
             }
 
             // Every successful unlock rewrites the vault with the opened slot sealed under a new nonce, so a duress
@@ -595,11 +631,11 @@ public sealed class VaultStore
             // read-only media, a full disk) the wallet still opens as usual, because an error here would make a
             // duress unlock look different from a normal one exactly when that matters most. It is not logged for
             // the same reason: a log line stamped at the duress unlock would tell the same story. A wipe that could
-            // not be written stays pending (see _pendingWipe), and _image is left unchanged.
+            // not be written stays pending (see PendingWipes), and _image is left unchanged.
             if (PersistQuietly(candidate))
             {
                 _image = candidate;
-                _pendingWipe = null;
+                SettlePendingWipe(candidate);
             }
 
             if (match.Wiped)
@@ -608,7 +644,7 @@ public sealed class VaultStore
                 // file, so a write now would mark the unlock as a duress one in file times and journals. The part
                 // is unreadable already (its keys came from the slot just destroyed), and the session drops it at its
                 // next write of the cache (see OpenVault).
-                ShredSiblingCopies();
+                ShredSiblingCopies(_path);
             }
 
             return match;
@@ -627,7 +663,7 @@ public sealed class VaultStore
     /// with the same key and salt, and writing this session's profile over it would silently drop that session's
     /// changes, a payment record among them.
     /// </summary>
-    private VaultImage CurrentImageForWrite(int ownSlot, ReadOnlySpan<byte> ownSalt)
+    private VaultImage CurrentImageForWrite(int ownSlot, ReadOnlySpan<byte> ownSalt, out bool appliedPendingWipe)
     {
         VaultImage current = _image; // if the file was deleted under an open session, the copy in memory is written back
         if (File.Exists(_path))
@@ -648,12 +684,23 @@ public sealed class VaultStore
             }
         }
 
-        if (_pendingWipe is int wipe)
-        {
-            current.FillRandom(wipe);
-        }
-
+        appliedPendingWipe = ApplyPendingWipe(current);
         return current;
+    }
+
+    /// <summary>Finishes a write of the vault. When the write carried a pending wipe, the version it displaced still holds
+    /// the profile that was wiped, so the earlier versions are destroyed as after the wipe itself (also when the folder
+    /// could not be flushed); otherwise what an earlier wipe left is tried again.</summary>
+    private void AfterWrite(bool appliedPendingWipe)
+    {
+        if (appliedPendingWipe)
+        {
+            ShredSiblingCopies(_path);
+        }
+        else
+        {
+            RetryPendingShreds();
+        }
     }
 
     private VaultImage LoadCandidate()
@@ -668,7 +715,7 @@ public sealed class VaultStore
             {
                 // The file is briefly unreadable, for instance locked by antivirus or backup software after Load.
                 // The copy in memory is used instead, so a duress unlock still succeeds indistinguishably, while
-                // ChangePassword still arms _pendingWipe, shreds the copies and then fails at Persist.
+                // ChangePassword still arms the pending wipe, shreds the copies and then fails at Persist.
             }
         }
 
@@ -688,6 +735,10 @@ public sealed class VaultStore
     {
         ArgumentNullException.ThrowIfNull(password);
         candidate = LoadCandidate();
+
+        // A wipe that could not be written yet is applied before any password is tried, so the password of the profile
+        // it destroys opens nothing, here or in a store loaded later, just as after a wipe that reached the disk.
+        bool pendingApplied = ApplyPendingWipe(candidate);
         OpenedSlot? slot = candidate.TryOpen(password);
         if (slot is null)
         {
@@ -704,8 +755,16 @@ public sealed class VaultStore
                 profile.WipeOtherSlotOnUnlock = false; // the flag is used up
             }
 
-            bool hasPendingWipe = _pendingWipe is int priorWipe && priorWipe != slot.SlotIndex;
+            // Only a pending wipe that matched this file counts, so a different vault restored under the same name
+            // never loses a slot to it.
+            int? pendingSlot = pendingApplied ? PendingWipeSlot : null;
+            bool hasPendingWipe = pendingSlot is int priorWipe && priorWipe != slot.SlotIndex;
             bool shouldWipe = hasWipeFlag || hasPendingWipe;
+            int wipeSlot = hasWipeFlag ? OtherSlot(slot.SlotIndex) : pendingSlot ?? OtherSlot(slot.SlotIndex);
+
+            // The salt the wiped slot had, so that a wipe that cannot be written now stays tied to that slot (see
+            // PendingWipes). A pending wipe applied above already changed it and keeps the salt it was armed with.
+            byte[]? wipedSalt = hasWipeFlag && !hasPendingWipe ? candidate.SlotSalt(wipeSlot).ToArray() : null;
 
             // The slot is sealed again on every open (new nonce, existing key). A duress unlock has to write the
             // vault for the wipe, so a normal unlock writes it too and both look alike on disk.
@@ -717,7 +776,7 @@ public sealed class VaultStore
                     // The wipe never depends on the re-seal. A profile that fills its slot to the last byte with the
                     // flag set (only an engine caller can make one) no longer fits once the flag is cleared, so its
                     // slot is sealed again as it was, flag included, and the next open finds nothing left to wipe.
-                    candidate.FillRandom(hasWipeFlag ? OtherSlot(slot.SlotIndex) : _pendingWipe!.Value);
+                    candidate.FillRandom(wipeSlot);
                     candidate.ResealSlot(slot, payload.Length <= VaultImage.MaxPayloadBytes ? payload : slot.Plaintext.Span);
                 }
                 else if (payload.Length <= VaultImage.MaxPayloadBytes)
@@ -730,7 +789,7 @@ public sealed class VaultStore
                 CryptographicOperations.ZeroMemory(payload);
             }
 
-            return new Opened(slot, profile, shouldWipe);
+            return new Opened(slot, profile, shouldWipe, wipeSlot, wipedSalt);
         }
         catch
         {
@@ -763,37 +822,71 @@ public sealed class VaultStore
     }
 
     /// <summary>
-    /// Destroys, after a duress wipe, the earlier copies of this vault that the app itself kept next to it
-    /// (Settings, Restore keeps the replaced vault as "wallets.dat.replaced-*"). Those copies may still hold the
-    /// profile the wipe just destroyed, and wiping the real wallet on this device would be an empty promise
-    /// without this step. Exports saved elsewhere are out of reach. A copy that is the live vault under a second
-    /// name, as an interrupted restore leaves, is only unlinked (see <see cref="AtomicReplace.ShredReplacedCopy"/>).
+    /// Destroys, after a duress wipe, the earlier copies of the vault at <paramref name="path"/> that the app itself
+    /// kept next to it (Settings, Restore keeps the replaced vault as "wallets.dat.replaced-*"), its displaced version
+    /// and leftover temporary files. Those may still hold the profile the wipe just destroyed, and wiping the real
+    /// wallet on this device would be an empty promise without this step. Exports saved elsewhere are out of reach. A
+    /// copy that is the live vault under a second name, as an interrupted restore leaves, is only unlinked (see
+    /// <see cref="AtomicReplace.ShredReplacedCopy"/>). With <paramref name="retry"/>, only what an earlier call left is
+    /// tried again. Whatever is still there afterwards is recorded in <see cref="PendingShreds"/>.
     /// </summary>
-    private void ShredSiblingCopies()
+    private static void ShredSiblingCopies(string path, LeftCopies? retry = null)
     {
+        string full = Path.GetFullPath(path);
+        LeftCopies? left = retry ?? new LeftCopies(null, IsPreviousLeft: true); // pending if this stops part way
         try
         {
-            string full = Path.GetFullPath(_path);
             string? dir = Path.GetDirectoryName(full);
             if (dir is null)
             {
+                left = null;
                 return;
             }
 
-            foreach (string copy in Directory.EnumerateFiles(dir, Path.GetFileName(full) + ReplacedSuffix + "*"))
+            string[] copies = retry?.Copies ?? [.. Directory.EnumerateFiles(dir, Path.GetFileName(full) + ReplacedSuffix + "*")];
+            foreach (string copy in copies)
             {
                 AtomicReplace.ShredReplacedCopy(copy, full);
             }
 
-            string syncPath = ScanCache.PathFor(full);
-            AtomicReplace.DiscardPrevious(full); // a leftover from an interrupted write, never the live vault
-            AtomicReplace.DiscardPrevious(syncPath);
-            SecureDelete.Discard(full + ".tmp"); // a write cut short may have left a whole earlier vault there
-            SecureDelete.Discard(syncPath + ".tmp");
+            // The displaced versions go even when the folder could not be flushed (see AtomicReplace.Replace): after a
+            // wipe, an earlier vault holding the wiped profile weighs more than one that a power cut could need back. A
+            // retry takes the vault's displaced version only when the wipe left one there, since a later write may
+            // have put a newer version under that name, which waits for a folder flush like any other.
+            bool takesPrevious = retry is null || retry.IsPreviousLeft;
+            if (takesPrevious)
+            {
+                AtomicReplace.DiscardPrevious(full, requireDurable: false); // a leftover from an interrupted write, never the live vault
+            }
+
+            if (retry is null)
+            {
+                string syncPath = ScanCache.PathFor(full);
+                AtomicReplace.DiscardPrevious(syncPath, requireDurable: false);
+                SecureDelete.Discard(full + ".tmp"); // a write cut short may have left a whole earlier vault there
+                SecureDelete.Discard(syncPath + ".tmp");
+            }
+
+            // A copy that another program holds open (a backup tool reading it) survives the overwrite, and the live
+            // vault no longer carries the flag that started this, so what is left is recorded and tried again.
+            string[] stillThere = [.. copies.Where(IsNameTaken)];
+            bool isPreviousLeft = takesPrevious && File.Exists(AtomicReplace.PreviousPath(full));
+            left = stillThere.Length > 0 || isPreviousLeft ? new LeftCopies(stillThere, isPreviousLeft) : null;
         }
         catch
         {
             // Silent and best effort, like the wipe itself.
+        }
+        finally
+        {
+            if (left is not null)
+            {
+                PendingShreds[full] = left;
+            }
+            else
+            {
+                PendingShreds.TryRemove(full, out _);
+            }
         }
     }
 
@@ -826,8 +919,146 @@ public sealed class VaultStore
         AtomicReplace.Replace(tmp, _path);
     }
 
-    /// <summary>Holds a slot opened by a password after its policy ran in memory.</summary>
-    private sealed record Opened(OpenedSlot Slot, WalletProfile Profile, bool Wiped);
+    /// <summary>Holds a slot opened by a password after its policy ran in memory. <paramref name="WipedSalt"/> is the
+    /// salt the wiped slot had when this open is the duress unlock that wipes it, and null otherwise.</summary>
+    private sealed record Opened(OpenedSlot Slot, WalletProfile Profile, bool Wiped, int WipedSlot, byte[]? WipedSalt);
+
+    /// <summary>Holds a wipe that could not be written yet: the slot, and the salt it had when the wipe was made.</summary>
+    private sealed record PendingWipe(int Slot, byte[] Salt);
+
+    /// <summary>Holds what a duress wipe could not remove yet: the kept copies still there (null when a failure left
+    /// that unknown, so every kept copy is tried again) and whether the displaced version is.</summary>
+    private sealed record LeftCopies(string[]? Copies, bool IsPreviousLeft);
+
+    /// <summary>Records the wipe of a duress unlock as pending until a write of it succeeds (see
+    /// <see cref="PendingWipes"/>). A re-applied pending wipe is already recorded.</summary>
+    private void ArmPendingWipe(Opened match)
+    {
+        if (match.Wiped && match.WipedSalt is { } salt)
+        {
+            PendingWipes[Key] = new PendingWipe(match.WipedSlot, salt);
+        }
+    }
+
+    /// <summary>Wipes the pending slot in <paramref name="image"/> when that slot still has the salt the wipe was made
+    /// with, and returns whether it did. A slot with another salt was overwritten already or belongs to a different
+    /// vault, and is left alone.</summary>
+    private bool ApplyPendingWipe(VaultImage image)
+    {
+        if (PendingWipes.TryGetValue(Key, out PendingWipe? pending) && image.SlotSalt(pending.Slot).SequenceEqual(pending.Salt))
+        {
+            image.FillRandom(pending.Slot);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Clears the pending wipe once <paramref name="written"/>, now on disk, no longer holds its slot.</summary>
+    private void SettlePendingWipe(VaultImage written)
+    {
+        if (PendingWipes.TryGetValue(Key, out PendingWipe? pending) && !written.SlotSalt(pending.Slot).SequenceEqual(pending.Salt))
+        {
+            PendingWipes.TryRemove(new KeyValuePair<string, PendingWipe>(Key, pending));
+        }
+    }
+
+    /// <summary>Tries again to remove what a duress wipe of this vault could not remove.</summary>
+    private void RetryPendingShreds() => RetryPendingShreds(_path);
+
+    /// <summary>Tries again to remove what a duress wipe of the vault at <paramref name="path"/> could not remove.</summary>
+    private static void RetryPendingShreds(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (PendingShreds.TryGetValue(full, out LeftCopies? left))
+        {
+            ShredSiblingCopies(full, left);
+        }
+    }
+
+    /// <summary>
+    /// Finishes, as the app exits, the duress work that could not be written yet in this process: each pending wipe
+    /// is written into its vault file, and the earlier versions that a wipe could not remove are removed. Call it
+    /// after the open sessions are closed. Silent and best effort, like the wipe itself; it never throws.
+    /// </summary>
+    public static void FinishPendingDuressWork()
+    {
+        foreach (string path in PendingWipes.Keys.Concat(PendingShreds.Keys).Distinct(PathKeys).ToList())
+        {
+            FinishPendingDuressWork(path);
+        }
+    }
+
+    /// <summary>Does what <see cref="FinishPendingDuressWork()"/> does, for the vault at <paramref name="path"/> alone.</summary>
+    internal static void FinishPendingDuressWork(string path)
+    {
+        string full = Path.GetFullPath(path);
+        try
+        {
+            if (PendingWipes.ContainsKey(full))
+            {
+                WritePendingWipe(full);
+            }
+        }
+        catch
+        {
+            // Silent, like the wipe itself.
+        }
+
+        try
+        {
+            RetryPendingShreds(full);
+        }
+        catch
+        {
+            // Silent, like the wipe itself.
+        }
+    }
+
+    /// <summary>Writes the pending wipe of the vault at <paramref name="path"/> into the file. A file whose slot no
+    /// longer has the salt the wipe was made with (overwritten already, or another vault restored under the name) has
+    /// nothing left to wipe, and the pending wipe is dropped.</summary>
+    private static void WritePendingWipe(string path)
+    {
+        if (!File.Exists(path))
+        {
+            PendingWipes.TryRemove(path, out _);
+            return;
+        }
+
+        VaultStore store = Load(path);
+        lock (store._sync)
+        {
+            VaultImage image = store._image.Copy();
+            if (!store.ApplyPendingWipe(image))
+            {
+                PendingWipes.TryRemove(path, out _);
+            }
+            else if (store.PersistQuietly(image))
+            {
+                store._image = image;
+                store.SettlePendingWipe(image);
+                ShredSiblingCopies(path); // the version this write displaced still holds the wiped profile
+            }
+        }
+    }
+
+    /// <summary>Forgets the duress work still pending for the vault at <paramref name="path"/>, as a new process would
+    /// start without it; used by tests.</summary>
+    internal static void ForgetPendingDuressWorkForTesting(string path)
+    {
+        string full = Path.GetFullPath(path);
+        PendingWipes.TryRemove(full, out _);
+        PendingShreds.TryRemove(full, out _);
+    }
+
+    /// <summary>Returns whether a wipe of the vault at <paramref name="path"/> waits to be written, and whether earlier
+    /// versions wait to be removed; used by tests.</summary>
+    internal static (bool Wipe, bool Shreds) PendingDuressWorkForTesting(string path)
+    {
+        string full = Path.GetFullPath(path);
+        return (PendingWipes.ContainsKey(full), PendingShreds.ContainsKey(full));
+    }
 }
 
 /// <summary>Signals that the profile no longer fits in its vault slot.</summary>

@@ -72,6 +72,11 @@ public partial class WalletApp : Application
 
                 await ShutdownStepAsync("clearing the clipboard", () => GuardedClipboard.ClearIfStillOursAsync());
                 await ShutdownStepAsync("stopping the wallets", () => mainVm.ShutdownAsync());
+
+                // A duress wipe that could not be written while the app ran (the vault held by antivirus or backup
+                // software) is written now, after the sessions closed. It runs at every exit and is silent, like the
+                // wipe itself.
+                await ShutdownStepAsync("closing the vault", () => Task.Run(Xrypt.Engine.Vault.VaultStore.FinishPendingDuressWork));
             });
 
             desktop.MainWindow = window;

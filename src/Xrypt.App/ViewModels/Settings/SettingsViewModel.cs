@@ -823,7 +823,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
             await _closing; // the last save of a lock belongs in the backup
             byte[] bytes = File.ReadAllBytes(AppServices.Instance.VaultPath);
             VaultImage.Deserialize(bytes); // a damaged vault is never exported as a backup
-            RestrictedFiles.WriteAllBytes(dest, bytes); // mode 0600, like the vault itself
+
+            // Mode 0600 like the vault itself, written whole before it takes the name, and never over the vault.
+            VaultExport.Write(bytes, AppServices.Instance.VaultPath, dest);
             BackupOk = true;
             BackupResult = "The encrypted vault backup is saved. Keep it in a safe place: your password still " +
                            "protects it, but whoever has the file can try to guess the password.";
