@@ -405,16 +405,16 @@
                     <SolidColorBrush x:Key="FieldBorder" Color="#85B4B0FF" />
                     <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#330C0A22" />
                     <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#33B4B0FF" />
-                    <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#918BB8" />
-                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#918BB8" />
+                    <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#9E99C1" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="#9E99C1" />
                     <SolidColorBrush x:Key="ComboBoxBackgroundDisabled" Color="#330C0A22" />
                     <SolidColorBrush x:Key="ComboBoxBorderBrushDisabled" Color="#33B4B0FF" />
-                    <SolidColorBrush x:Key="ComboBoxForegroundDisabled" Color="#918BB8" />
-                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForegroundDisabled" Color="#918BB8" />
-                    <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundDisabled" Color="#918BB8" />
+                    <SolidColorBrush x:Key="ComboBoxForegroundDisabled" Color="#9E99C1" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForegroundDisabled" Color="#9E99C1" />
+                    <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundDisabled" Color="#9E99C1" />
                     <SolidColorBrush x:Key="TextPrimary" Color="#F1EEFF" />
                     <SolidColorBrush x:Key="TextSecondary" Color="#BBB5DA" />
-                    <SolidColorBrush x:Key="TextTertiary" Color="#918BB8" />
+                    <SolidColorBrush x:Key="TextTertiary" Color="#9E99C1" />
                     <SolidColorBrush x:Key="AccentBrush" Color="#8B7CFF" />
                     <SolidColorBrush x:Key="AccentHover" Color="#7FB2FF" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#7463F0" />
@@ -437,9 +437,9 @@
                     <SolidColorBrush x:Key="TextOnDanger" Color="#FFC9D0" />
                     <SolidColorBrush x:Key="Scrim" Color="#DE0C0A22" />
                     <SolidColorBrush x:Key="MarkBlade" Color="#F1EEFF" />
-                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#918BB8" />
-                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#918BB8" />
-                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#918BB8" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#9E99C1" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#9E99C1" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#9E99C1" />
                     <SolidColorBrush x:Key="TextControlSelectionHighlightColor" Color="#598B7CFF" />
                     <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#1A163F" />
                     <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#4AB4B0FF" />
