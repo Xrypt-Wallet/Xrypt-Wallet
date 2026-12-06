@@ -62,6 +62,9 @@
                     <SolidColorBrush x:Key="AccentBrush" Color="#3DA9FF" />
                     <SolidColorBrush x:Key="AccentHover" Color="#6EF3FF" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#2A8FE6" />
+                    <SolidColorBrush x:Key="AccentFill" Color="#3DA9FF" />
+                    <SolidColorBrush x:Key="AccentFillHover" Color="#6EF3FF" />
+                    <SolidColorBrush x:Key="AccentFillPressed" Color="#2A8FE6" />
                     <SolidColorBrush x:Key="AccentSoft" Color="#243DA9FF" />
                     <SolidColorBrush x:Key="AccentText" Color="#03070F" />
                     <SolidColorBrush x:Key="IonBrush" Color="#6EF3FF" />
@@ -183,6 +186,9 @@
                     <SolidColorBrush x:Key="AccentBrush" Color="#1A6FC9" />
                     <SolidColorBrush x:Key="AccentHover" Color="#1564B8" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#11508F" />
+                    <SolidColorBrush x:Key="AccentFill" Color="#1A6FC9" />
+                    <SolidColorBrush x:Key="AccentFillHover" Color="#1564B8" />
+                    <SolidColorBrush x:Key="AccentFillPressed" Color="#11508F" />
                     <SolidColorBrush x:Key="AccentSoft" Color="#1F1A6FC9" />
                     <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="IonBrush" Color="#1767C2" />
@@ -299,6 +305,9 @@
                     <SolidColorBrush x:Key="AccentBrush" Color="#FF6600" />
                     <SolidColorBrush x:Key="AccentHover" Color="#FF8F3F" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#E05A00" />
+                    <SolidColorBrush x:Key="AccentFill" Color="#FF6600" />
+                    <SolidColorBrush x:Key="AccentFillHover" Color="#FF8F3F" />
+                    <SolidColorBrush x:Key="AccentFillPressed" Color="#E05A00" />
                     <SolidColorBrush x:Key="AccentSoft" Color="#24FF6600" />
                     <SolidColorBrush x:Key="AccentText" Color="#060504" />
                     <SolidColorBrush x:Key="IonBrush" Color="#FF8F3F" />
@@ -376,8 +385,8 @@
                     </RadialGradientBrush>
                 </ResourceDictionary>
                 <!-- The Dreamland theme: the dark theme on a twilight ground, purple where the dark theme is blue and blue where
-                     it is cyan, with white text. Sunset pink and peach stay in the backdrop and the mark (drawn in code), never
-                     on a pane, so warnings stay amber and danger a clear red. The same tokens as Dark, which the variant
+                     it is cyan, with white text. The pink, violet, mint and blue of lights on a white tree stay in the backdrop
+                     and the mark (drawn in code), never on a pane, so warnings stay amber and danger a clear red. The same tokens as Dark, which the variant
                      inherits from. -->
                 <ResourceDictionary x:Key="{x:Static local:AppTheme.DreamlandVariant}">
                     <Color x:Key="AppBgColor">#0C0A22</Color>
@@ -409,6 +418,9 @@
                     <SolidColorBrush x:Key="AccentBrush" Color="#8B7CFF" />
                     <SolidColorBrush x:Key="AccentHover" Color="#7FB2FF" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#7463F0" />
+                    <SolidColorBrush x:Key="AccentFill" Color="#8B7CFF" />
+                    <SolidColorBrush x:Key="AccentFillHover" Color="#7FB2FF" />
+                    <SolidColorBrush x:Key="AccentFillPressed" Color="#7463F0" />
                     <SolidColorBrush x:Key="AccentSoft" Color="#248B7CFF" />
                     <SolidColorBrush x:Key="AccentText" Color="#0C0A22" />
                     <SolidColorBrush x:Key="IonBrush" Color="#7FB2FF" />
@@ -513,8 +525,9 @@
                     <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#7463F0" />
                     <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#0C0A22" />
                 </ResourceDictionary>
-                <!-- The Regal theme: the light theme in white and gold. Buttons and links are a deep antique gold that keeps white
-                     text and text on white at 4.5:1; bright gold is for glows, hovers and the backdrop. Warnings are burnt
+                <!-- The Regal theme: the light theme in white and gold. Links and edges are a deep antique gold that keeps text on
+                     white at 4.5:1. A primary button and the selected tab are filled with a brushed 18kt gold (AccentFill) under
+                     dark ink; bright gold is for glows, hovers and the backdrop. Warnings are burnt
                      orange so they stay apart from the gold, and danger is red. The same tokens as Light, which the variant
                      inherits from. -->
                 <ResourceDictionary x:Key="{x:Static local:AppTheme.RegalVariant}">
@@ -547,8 +560,11 @@
                     <SolidColorBrush x:Key="AccentBrush" Color="#8A6A12" />
                     <SolidColorBrush x:Key="AccentHover" Color="#7A5C0A" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#634A06" />
+                    <LinearGradientBrush x:Key="AccentFill" StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#B58A28" Offset="0" /><GradientStop Color="#E3BD5A" Offset="0.3" /><GradientStop Color="#FBE9A6" Offset="0.46" /><GradientStop Color="#DDB04A" Offset="0.62" /><GradientStop Color="#B58A28" Offset="1" /></LinearGradientBrush>
+                    <LinearGradientBrush x:Key="AccentFillHover" StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#C9993A" Offset="0" /><GradientStop Color="#EFCB6E" Offset="0.3" /><GradientStop Color="#FFF3C4" Offset="0.46" /><GradientStop Color="#E8BE5A" Offset="0.62" /><GradientStop Color="#C9993A" Offset="1" /></LinearGradientBrush>
+                    <LinearGradientBrush x:Key="AccentFillPressed" StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#A97D22" Offset="0" /><GradientStop Color="#CFA43E" Offset="0.5" /><GradientStop Color="#A97D22" Offset="1" /></LinearGradientBrush>
                     <SolidColorBrush x:Key="AccentSoft" Color="#1F8A6A12" />
-                    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentText" Color="#1C1810" />
                     <SolidColorBrush x:Key="IonBrush" Color="#7A5C0A" />
                     <SolidColorBrush x:Key="ArcBrightBrush" Color="#8A6A12" />
                     <SolidColorBrush x:Key="SuccessBrush" Color="#096B4A" />
@@ -573,7 +589,7 @@
                     <SolidColorBrush x:Key="ToolTipForeground" Color="#FBF9F4" />
                     <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#4AEBD58F" />
                     <SolidColorBrush x:Key="TabItemHeaderForegroundUnselectedPointerOver" Color="#7A5C0A" />
-                    <SolidColorBrush x:Key="TabItemHeaderForegroundSelectedPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TabItemHeaderForegroundSelectedPointerOver" Color="#1C1810" />
                     <Color x:Key="SystemAccentColor">#8A6A12</Color>
                     <Color x:Key="SystemAccentColorLight1">#A8841E</Color>
                     <Color x:Key="SystemAccentColorLight2">#D4AF37</Color>
@@ -607,8 +623,8 @@
                     <BoxShadows x:Key="ShadowToast">0 12 32 -12 #4D1C1810, 0 0 28 -14 #66D4AF37</BoxShadows>
                     <BoxShadows x:Key="ShadowHover">0 0 24 -10 #66D4AF37</BoxShadows>
                     <BoxShadows x:Key="FocusRing">0 0 0 2 #7A5C0A</BoxShadows>
-                    <BoxShadows x:Key="ShadowAccent">0 10 26 -12 #8C8A6A12</BoxShadows>
-                    <BoxShadows x:Key="ShadowAccentHover">0 12 32 -10 #998A6A12</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccent">0 10 26 -12 #99B58A28</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccentHover">0 12 32 -10 #A6C9993A</BoxShadows>
                     <BoxShadows x:Key="FocusRingAccent">0 0 0 2 #FFFFFF, 0 0 0 4 #4A3704, 0 10 26 -12 #8C8A6A12</BoxShadows>
                     <BoxShadows x:Key="ShadowDanger">0 0 24 -10 #66B3261E</BoxShadows>
                     <BoxShadows x:Key="ShadowFieldFocus">0 0 0 2 #7A5C0A</BoxShadows>
@@ -684,6 +700,9 @@
                     <SolidColorBrush x:Key="AccentBrush" Color="#D4AF37" />
                     <SolidColorBrush x:Key="AccentHover" Color="#F2D06B" />
                     <SolidColorBrush x:Key="AccentPressed" Color="#B8932A" />
+                    <LinearGradientBrush x:Key="AccentFill" StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#B98A2A" Offset="0" /><GradientStop Color="#E9C466" Offset="0.3" /><GradientStop Color="#FFF1B8" Offset="0.46" /><GradientStop Color="#D9A93B" Offset="0.62" /><GradientStop Color="#B98A2A" Offset="1" /></LinearGradientBrush>
+                    <LinearGradientBrush x:Key="AccentFillHover" StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#D4A53A" Offset="0" /><GradientStop Color="#F6D985" Offset="0.3" /><GradientStop Color="#FFF8D6" Offset="0.46" /><GradientStop Color="#EBC25A" Offset="0.62" /><GradientStop Color="#D4A53A" Offset="1" /></LinearGradientBrush>
+                    <LinearGradientBrush x:Key="AccentFillPressed" StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#9A6F1C" Offset="0" /><GradientStop Color="#C79A36" Offset="0.5" /><GradientStop Color="#9A6F1C" Offset="1" /></LinearGradientBrush>
                     <SolidColorBrush x:Key="AccentSoft" Color="#24D4AF37" />
                     <SolidColorBrush x:Key="AccentText" Color="#050403" />
                     <SolidColorBrush x:Key="IonBrush" Color="#F2D06B" />
@@ -744,8 +763,8 @@
                     <BoxShadows x:Key="ShadowToast">0 12 32 -10 #CC000000, 0 0 32 -14 #99D4AF37</BoxShadows>
                     <BoxShadows x:Key="ShadowHover">0 0 30 -10 #88F2D06B</BoxShadows>
                     <BoxShadows x:Key="FocusRing">0 0 0 2 #CCF2D06B</BoxShadows>
-                    <BoxShadows x:Key="ShadowAccent">0 10 30 -10 #B3D4AF37</BoxShadows>
-                    <BoxShadows x:Key="ShadowAccentHover">0 14 40 -8 #BFF2D06B</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccent">0 10 30 -10 #B3D9A93B</BoxShadows>
+                    <BoxShadows x:Key="ShadowAccentHover">0 14 40 -8 #BFF3D27A</BoxShadows>
                     <BoxShadows x:Key="FocusRingAccent">0 0 0 2 #050403, 0 0 0 4 #E6F2D06B, 0 10 30 -10 #B3D4AF37</BoxShadows>
                     <BoxShadows x:Key="ShadowDanger">0 0 30 -10 #88FF5A5A</BoxShadows>
                     <BoxShadows x:Key="ShadowFieldFocus">0 0 28 -10 #A6F2D06B</BoxShadows>
@@ -1095,18 +1114,18 @@
             <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
         </Style>
         <Style Selector="Button.accent /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AccentFill}" />
             <Setter Property="BorderBrush" Value="{DynamicResource AccentEdge}" />
             <Setter Property="BoxShadow" Value="{DynamicResource ShadowAccent}" />
         </Style>
         <Style Selector="Button.accent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+            <Setter Property="Background" Value="{DynamicResource AccentFillHover}" />
             <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverEdge}" />
             <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
             <Setter Property="BoxShadow" Value="{DynamicResource ShadowAccentHover}" />
         </Style>
         <Style Selector="Button.accent:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentPressed}" />
+            <Setter Property="Background" Value="{DynamicResource AccentFillPressed}" />
         </Style>
         <Style Selector="Button.accent:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="BorderBrush" Value="{DynamicResource IonBrush}" />
@@ -1479,11 +1498,11 @@
             <Setter Property="Background" Value="{DynamicResource TabHoverBg}" />
         </Style>
         <Style Selector="TabControl.segmented TabItem:selected /template/ Border#PART_LayoutRoot">
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AccentFill}" />
             <Setter Property="BoxShadow" Value="{DynamicResource ShadowTabSelected}" />
         </Style>
         <Style Selector="TabControl.segmented TabItem:selected:pointerover /template/ Border#PART_LayoutRoot">
-            <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+            <Setter Property="Background" Value="{DynamicResource AccentFillHover}" />
             <Setter Property="BoxShadow" Value="{DynamicResource ShadowTabSelectedHover}" />
         </Style>
         <Style Selector="TabControl.segmented TabItem TextBlock.tabLabel">

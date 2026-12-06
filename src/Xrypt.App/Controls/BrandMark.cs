@@ -8,7 +8,7 @@ namespace Xrypt.App.Controls;
 /// <summary>The app mark, drawn on a 100×100 grid and scaled to the control size. One axis is a
 /// straight blade tapering to two sharp points (<see cref="Blade"/>: pale on the dark screens, dark
 /// on a bright field). The other is a single cursive stroke in blue fading to cyan (orange in the
-/// Monero theme, violet and blue in Dreamland, gold in Regal and Sinister), which curls in at the top,
+/// Monero theme, pink, violet, mint and blue in Dreamland, brushed 18kt gold in Regal and Sinister), which curls in at the top,
 /// sweeps through the blade and trails off in two wisps.</summary>
 public sealed class BrandMark : Control
 {
@@ -51,16 +51,17 @@ public sealed class BrandMark : Control
         },
     };
 
-    /// <summary>The stroke for the Dreamland theme: violet into blue, fading out through a trace of sunset
-    /// pink.</summary>
-    private static readonly IBrush DreamlandInk = Stroke("#8B7CFF", "#7FB2FF", "#00F28CC6");
+    /// <summary>The stroke for the Dreamland theme: the pink, violet, mint and blue of lights on a white tree,
+    /// fading out into blue.</summary>
+    private static readonly IBrush DreamlandInk = Metal(("#F28CE0", 0), ("#A78BFF", 0.38), ("#7FE8D0", 0.72), ("#007FB2FF", 1));
 
-    /// <summary>The stroke for the Regal theme: antique gold into bright gold, dark enough at its start to
-    /// read on white.</summary>
-    private static readonly IBrush RegalInk = Stroke("#8A6A12", "#D4AF37", "#00D4AF37");
+    /// <summary>The stroke for the Regal theme: brushed 18kt gold, deep at its start and at its edges so it
+    /// reads on white, with a bright band where the light catches it.</summary>
+    private static readonly IBrush RegalInk = Metal(("#8A6410", 0), ("#C99A2E", 0.28), ("#F0CB6A", 0.42), ("#B98A24", 0.62), ("#00D9A93B", 1));
 
-    /// <summary>The stroke for the Sinister theme: gold into a brighter gold on the black ground.</summary>
-    private static readonly IBrush SinisterInk = Stroke("#D4AF37", "#F2D06B", "#00F2D06B");
+    /// <summary>The stroke for the Sinister theme: brushed 18kt gold on the black ground, with a bright
+    /// band where the light catches it.</summary>
+    private static readonly IBrush SinisterInk = Metal(("#B98A2A", 0), ("#E9C466", 0.28), ("#FFF1B8", 0.42), ("#D9A93B", 0.62), ("#00D9A93B", 1));
 
     private static readonly (IPen Curl, IPen Wisp, IPen Trail) Pens = PensOf(Ink);
     private static readonly (IPen Curl, IPen Wisp, IPen Trail) MoneroPens = PensOf(MoneroInk);
@@ -99,6 +100,21 @@ public sealed class BrandMark : Control
             new GradientStop(Color.Parse(tail), 1),
         },
     };
+
+    private static IBrush Metal(params (string Color, double Offset)[] stops)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+        };
+        foreach ((string color, double offset) in stops)
+        {
+            brush.GradientStops.Add(new GradientStop(Color.Parse(color), offset));
+        }
+
+        return brush;
+    }
 
     private static (IPen Curl, IPen Wisp, IPen Trail) PensOf(IBrush ink) =>
         (new Pen(ink, 4.2, lineCap: PenLineCap.Round), new Pen(ink, 1.2, lineCap: PenLineCap.Round), new Pen(ink, 0.7, lineCap: PenLineCap.Round));

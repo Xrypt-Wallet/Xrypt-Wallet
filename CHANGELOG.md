@@ -3,6 +3,16 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## Unreleased
+
+### Changed
+- The Dreamland theme takes its colors from lights on a white tree: the backdrop, the mark and the dots near the
+  pointer now carry pink, violet, mint and blue. Panes, warnings and danger keep their colors.
+- Regal and Sinister draw their gold as brushed 18kt gold instead of a flat yellow. Primary buttons, the selected
+  tab, the mark, the backdrop strands and the dots have a bright band where the light catches them. In Regal the
+  text of a primary button is now dark on the gold. Links, edges and the other gold of Regal keep the deep gold that
+  reads on white.
+
 ## 1.0.4
 
 Still a beta and unaudited. This release fixes six findings of one outside code review of 1.0.3 and the findings of a
