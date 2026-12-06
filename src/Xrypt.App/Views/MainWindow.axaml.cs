@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Xrypt.App.Controls;
 
 namespace Xrypt.App.Views;
 
@@ -23,6 +25,52 @@ public partial class MainWindow : Window
         AddHandler(PointerPressedEvent, OnUserActivity, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnUserActivity, RoutingStrategies.Tunnel);
         FitBorderToCorners();
+
+        if (Motion.Reduced)
+        {
+            ThemePreview.Transitions = null; // it appears and disappears at once
+        }
+
+        AppTheme.Switched += ShowThemePreview;
+        Closed += (_, _) => AppTheme.Switched -= ShowThemePreview;
+    }
+
+    private const int PreviewFadeMilliseconds = 220;
+    private const int PreviewHoldMilliseconds = 2000;
+    private int _previewRun;
+
+    /// <summary>Shows the theme that was just chosen on its own: the logo on the pixel backdrop in the new colors, the
+    /// look of the lock screen, fading in, held for a couple of seconds and fading out. A second change while it shows
+    /// starts it again.</summary>
+    private void ShowThemePreview() => _ = RunThemePreviewAsync(++_previewRun);
+
+    private async Task RunThemePreviewAsync(int run)
+    {
+        // Built for each run, so it is drawn in the theme that is current and nothing animates while it is hidden.
+        ThemePreview.Child = new Grid
+        {
+            Children =
+            {
+                new HudBackdrop { Calm = true },
+                new BrandMark { Width = 96, Height = 96, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        ThemePreview.IsVisible = true;
+        ThemePreview.Opacity = 1;
+
+        await Task.Delay(PreviewFadeMilliseconds + PreviewHoldMilliseconds);
+        if (run != _previewRun)
+        {
+            return;
+        }
+
+        ThemePreview.Opacity = 0;
+        await Task.Delay(PreviewFadeMilliseconds + 40);
+        if (run == _previewRun)
+        {
+            ThemePreview.IsVisible = false;
+            ThemePreview.Child = null;
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

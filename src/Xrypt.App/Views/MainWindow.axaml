@@ -174,6 +174,18 @@
             </TransitioningContentControl.PageTransition>
         </TransitioningContentControl>
 
+        <!-- The theme preview: after a theme is saved in Settings, the logo on the pixel backdrop, as the lock screen
+             shows it, fades in over the window for a few seconds and fades out (code in MainWindow.axaml.cs fills it
+             for each run). Never hit-tested and hidden from assistive technology. -->
+        <Border x:Name="ThemePreview" Grid.RowSpan="3" Background="{DynamicResource AppBg}" Opacity="0" IsVisible="False"
+                IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+            <Border.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.22" Easing="CubicEaseOut"/>
+                </Transitions>
+            </Border.Transitions>
+        </Border>
+
         <!-- Enhanced Security is on: a green edge around the whole window, over every screen. Never hit-tested, so it
              cannot take a click from the title bar or a button. -->
         <Border x:Name="EnhancedBorder" Grid.RowSpan="3" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="2"

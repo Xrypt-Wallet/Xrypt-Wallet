@@ -29,6 +29,7 @@ internal static partial class Program
         // Times render in UTC whatever the zone of the machine, so the renders do not depend on where they are made.
         Environment.SetEnvironmentVariable("TZ", "UTC");
         TimeZoneInfo.ClearCachedData();
+        AppTheme.PreviewEnabled = false; // the theme preview would cover what the checks measure
         string outDir = Path.GetFullPath(args.Length > 0 ? args[0] : "ui-snapshots");
         Directory.CreateDirectory(outDir);
 

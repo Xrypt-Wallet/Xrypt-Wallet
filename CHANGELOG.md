@@ -5,6 +5,11 @@ release notes.
 
 ## Unreleased
 
+### Added
+- Saving a different theme in Settings now shows it on its own for a moment: the logo on the pixel backdrop, as the
+  lock screen draws it, fades in over the window, stays for about two seconds and fades out. It applies to every theme
+  and does not take clicks. With reduced motion it appears and disappears without the fade.
+
 ### Changed
 - The Dreamland theme takes its colors from lights on a white tree: the backdrop, the mark and the dots near the
   pointer now carry pink, violet, mint and blue. Panes, warnings and danger keep their colors.

@@ -614,7 +614,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
             if (themeChanged)
             {
-                AppTheme.Apply(s.Theme);
+                AppTheme.ApplyAndPreview(s.Theme);
 
                 // Colors supplied by converters (test results, the save message) were chosen when their
                 // bindings last ran, so every binding is read again to pick up the new theme.

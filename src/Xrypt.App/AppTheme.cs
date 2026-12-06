@@ -88,4 +88,22 @@ public static class AppTheme
             app.RequestedThemeVariant = VariantFor(choice);
         }
     }
+
+    /// <summary>Raised after a theme was changed in Settings, so the window can show it on its own for a moment.</summary>
+    public static event Action? Switched;
+
+    /// <summary>Gets or sets whether a change of theme in Settings shows the preview. The screen checks turn it off, so
+    /// no overlay covers what they measure.</summary>
+    public static bool PreviewEnabled { get; set; } = true;
+
+    /// <summary>Applies a theme the user just chose and shows it in the preview (the logo on the pixel backdrop, as the
+    /// lock screen draws it).</summary>
+    public static void ApplyAndPreview(string? choice)
+    {
+        Apply(choice);
+        if (PreviewEnabled)
+        {
+            Switched?.Invoke();
+        }
+    }
 }
