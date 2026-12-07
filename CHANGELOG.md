@@ -31,6 +31,7 @@ release notes.
   as a wrong one.
 - A lock that falls during a password change no longer drops the sync progress kept for the other wallets of the
   profile.
+- A copy made while a lock clears the clipboard stays on record, so the next lock or exit still clears it.
 
 ## 1.0.4
 

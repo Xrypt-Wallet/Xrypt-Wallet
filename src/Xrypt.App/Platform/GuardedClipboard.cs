@@ -159,7 +159,9 @@ internal static class GuardedClipboard
             }
         }
 
-        if (gone && (expected is null || (_lastFingerprint is { } last && CryptographicOperations.FixedTimeEquals(expected, last))))
+        // Forgotten only while the record is still the copy this call looked for. Another copy made during the awaits
+        // above is a new record, which the next lock, exit or timer must still clear.
+        if (gone && _lastFingerprint is { } last && CryptographicOperations.FixedTimeEquals(ours, last))
         {
             _last = null;
             _lastFingerprint = null;

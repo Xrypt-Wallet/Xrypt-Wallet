@@ -275,10 +275,22 @@ internal static partial class Program
         Run(GuardedClipboard.ClearIfStillOursAsync(() => Task.FromResult<string?>("something else"), () => throw new IOException("not called"), null, gap));
         bool forgotWhenGone = !GuardedClipboard.RemembersAny;
 
-        Expect(caughtAfterGaps && userCopyQuiet && endsOnNewerCopy && retriedThenForgot && keptWhenFailed && forgotWhenGone,
-            "Clipboard ok: the swap watch outlasts a failed read, an empty clipboard and other text, and a failed clear is remembered and retried.",
+        // A lock's clear (no fingerprint given) reads the clipboard while another copy is made: that copy stays on record.
+        GuardedClipboard.RememberForCheck("copied-text");
+        Run(GuardedClipboard.ClearIfStillOursAsync(() =>
+        {
+            GuardedClipboard.RememberForCheck("copied-later");
+            return Task.FromResult<string?>("copied-later");
+        }, () => throw new IOException("not called"), null, gap));
+        bool keptNewerCopy = GuardedClipboard.Remembers("copied-later");
+        Run(GuardedClipboard.ClearIfStillOursAsync(() => Task.FromResult<string?>("copied-later"), () => Task.CompletedTask, null, gap));
+        keptNewerCopy &= !GuardedClipboard.RemembersAny;
+
+        Expect(caughtAfterGaps && userCopyQuiet && endsOnNewerCopy && retriedThenForgot && keptWhenFailed && forgotWhenGone && keptNewerCopy,
+            "Clipboard ok: the swap watch outlasts a failed read, an empty clipboard and other text, a failed clear is remembered and retried, and a copy made during a clear stays on record.",
             $"Clipboard: caught after gaps={caughtAfterGaps}, user copy quiet={userCopyQuiet}, ends on a newer copy={endsOnNewerCopy}, " +
-            $"retried then forgot={retriedThenForgot} (tries {tries}), kept when it kept failing={keptWhenFailed}, forgot once gone={forgotWhenGone}");
+            $"retried then forgot={retriedThenForgot} (tries {tries}), kept when it kept failing={keptWhenFailed}, forgot once gone={forgotWhenGone}, " +
+            $"newer copy kept then cleared={keptNewerCopy}");
     }
 
     /// <summary>Checks that the seed, its offset, the keys and the decoy seed are not in selectable text, since selecting and
