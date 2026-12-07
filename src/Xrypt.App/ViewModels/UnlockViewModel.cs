@@ -128,6 +128,14 @@ public sealed partial class UnlockViewModel : ViewModelBase
 
             if (check.IsRight && session is not null)
             {
+                if (_left)
+                {
+                    // Settings (or another screen) opened while the password was checked. The wallet does not open
+                    // behind it; the next lock screen asks for the password again.
+                    session.Dispose();
+                    return;
+                }
+
                 Unlocked?.Invoke(session);
                 return;
             }
@@ -163,10 +171,13 @@ public sealed partial class UnlockViewModel : ViewModelBase
         }
     }
 
+    private bool _left;
+
     /// <summary>Discards the input and stops the countdown when the screen is left (it is never shown
-    /// again).</summary>
+    /// again). A password still being checked then opens nothing.</summary>
     internal void Leave()
     {
+        _left = true;
         Password.Clear();
         _countdown.Leave();
     }

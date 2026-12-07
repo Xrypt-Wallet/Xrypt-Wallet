@@ -496,6 +496,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
         SavedMessage = string.Empty; // so a message the user closed returns when this save says it again
 
+        if (Busy)
+        {
+            // A password change, a restore or a test is under way. The password check of a save would read the vault
+            // while it changes, and its end would clear Busy under the task still running.
+            SavedMessage = "Wait for the task under way to finish, then save again.";
+            return;
+        }
+
         // Validated before saving, because a saved bad value would later surface as a generic
         // waiting-for-node state with no hint that Settings are the cause.
         string daemon = (DefaultDaemonAddress ?? string.Empty).Trim();

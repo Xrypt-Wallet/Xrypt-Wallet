@@ -1149,6 +1149,12 @@ public sealed partial class WalletViewModel
             }
 
             TransferResult prepared = built;
+            if (SpendsListedCoin(_secrets.FrozenKeyImages, MoneroWalletService.SpentBy(prepared)))
+            {
+                SendResult = FrozenWhileBuilding;
+                return;
+            }
+
             await ShowSpentCoinsAsync(account, MoneroWalletService.SpentBy(prepared), chosen.Length > 0);
             if (destinations.Any(d => _replacedAddresses.Contains(d.address)))
             {
@@ -1285,6 +1291,12 @@ public sealed partial class WalletViewModel
             }
 
             SweepAllResult sweep = built;
+            if (SpendsListedCoin(_secrets.FrozenKeyImages, MoneroWalletService.SpentBy(sweep)))
+            {
+                SendResult = FrozenWhileBuilding;
+                return;
+            }
+
             await ShowSpentCoinsAsync(account, MoneroWalletService.SpentBy(sweep), chosen.Length > 0);
             if (_replacedAddresses.Contains(destination))
             {

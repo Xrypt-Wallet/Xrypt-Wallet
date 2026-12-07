@@ -499,6 +499,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 RemoveNotice(text);
             }
         };
+        SettingsOpen = false; // the wallet takes the screen, so no Settings state may keep the gear hidden or block switches
         Current = profile.Start();
         SayHeldLockProblems(profile);
     }

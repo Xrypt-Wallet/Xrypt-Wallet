@@ -19,6 +19,15 @@ release notes.
   reads on white.
 - Tertiary text in Dreamland is a little lighter, so it keeps its contrast over the brighter backdrop.
 
+### Fixed
+- A coin cannot be frozen or unfrozen while a payment is being built, reviewed or sent; the Coins tab says why. A
+  payment that turns out to spend a coin listed as frozen is refused before the review, and nothing is sent.
+- Pressing Settings while the lock screen is still checking the password no longer opens the wallet behind Settings.
+  The wallet stays locked, and the lock screen asks for the password again after Settings. Before, the Settings
+  button could stay hidden and wallet switches were ignored until the next lock.
+- Save in Settings waits while a password change, a restore or a test is running, and says so, instead of checking
+  its password alongside it.
+
 ## 1.0.4
 
 Still a beta and unaudited. This release fixes six findings of one outside code review of 1.0.3 and the findings of a

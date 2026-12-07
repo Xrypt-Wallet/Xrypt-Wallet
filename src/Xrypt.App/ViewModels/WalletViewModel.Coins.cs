@@ -173,6 +173,18 @@ public sealed partial class WalletViewModel
         return FrozenSendBlock(_secrets.FrozenKeyImages.Count, frozen, IsSynced);
     }
 
+    /// <summary>Returns whether a payment that spends <paramref name="spentKeyImages"/> (as wallet-rpc reported them)
+    /// spends a coin the vault lists as frozen. A coin frozen while the payment was being built can be among its inputs,
+    /// so a payment is checked once more when it is built, before it is shown for review.</summary>
+    internal static bool SpendsListedCoin(IEnumerable<string> listed, IReadOnlyList<string> spentKeyImages)
+    {
+        var names = new HashSet<string>(listed, StringComparer.OrdinalIgnoreCase);
+        return spentKeyImages.Any(names.Contains);
+    }
+
+    private const string FrozenWhileBuilding =
+        "A coin was frozen while this payment was being built, and the payment would have spent it. Nothing was sent. Try again.";
+
     /// <summary>Returns whether <paramref name="coins"/> holds a coin that <paramref name="listed"/> (the vault's frozen
     /// list) names but the backend does not hold frozen.</summary>
     internal static bool ListedCoinLeftUnfrozen(IEnumerable<string> listed, IEnumerable<OwnedOutput> coins)
@@ -343,7 +355,19 @@ public sealed partial class WalletViewModel
     [RelayCommand]
     private async Task ToggleFreezeAsync(CoinRow? row)
     {
-        if (row is null || !row.CanFreeze || !IsReady)
+        if (row is null || !row.CanFreeze)
+        {
+            return;
+        }
+
+        if (Sending || ShowSendConfirm || Relaying)
+        {
+            // A payment under way was built with the coins as they were, so a freeze now would not keep a coin out of it.
+            CoinsNotice = "Coins cannot be frozen or unfrozen while a payment is being prepared, reviewed or sent.";
+            return;
+        }
+
+        if (!IsReady)
         {
             return;
         }
