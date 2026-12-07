@@ -186,10 +186,13 @@ internal static partial class Program
                 string waiting = WrongPasswords.Refusal("Wrong password.", fourth.Result);
                 bool sessionSlows = last.Verdict == CheckVerdict.Wrong && third == "Wrong password. You can try again in 5 s."
                                     && fourth.Result.Verdict == CheckVerdict.Waiting && waiting.StartsWith("Too many wrong passwords in a row. You can try again in ", StringComparison.Ordinal);
-                bool appUntouched = app.Failures == appBefore;
+                // The count of the lock screen fades by one every DecayStep, and a step can fall between the two reads, so
+                // the check is that these re-asks did not raise it, not that it stayed equal.
+                int appAfter = app.Failures;
+                bool appUntouched = appAfter <= appBefore;
                 Expect(sessionSlows && appUntouched,
                     "Re-asks in an open profile ok: wrong ones wait as on the lock screen, never count toward a destroy, and leave the count of the lock screen alone.",
-                    $"Re-asks in an open profile: slows={sessionSlows} ('{third}', '{waiting}'), app count untouched={appUntouched}");
+                    $"Re-asks in an open profile: slows={sessionSlows} ('{third}', '{waiting}'), app count not raised={appUntouched} ({appBefore} -> {appAfter})");
             }
 
             // The choices on the card wait for Save and go to attempts.json instead of settings.json.
