@@ -1062,6 +1062,65 @@ public class AttemptLimiterTests : IDisposable
         Assert.True(s.CheckPassword(current)); // the password is unchanged
     }
 
+    /// <summary>Two checks open at once on one guard (the lock screen still checking while the Settings gate checks
+    /// another password): the older one ends first, then the younger one. Each right password is taken back and each
+    /// wrong one stays, whatever the order, so nothing extra is left counted.</summary>
+    [Theory]
+    [InlineData(true, true, 1)]
+    [InlineData(true, false, 2)]
+    [InlineData(false, true, 2)]
+    [InlineData(false, false, 3)]
+    public void OverlappingAttemptsEndingOldestFirstCountOnlyTheWrongOnes(bool olderRight, bool youngerRight, int expected)
+    {
+        var guard = CreateLimiter();
+        Assert.True(TryWrongOnce(guard, "overlap-wrong-before")); // a wrong password before them stays counted
+        using PinnedSecret first = Pw("overlap-first");
+        using PinnedSecret second = Pw("overlap-second");
+        UnlockAttempt older = guard.Begin(first).Attempt!;
+        UnlockAttempt younger = guard.Begin(second).Attempt!;
+        Assert.Equal(3, guard.Failures);
+
+        if (olderRight)
+        {
+            older.Succeeded();
+        }
+        else
+        {
+            older.Failed();
+        }
+
+        if (youngerRight)
+        {
+            younger.Succeeded();
+        }
+        else
+        {
+            younger.Failed();
+        }
+
+        Assert.Equal(expected, guard.Failures);
+        Assert.Equal(expected, CreateLimiter().Failures); // as written
+    }
+
+    /// <summary>The same with three open checks, the middle one ending first and the newest last.</summary>
+    [Fact]
+    public void ThreeOverlappingRightPasswordsLeaveNothingCounted()
+    {
+        var guard = CreateLimiter();
+        using PinnedSecret a = Pw("overlap-a");
+        using PinnedSecret b = Pw("overlap-b");
+        using PinnedSecret c = Pw("overlap-c");
+        UnlockAttempt first = guard.Begin(a).Attempt!;
+        UnlockAttempt middle = guard.Begin(b).Attempt!;
+        UnlockAttempt last = guard.Begin(c).Attempt!;
+
+        middle.Succeeded();
+        first.Succeeded();
+        last.Succeeded();
+
+        Assert.Equal(0, guard.Failures);
+    }
+
     private OpenVault OpenTestSession()
     {
         string vault = Path.Combine(_dir, "wallets.dat");

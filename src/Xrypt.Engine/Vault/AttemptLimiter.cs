@@ -130,6 +130,11 @@ public sealed class AttemptLimiter
     /// count exactly.</summary>
     private long _sequence;
 
+    /// <summary>The attempts begun and not yet reported, oldest first. An attempt taken back while a younger one is open
+    /// removes its count from that one's snapshot as well, or the younger one, restoring its snapshot exactly, would put
+    /// the count back.</summary>
+    private readonly List<UnlockAttempt> _open = [];
+
     /// <param name="statePath">The path of <c>attempts.json</c> in the app's data folder.</param>
     /// <param name="clock">The wall clock on which waits are measured, replaced by a fake one in tests.</param>
     public AttemptLimiter(string statePath, TimeProvider? clock = null)
@@ -443,8 +448,9 @@ public sealed class AttemptLimiter
                 throw;
             }
 
-            return new GuardResult(GuardKind.Proceed, TimeSpan.Zero,
-                new UnlockAttempt(this, digest, previousFailures, previous, _sequence, _generation));
+            var attempt = new UnlockAttempt(this, digest, previousFailures, previous, _sequence, _generation);
+            _open.Add(attempt);
+            return new GuardResult(GuardKind.Proceed, TimeSpan.Zero, attempt);
         }
     }
 
@@ -535,6 +541,7 @@ public sealed class AttemptLimiter
             _destroyPending = false;
             _pending = null;
             _generation++;
+            _open.Clear(); // an attempt begun before has nothing left to take back
             ClearRefusedLocked();
             Persist();
         }
@@ -565,6 +572,7 @@ public sealed class AttemptLimiter
             _failures = 0;
             _lastFailureUtc = null;
             _generation++; // an attempt still open from before has nothing left to take back
+            _open.Clear();
             ClearRefusedLocked();
             PersistQuietly();
         }
@@ -582,10 +590,11 @@ public sealed class AttemptLimiter
         }
     }
 
-    internal FailOutcome Failed(byte[]? digest)
+    internal FailOutcome Failed(UnlockAttempt attempt, byte[]? digest)
     {
         lock (_sync)
         {
+            _open.Remove(attempt); // it stays counted, so the snapshots of younger attempts stay as they are
             _lastFailureUtc = _clock.GetUtcNow();
             _sequence++;
             if (digest is not null)
@@ -739,9 +748,11 @@ public sealed class AttemptLimiter
     }
 
     /// <summary>Undoes what <see cref="Begin"/> counted for <paramref name="attempt"/>. The count and time return to
-    /// their earlier values when nothing came after the attempt, and otherwise the count drops by one.</summary>
+    /// their earlier values when nothing came after the attempt, and otherwise the count drops by one, in the
+    /// snapshots of the attempts begun after it and still open as well.</summary>
     private void TakeBackLocked(UnlockAttempt attempt)
     {
+        _open.Remove(attempt);
         if (attempt.Generation != _generation)
         {
             return; // a destroy happened in between, so this attempt has nothing to take back
@@ -755,6 +766,16 @@ public sealed class AttemptLimiter
         else if (_failures > 0)
         {
             _failures--;
+
+            // A younger attempt took its snapshot with this one counted. Restored as it is, it would count this one
+            // again, so the count of this one leaves it too.
+            foreach (UnlockAttempt younger in _open)
+            {
+                if (younger.Generation == _generation && younger.Sequence > attempt.Sequence)
+                {
+                    younger.ForgetOneEarlier();
+                }
+            }
         }
     }
 
@@ -1062,9 +1083,21 @@ public sealed class UnlockAttempt
         Generation = generation;
     }
 
-    internal int PreviousFailures { get; }
+    /// <summary>Gets the count before this attempt, less any earlier attempt taken back since (under the guard's
+    /// lock).</summary>
+    internal int PreviousFailures { get; private set; }
 
     internal DateTimeOffset? PreviousFailureUtc { get; }
+
+    /// <summary>Drops from the snapshot one attempt begun earlier and taken back since (called under the guard's
+    /// lock).</summary>
+    internal void ForgetOneEarlier()
+    {
+        if (PreviousFailures > 0)
+        {
+            PreviousFailures--;
+        }
+    }
 
     internal long Sequence { get; }
 
@@ -1096,7 +1129,7 @@ public sealed class UnlockAttempt
         MarkReported();
         try
         {
-            return _guard.Failed(_digest);
+            return _guard.Failed(this, _digest);
         }
         finally
         {

@@ -27,6 +27,8 @@ release notes.
   button could stay hidden and wallet switches were ignored until the next lock.
 - Save in Settings waits while a password change, a restore or a test is running, and says so, instead of checking
   its password alongside it.
+- Two password checks that overlap (the lock screen and the Settings gate) no longer leave a right password counted
+  as a wrong one.
 
 ## 1.0.4
 
