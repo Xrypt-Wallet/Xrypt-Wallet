@@ -14,6 +14,26 @@ public class SessionSweeperTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
+    private const int TextFileBusy = 26; // ETXTBSY, Linux and macOS
+
+    /// <summary>Starts a freshly copied program. It cannot be executed while a process another test is starting still
+    /// holds it open between fork and exec ("Text file busy"); the condition clears after a moment, as in
+    /// SessionHardeningTests.</summary>
+    private static Process StartRetryingBusy(string program, string argument)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return Process.Start(program, argument);
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == TextFileBusy && attempt < 40)
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
     [Fact]
     public void ShredDoesNotFollowLinkInsideFolder()
     {
@@ -129,7 +149,7 @@ public class SessionSweeperTests : IDisposable
         string standIn = Path.Combine(_dir, "monero-wallet-rpc");
         File.Copy("/bin/sleep", standIn);
         File.SetUnixFileMode(standIn, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        using Process child = Process.Start(standIn, "60");
+        using Process child = StartRetryingBusy(standIn, "60");
         try
         {
             long start = child.StartTime.ToUniversalTime().Ticks;
