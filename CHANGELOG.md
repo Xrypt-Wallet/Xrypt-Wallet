@@ -17,6 +17,7 @@ release notes.
   tab, the mark, the backdrop strands and the dots have a bright band where the light catches them. In Regal the
   text of a primary button is now dark on the gold. Links, edges and the other gold of Regal keep the deep gold that
   reads on white.
+- Tertiary text in Dreamland is a little lighter, so it keeps its contrast over the brighter backdrop.
 
 ## 1.0.4
 
