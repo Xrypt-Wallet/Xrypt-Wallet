@@ -807,8 +807,10 @@ internal static partial class Program
             Wallets = { everyday, savings, donations },
             Contacts =
             {
-                new Contact { Name = "Juno's Prints", Address = SampleAddress('5', 31), Note = "Print orders" },
-                new Contact { Name = "Mira", Address = SampleAddress('7', 32) },
+                // Fixed ids, because the avatar tint follows the id: random ones fell close together now and then, and the
+                // two avatars came out the same color. These two sit half the color wheel apart (hues 30 and 209).
+                new Contact { Id = "0000000000000104", Name = "Juno's Prints", Address = SampleAddress('5', 31), Note = "Print orders" },
+                new Contact { Id = "0000000000000105", Name = "Mira", Address = SampleAddress('7', 32) },
             },
             ActiveWalletId = everyday.Id,
         };
