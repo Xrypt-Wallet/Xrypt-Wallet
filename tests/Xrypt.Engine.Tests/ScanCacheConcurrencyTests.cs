@@ -169,6 +169,66 @@ public class ScanCacheConcurrencyTests : IDisposable
         Assert.All(readReopened.Cache, b => Assert.Equal((byte)0x33, b));
     }
 
+    /// <summary>A lock stores the wallet it took while a password change has committed the new key but not yet sealed the
+    /// cache again under it. The store waits for the change, so the progress another wallet kept earlier survives under
+    /// the new password instead of being read with the new key, found unreadable and dropped.</summary>
+    [Fact]
+    public async Task LockDuringPasswordChangeKeepsWhatOtherWalletsKept()
+    {
+        const string pw1 = "rekey-race-password-1";
+        const string pw2 = "rekey-race-password-2";
+        using (var initial = Pw(pw1))
+        {
+            VaultStore.Create(VaultPath, initial, Wallet("first seed words"), argon: FastArgon);
+        }
+
+        Task? lockSave = null;
+        bool waitedForTheChange = false;
+        string otherId;
+        using (OpenVault session = OpenSession(pw1))
+        {
+            WalletCredentials first = session.Profile.ActiveWallet!;
+            WalletCredentials other = Wallet("other seed words");
+            otherId = other.Id;
+            session.Profile.Wallets.Add(other);
+            await session.SaveAsync();
+            using (WalletFiles firstFiles = TaggedFiles(0x11))
+            using (WalletFiles otherFiles = TaggedFiles(0x22))
+            {
+                session.SaveSync([(first, firstFiles), (other, otherFiles)]);
+            }
+
+            session.BeforeRekeyForTest = () =>
+            {
+                session.BeforeRekeyForTest = null;
+                lockSave = Task.Run(() =>
+                {
+                    using WalletFiles taken = TaggedFiles(0x44);
+                    session.SaveSync([(first, taken)]); // the lock stores only the wallet it took this time
+                });
+                waitedForTheChange = !lockSave.Wait(TimeSpan.FromMilliseconds(300));
+            };
+
+            using (var cur = Pw(pw1))
+            using (var nxt = Pw(pw2))
+            {
+                Assert.True(await session.ChangePasswordAsync(cur, nxt));
+            }
+
+            Assert.NotNull(lockSave);
+            await lockSave!;
+        }
+
+        Assert.True(waitedForTheChange);
+        using OpenVault reopened = OpenSession(pw2);
+        using WalletFiles? kept = reopened.ReadSync(reopened.Profile.Wallets.Single(w => w.Id == otherId));
+        Assert.NotNull(kept);
+        Assert.All(kept.Cache, b => Assert.Equal((byte)0x22, b));
+        using WalletFiles? stored = reopened.ReadSync(reopened.Profile.ActiveWallet!);
+        Assert.NotNull(stored);
+        Assert.All(stored.Cache, b => Assert.Equal((byte)0x44, b));
+    }
+
     public void Dispose()
     {
         try

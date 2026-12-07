@@ -69,6 +69,10 @@ public sealed class OpenVault : IDisposable
     /// lock, before any key is derived. Null in the app.</summary>
     internal Action? AfterSnapshotForTest { get; set; }
 
+    /// <summary>Test hook run by a password change after the new key is committed and before the sync cache is sealed
+    /// again under it. Null in the app.</summary>
+    internal Action? BeforeRekeyForTest { get; set; }
+
     private string CachePath => ScanCache.PathFor(_vault.FilePath);
 
     /// <summary>Writes <see cref="Profile"/> back to its slot.</summary>
@@ -358,73 +362,80 @@ public sealed class OpenVault : IDisposable
                 copy.Clear();
             }
 
-            ScanCache.RegionKeys? oldRegionKeys = null;
-            ScanCache.RegionKeys? newRegionKeys = null;
-            WalletCredentials[]? rekeyWallets = null;
-            long rekeyEpoch = 0;
-            bool discardOther = false;
-            using (newKey)
+            // The cache is held from the new key to the end of its rekey. A SaveSync in between (a lock during the change)
+            // would read the cache, still sealed under the old key, with the new one, drop what the other wallets kept
+            // and then count as the rekey.
+            lock (_cacheLock)
             {
-                lock (_stateLock)
+                ScanCache.RegionKeys? oldRegionKeys = null;
+                ScanCache.RegionKeys? newRegionKeys = null;
+                WalletCredentials[]? rekeyWallets = null;
+                long rekeyEpoch = 0;
+                bool discardOther = false;
+                using (newKey)
                 {
-                    ObjectDisposedException.ThrowIf(_disposed, this);
+                    lock (_stateLock)
+                    {
+                        ObjectDisposedException.ThrowIf(_disposed, this);
 
-                    if (!_salt.AsSpan().SequenceEqual(salt) || _vault.Argon != argon)
-                    {
-                        continue; // another change landed in between, so the checks above concern a vault that is gone
-                    }
+                        if (!_salt.AsSpan().SequenceEqual(salt) || _vault.Argon != argon)
+                        {
+                            continue; // another change landed in between, so the checks above concern a vault that is gone
+                        }
 
-                    // Both keys are prepared before the file changes. A seal failing after the write would leave the
-                    // vault on the new password and this session on the old one.
-                    using PinnedSecret oldKey = UnsealKey();
-                    byte[] sealedNew = _seal.Seal(newKey.Span);
-                    bool isNewest = snapshot > _lastWritten;
-                    try
-                    {
-                        _vault.CommitSlotPassword(_slotIndex, _salt, oldKey, newKey, newSalt, isNewest ? payload : null);
-                    }
-                    catch
-                    {
-                        CryptographicOperations.ZeroMemory(sealedNew);
-                        throw;
-                    }
+                        // Both keys are prepared before the file changes. A seal failing after the write would leave the
+                        // vault on the new password and this session on the old one.
+                        using PinnedSecret oldKey = UnsealKey();
+                        byte[] sealedNew = _seal.Seal(newKey.Span);
+                        bool isNewest = snapshot > _lastWritten;
+                        try
+                        {
+                            _vault.CommitSlotPassword(_slotIndex, _salt, oldKey, newKey, newSalt, isNewest ? payload : null);
+                        }
+                        catch
+                        {
+                            CryptographicOperations.ZeroMemory(sealedNew);
+                            throw;
+                        }
 
-                    CryptographicOperations.ZeroMemory(_sealedKey);
-                    _sealedKey = sealedNew;
-                    _salt = newSalt;
-                    if (isNewest)
-                    {
-                        _lastWritten = snapshot;
-                    }
+                        CryptographicOperations.ZeroMemory(_sealedKey);
+                        _sealedKey = sealedNew;
+                        _salt = newSalt;
+                        if (isNewest)
+                        {
+                            _lastWritten = snapshot;
+                        }
 
-                    try
-                    {
-                        oldRegionKeys = new ScanCache.RegionKeys(oldKey.Span);
-                        newRegionKeys = new ScanCache.RegionKeys(newKey.Span);
-                        rekeyWallets = Profile.Wallets.ToArray();
-                        rekeyEpoch = ++_keyEpoch;
-                        discardOther = _hasWipedOther;
-                    }
-                    catch
-                    {
-                        oldRegionKeys?.Dispose();
-                        oldRegionKeys = null;
-                        newRegionKeys?.Dispose();
-                        newRegionKeys = null;
+                        try
+                        {
+                            oldRegionKeys = new ScanCache.RegionKeys(oldKey.Span);
+                            newRegionKeys = new ScanCache.RegionKeys(newKey.Span);
+                            rekeyWallets = Profile.Wallets.ToArray();
+                            rekeyEpoch = ++_keyEpoch;
+                            discardOther = _hasWipedOther;
+                        }
+                        catch
+                        {
+                            oldRegionKeys?.Dispose();
+                            oldRegionKeys = null;
+                            newRegionKeys?.Dispose();
+                            newRegionKeys = null;
+                        }
                     }
                 }
-            }
 
-            if (oldRegionKeys is not null && newRegionKeys is not null && rekeyWallets is not null)
-            {
-                using (oldRegionKeys)
-                using (newRegionKeys)
+                BeforeRekeyForTest?.Invoke();
+                if (oldRegionKeys is not null && newRegionKeys is not null && rekeyWallets is not null)
                 {
-                    RekeyCache(oldRegionKeys, newRegionKeys, rekeyWallets, rekeyEpoch, discardOther);
+                    using (oldRegionKeys)
+                    using (newRegionKeys)
+                    {
+                        RekeyCache(oldRegionKeys, newRegionKeys, rekeyWallets, rekeyEpoch, discardOther);
+                    }
                 }
-            }
 
-            return true;
+                return true;
+            }
         }
 
         throw new InvalidOperationException("The vault changed while the password was being changed, so the password stays as it was. Try again.");

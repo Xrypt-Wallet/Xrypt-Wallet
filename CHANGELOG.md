@@ -29,6 +29,8 @@ release notes.
   its password alongside it.
 - Two password checks that overlap (the lock screen and the Settings gate) no longer leave a right password counted
   as a wrong one.
+- A lock that falls during a password change no longer drops the sync progress kept for the other wallets of the
+  profile.
 
 ## 1.0.4
 
