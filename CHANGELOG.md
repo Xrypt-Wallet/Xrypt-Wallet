@@ -3,7 +3,25 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
-## Unreleased
+## 1.0.5
+
+Still a beta and unaudited. This release fixes the findings of two outside code reviews of 1.0.4 that held up
+when checked, recolors the Dreamland, Regal and Sinister themes, and shows a theme on its own for a moment after it
+is saved.
+
+### Fixed
+- A coin cannot be frozen or unfrozen while a payment is being built, reviewed or sent; the Coins tab says why. A
+  payment that turns out to spend a coin listed as frozen is refused before the review, and nothing is sent.
+- Pressing Settings while the lock screen is still checking the password no longer opens the wallet behind Settings.
+  The wallet stays locked, and the lock screen asks for the password again after Settings. Before, the Settings
+  button could stay hidden and wallet switches were ignored until the next lock.
+- Save in Settings waits while a password change, a restore or a test is running, and says so, instead of checking
+  its password alongside it.
+- Two password checks that overlap (the lock screen and the Settings gate) no longer leave a right password counted
+  as a wrong one.
+- A lock that falls during a password change no longer drops the sync progress kept for the other wallets of the
+  profile.
+- A copy made while a lock clears the clipboard stays on record, so the next lock or exit still clears it.
 
 ### Added
 - Saving a different theme in Settings now shows it on its own for a moment: the logo on the pixel backdrop, as the
@@ -19,19 +37,9 @@ release notes.
   reads on white.
 - Tertiary text in Dreamland is a little lighter, so it keeps its contrast over the brighter backdrop.
 
-### Fixed
-- A coin cannot be frozen or unfrozen while a payment is being built, reviewed or sent; the Coins tab says why. A
-  payment that turns out to spend a coin listed as frozen is refused before the review, and nothing is sent.
-- Pressing Settings while the lock screen is still checking the password no longer opens the wallet behind Settings.
-  The wallet stays locked, and the lock screen asks for the password again after Settings. Before, the Settings
-  button could stay hidden and wallet switches were ignored until the next lock.
-- Save in Settings waits while a password change, a restore or a test is running, and says so, instead of checking
-  its password alongside it.
-- Two password checks that overlap (the lock screen and the Settings gate) no longer leave a right password counted
-  as a wrong one.
-- A lock that falls during a password change no longer drops the sync progress kept for the other wallets of the
-  profile.
-- A copy made while a lock clears the clipboard stays on record, so the next lock or exit still clears it.
+### Known limitation
+- The certificate of an `https://` node is still not checked on the wallet's own connection, as SECURITY.md says
+  under "Encryption to the node", and pinning it is not offered yet. An `.onion` node, or your own, avoids this.
 
 ## 1.0.4
 
