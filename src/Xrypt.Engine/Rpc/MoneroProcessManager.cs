@@ -178,7 +178,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
     private async Task<MoneroRpcClient> StartFromSeedInternalAsync(WalletCredentials secrets, EnteredKeys? typed, CancellationToken ct)
     {
-        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, ct).ConfigureAwait(false);
+        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, secrets.PinFor(secrets.DaemonAddress), ct).ConfigureAwait(false);
 
         try
         {
@@ -258,7 +258,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
     private async Task<MoneroRpcClient> StartFromFilesCoreAsync(WalletCredentials secrets, WalletFiles files, EnteredKeys? typed, CancellationToken ct)
     {
-        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, ct).ConfigureAwait(false);
+        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, secrets.PinFor(secrets.DaemonAddress), ct).ConfigureAwait(false);
         try
         {
             string walletDir = Path.Combine(_sessionDir!, "wallet");
@@ -298,7 +298,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// requires.
     /// </summary>
     public Task<MoneroRpcClient> StartServerAsync(MoneroNetwork network, string daemonAddress, CancellationToken ct = default) =>
-        LaunchAsync(network, daemonAddress, ct);
+        LaunchAsync(network, daemonAddress, pin: null, ct);
 
     /// <summary>The number of ports a launch tries before it gives up because other programs hold them.</summary>
     internal const int MaxLaunchAttempts = 3;
@@ -308,13 +308,13 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// be grabbed before the child binds it, by another backend starting at the same time (several wallets open at
     /// unlock) or by any other program, and nothing has been sent to it at that point. A port fixed by a test is kept.
     /// </summary>
-    private async Task<MoneroRpcClient> LaunchAsync(MoneroNetwork network, string daemonAddress, CancellationToken ct)
+    private async Task<MoneroRpcClient> LaunchAsync(MoneroNetwork network, string daemonAddress, string? pin, CancellationToken ct)
     {
         for (int attempt = 1; ; attempt++)
         {
             try
             {
-                return await LaunchOnceAsync(network, daemonAddress, attempt, ct).ConfigureAwait(false);
+                return await LaunchOnceAsync(network, daemonAddress, pin, attempt, ct).ConfigureAwait(false);
             }
             catch (BackendPortTakenException) when (attempt < MaxLaunchAttempts && _options.FixedPortForTesting is null)
             {
@@ -323,7 +323,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         }
     }
 
-    private async Task<MoneroRpcClient> LaunchOnceAsync(MoneroNetwork network, string daemonAddress, int attempt, CancellationToken ct)
+    private async Task<MoneroRpcClient> LaunchOnceAsync(MoneroNetwork network, string daemonAddress, string? pin, int attempt, CancellationToken ct)
     {
         if (_process is not null)
         {
@@ -340,7 +340,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
         // Decided on each launch from the node's own report, and true only for a local node that reports a regtest
         // chain, never for mainnet, stagenet or testnet.
-        IsLocalTestChain = await MoneroDiagnostics.IsLocalTestChainAsync(daemonAddress, _options.ProxyAddress, ct).ConfigureAwait(false);
+        IsLocalTestChain = await MoneroDiagnostics.IsLocalTestChainAsync(daemonAddress, _options.ProxyAddress, pin, ct).ConfigureAwait(false);
         bool allowMismatchedDaemon = _options.AllowMismatchedDaemonVersion || IsLocalTestChain;
 
         _sessionDir = CreatePrivateDirectory();
@@ -361,7 +361,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         try
         {
             bool isUntrustedDaemon = !MoneroDiagnostics.IsOwnLocalNode(daemonAddress);
-            byte[] nodeLines = ConfigFileLines(DaemonConnectionArguments(daemonAddress, _options.ProxyAddress, isUntrustedDaemon));
+            byte[] nodeLines = ConfigFileLines(DaemonConnectionArguments(daemonAddress, _options.ProxyAddress, isUntrustedDaemon, pin));
             byte[] login = RpcLoginLine(credential.UserName, credential.Password);
             byte[] config = new byte[login.Length + nodeLines.Length];
             login.CopyTo(config, 0);
@@ -591,8 +591,8 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// domain. A CA file is checked without the host name and, without --daemon-ssl-allow-chained, only as the exact
     /// leaf, so the system bundle would not provide real verification either. An https node therefore also gets
     /// <c>--daemon-ssl-allow-any-cert</c> (<see cref="DaemonSslAllowAnyCert"/>). The traffic is always encrypted and the
-    /// certificate is not checked, as under "autodetect", which only logs an unverified certificate. Authenticating the
-    /// node would require a certificate fingerprint pin.
+    /// certificate is not checked, as under "autodetect", which only logs an unverified certificate, unless the node is
+    /// pinned (see <see cref="DaemonConnectionArguments"/>), in which case the pin replaces the flag.
     /// </para>
     /// </summary>
     internal static string DaemonSslMode(string daemonAddress) =>
@@ -625,9 +625,21 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// rule a node switch applies. The user's own node gets neither flag and keeps the default. <c>--trusted-daemon</c>
     /// is never passed, because wallet-rpc refuses to start with both.
     /// </para>
+    /// <para>
+    /// With <paramref name="pin"/> (see <see cref="NodePin"/>) the node is pinned: <c>--daemon-ssl enabled</c> and
+    /// <c>--daemon-ssl-allowed-fingerprints</c>, with or without a proxy, and never <c>--daemon-ssl-allow-any-cert</c>,
+    /// which would switch verification off and make wallet-rpc ignore the pin. wallet-rpc enforces a pin only under
+    /// "enabled", and a pin counts as strong verification under <c>--proxy</c>, so no other flag is needed. A pin that
+    /// is malformed, or given for a node that cannot be pinned, throws instead of falling back to an unpinned launch.
+    /// </para>
     /// </summary>
-    internal static IReadOnlyList<string> DaemonConnectionArguments(string daemonAddress, string? proxyAddress, bool untrustedDaemon)
+    internal static IReadOnlyList<string> DaemonConnectionArguments(string daemonAddress, string? proxyAddress, bool untrustedDaemon, string? pin = null)
     {
+        if (pin is not null && (!NodePin.IsPin(pin) || !NodePin.CanPin(daemonAddress)))
+        {
+            throw new ArgumentException("A certificate pin applies to an https:// node only and has 64 lower-case hex digits.", nameof(pin));
+        }
+
         var arguments = new List<string> { "--daemon-address", daemonAddress.Trim() };
         if (DaemonSslMode(daemonAddress) == "enabled")
         {
@@ -635,7 +647,12 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             arguments.Add("enabled");
         }
 
-        if (proxyAddress is not null || DaemonSslAllowAnyCert(daemonAddress))
+        if (pin is not null)
+        {
+            arguments.Add("--daemon-ssl-allowed-fingerprints");
+            arguments.Add(pin);
+        }
+        else if (proxyAddress is not null || DaemonSslAllowAnyCert(daemonAddress))
         {
             arguments.Add("--daemon-ssl-allow-any-cert");
         }
@@ -649,6 +666,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         if (untrustedDaemon)
         {
             arguments.Add("--untrusted-daemon");
+        }
+
+        if (arguments.Contains("--daemon-ssl-allow-any-cert") && arguments.Contains("--daemon-ssl-allowed-fingerprints"))
+        {
+            throw new InvalidOperationException("A pinned node must never be started with certificate checks switched off.");
         }
 
         return arguments;

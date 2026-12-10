@@ -85,6 +85,66 @@ public sealed class WalletCredentials
     /// node alone.</summary>
     public List<string> BackupNodes { get; set; } = new();
 
+    /// <summary>Gets or sets the pinned certificates of this wallet's nodes: a node address mapped to the pin of its
+    /// certificate (<see cref="Xrypt.Engine.Rpc.NodePin"/>, 64 lower-case hex digits). A pin is kept only while its node
+    /// is <see cref="DaemonAddress"/> or one of the <see cref="BackupNodes"/>, and only for an https:// node that can be
+    /// pinned; look-ups go through <see cref="PinFor"/>, which applies both rules.</summary>
+    public Dictionary<string, string> NodePins { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Returns the pin of <paramref name="address"/> when it is this wallet's node or one of its backups and
+    /// it has one, and null otherwise.</summary>
+    public string? PinFor(string? address)
+    {
+        if (!Xrypt.Engine.Rpc.NodePin.CanPin(address) || !IsOwnNode(address))
+        {
+            return null;
+        }
+
+        foreach ((string node, string pin) in NodePins)
+        {
+            if (SameNode(node, address) && Xrypt.Engine.Rpc.NodePin.IsPin(pin))
+            {
+                return pin;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Pins <paramref name="address"/> to <paramref name="pin"/>, replacing any earlier pin of the same node, or
+    /// removes its pin when <paramref name="pin"/> is null. A pin for a node that cannot be pinned, or in any form other
+    /// than the stored one, throws.</summary>
+    public void SetPin(string address, string? pin)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (pin is not null && (!Xrypt.Engine.Rpc.NodePin.IsPin(pin) || !Xrypt.Engine.Rpc.NodePin.CanPin(address)))
+        {
+            throw new ArgumentException("A certificate pin applies to an https:// node only and has 64 lower-case hex digits.", nameof(pin));
+        }
+
+        foreach (string node in NodePins.Keys.Where(n => SameNode(n, address)).ToList())
+        {
+            NodePins.Remove(node);
+        }
+
+        if (pin is not null)
+        {
+            NodePins[address.Trim()] = pin;
+        }
+    }
+
+    /// <summary>Removes the pins of nodes that are neither this wallet's node nor one of its backups, so a node that
+    /// leaves the wallet takes its pin with it.</summary>
+    public void DropOrphanPins()
+    {
+        foreach (string node in NodePins.Keys.Where(n => !IsOwnNode(n)).ToList())
+        {
+            NodePins.Remove(node);
+        }
+    }
+
+    private bool IsOwnNode(string? address) => SameNode(address, DaemonAddress) || BackupNodes.Any(n => SameNode(n, address));
+
     /// <summary>
     /// Switches the wallet to backup <paramref name="index"/>. The list rotates in its own order: the backups after
     /// it come next, then the node it replaces, then the backups before it. A node that stopped answering is
@@ -103,7 +163,7 @@ public sealed class WalletCredentials
 
     /// <summary>Switches the wallet to <paramref name="address"/> chosen by the user. When it is a backup, it trades
     /// places with the current node so that the list keeps all its nodes; any other address simply replaces the
-    /// current one.</summary>
+    /// current one, whose pin goes with it. Pins follow their nodes, since they are kept by address.</summary>
     public void UseNode(string address)
     {
         int backup = BackupNodes.FindIndex(n => SameNode(n, address));
@@ -113,6 +173,7 @@ public sealed class WalletCredentials
         }
 
         DaemonAddress = address;
+        DropOrphanPins();
     }
 
     /// <summary>Returns the backup nodes in the form they are stored: trimmed valid addresses of reasonable

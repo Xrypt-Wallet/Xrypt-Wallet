@@ -19,8 +19,13 @@ internal sealed class TestSocksProxy : IAsyncDisposable
     private int _socks4;
     private int _socks5;
 
-    public TestSocksProxy()
+    /// <summary>Host names the proxy connects to another host instead, as a stand-in for a name only the proxy
+    /// resolves (a node reached by name through Tor).</summary>
+    private readonly IReadOnlyDictionary<string, string> _names;
+
+    public TestSocksProxy(IReadOnlyDictionary<string, string>? names = null)
     {
+        _names = names ?? new Dictionary<string, string>();
         _listener.Start();
         _accepting = AcceptAsync();
     }
@@ -96,7 +101,7 @@ internal sealed class TestSocksProxy : IAsyncDisposable
                 }
 
                 using var upstream = new TcpClient();
-                await upstream.ConnectAsync(target.Host, target.Port, _stop.Token);
+                await upstream.ConnectAsync(_names.TryGetValue(target.Host, out string? mapped) ? mapped : target.Host, target.Port, _stop.Token);
                 if (version[0] == 4)
                 {
                     Interlocked.Increment(ref _socks4);

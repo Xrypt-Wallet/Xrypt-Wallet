@@ -109,6 +109,7 @@ internal static class SlotContent
                 RestoreHeight = w.RestoreHeight,
                 DaemonAddress = w.DaemonAddress,
                 BackupNodes = w.BackupNodes,
+                Pins = OwnPins(w),
                 EphemeralWalletPassword = w.EphemeralWalletPassword,
                 SubaddressCounts = w.SubaddressCounts,
                 Labels = w.Labels,
@@ -143,7 +144,7 @@ internal static class SlotContent
 
             string id = string.IsNullOrEmpty(w.Id) || !seen.Add(w.Id) ? WalletCredentials.NewId() : w.Id;
             seen.Add(id);
-            profile.Wallets.Add(new WalletCredentials
+            var wallet = new WalletCredentials
             {
                 Id = id,
                 Name = string.IsNullOrWhiteSpace(w.Name) ? WalletCredentials.DefaultName : w.Name,
@@ -164,7 +165,9 @@ internal static class SlotContent
                 TxNotes = w.TxNotes ?? new(),
                 FrozenKeyImages = (w.Frozen ?? []).Where(IsKeyImage).Distinct(StringComparer.Ordinal).ToList(),
                 Payments = ReadPayments(w.Payments),
-            });
+            };
+            wallet.NodePins = OwnPins(wallet, w.Pins);
+            profile.Wallets.Add(wallet);
         }
 
         if (profile.Wallets.Count == 0)
@@ -189,6 +192,37 @@ internal static class SlotContent
         }
 
         return profile;
+    }
+
+    /// <summary>Returns the pins of <paramref name="wallet"/> as they are stored: one per node, only for its own nodes
+    /// (<see cref="WalletCredentials.PinFor"/>), keyed by the address as the wallet holds it. Taken from
+    /// <paramref name="stored"/> when given (a slot being read, where an entry of another form is dropped), and from
+    /// the wallet itself otherwise.</summary>
+    private static Dictionary<string, string> OwnPins(WalletCredentials wallet, Dictionary<string, string>? stored = null)
+    {
+        WalletCredentials source = wallet;
+        if (stored is not null)
+        {
+            source = new WalletCredentials { DaemonAddress = wallet.DaemonAddress, BackupNodes = wallet.BackupNodes };
+            foreach ((string node, string? pin) in stored)
+            {
+                if (pin is not null && Xrypt.Engine.Rpc.NodePin.IsPin(pin) && Xrypt.Engine.Rpc.NodePin.CanPin(node))
+                {
+                    source.NodePins.TryAdd(node, pin);
+                }
+            }
+        }
+
+        var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string node in new[] { wallet.DaemonAddress }.Concat(wallet.BackupNodes))
+        {
+            if (source.PinFor(node) is { } pin)
+            {
+                pins[node] = pin;
+            }
+        }
+
+        return pins;
     }
 
     /// <summary>Reads the sent payments of a slot in their written order. A payment whose id or key does not have
@@ -254,6 +288,9 @@ internal static class SlotContent
         // Written in every slot, as [] when empty, in the same way as "frozen". A reader that does not know the
         // field skips it, and a slot without it reads as the current node alone.
         [JsonPropertyName("nodes")] public List<string>? BackupNodes { get; set; }
+
+        // Written in every slot, as {} when empty, like "nodes". Keyed by node address; a slot without it has no pins.
+        [JsonPropertyName("pins")] public Dictionary<string, string>? Pins { get; set; }
         [JsonPropertyName("ephemeralWalletPassword")] public string? EphemeralWalletPassword { get; set; }
         [JsonPropertyName("subaddresses")] public Dictionary<uint, uint>? SubaddressCounts { get; set; }
         [JsonPropertyName("labels")] public Dictionary<string, string>? Labels { get; set; }
