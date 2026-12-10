@@ -44,6 +44,7 @@ public sealed partial class WalletViewModel
         ManageNotice = string.Empty;
         RenameText = _secrets.Name;
         NodeAddress = _secrets.DaemonAddress;
+        ResetCertificateLine(); // also when the field already held this address
         SelectedNodePreset = null;
         NodePresets = IsLocalTestChain ? Array.Empty<object>() : RemoteNodes.Grouped((int)_secrets.Network);
         RebuildBackupRows();
@@ -132,6 +133,8 @@ public sealed partial class WalletViewModel
         {
             SelectedNodePreset = null;
         }
+
+        ResetCertificateLine();
     }
 
     /// <summary>Gets whether a node may be contacted. It is false while the settings wait for review and the node
@@ -144,10 +147,23 @@ public sealed partial class WalletViewModel
     private async Task TestNodeAsync()
     {
         Notice("Reaching the node…");
+        string address = NodeAddress.Trim();
+        string? pin = _fieldPin;
         try
         {
-            ulong height = await MoneroDiagnostics.ProbeDaemonAsync(NodeAddress.Trim(), await AppServices.Instance.GetNetworkProxyAsync(NodeAddress.Trim(), _cts.Token), _cts.Token);
+            ulong height = ProbeNodeForCheck is { } probe
+                ? (await probe(address, _cts.Token)).Height
+                : await MoneroDiagnostics.ProbeDaemonAsync(address, await AppServices.Instance.GetNetworkProxyAsync(address, _cts.Token), pin, _cts.Token);
             Notice(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"OK: the node is at height {height:N0}."));
+        }
+        catch (NodeCertificateChangedException ex)
+        {
+            if (FieldAddress == address)
+            {
+                NoteCertificateChange(address, ex.Fingerprint);
+            }
+
+            Notice("The node answered with another certificate than the pinned one, so this wallet would not sync from it.", error: true);
         }
         catch (Exception ex)
         {
@@ -205,10 +221,16 @@ public sealed partial class WalletViewModel
 
         try
         {
-            (string Node, List<string> Backups) before = (_secrets.DaemonAddress, new List<string>(_secrets.BackupNodes));
-            (NodeMoveResult result, string message) = await MoveToNodeAsync(address,
-                () => _secrets.UseNode(address),
-                () => (_secrets.DaemonAddress, _secrets.BackupNodes) = before,
+            (string Node, List<string> Backups, Dictionary<string, string> Pins) before =
+                (_secrets.DaemonAddress, new List<string>(_secrets.BackupNodes), new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal));
+            string? pin = NodePin.CanPin(address) ? _fieldPin : null; // a pin set in the field goes with its address
+            (NodeMoveResult result, string message) = await MoveToNodeAsync(address, pin,
+                () =>
+                {
+                    _secrets.UseNode(address);
+                    _secrets.SetPin(address, pin);
+                },
+                () => (_secrets.DaemonAddress, _secrets.BackupNodes, _secrets.NodePins) = before,
                 progress: m => Notice(m));
             if (result == NodeMoveResult.Canceled)
             {
@@ -222,6 +244,7 @@ public sealed partial class WalletViewModel
 
             Notice(message, error: result is NodeMoveResult.HeldBack or NodeMoveResult.Failed or NodeMoveResult.Refused);
             RebuildBackupRows();
+            RaiseCertificateLine();
         }
         finally
         {
@@ -256,15 +279,16 @@ public sealed partial class WalletViewModel
         Canceled,
     }
 
-    /// <summary>Switches this wallet to <paramref name="address"/>: live (no rescan) when the backend reaches it by its
-    /// current route, otherwise by restarting the backend, and saved for next time. <paramref name="commit"/> applies
+    /// <summary>Switches this wallet to <paramref name="address"/>, pinned to <paramref name="pin"/> when it is not null:
+    /// live (no rescan) when the backend reaches it by its current route and neither node is pinned, otherwise by
+    /// restarting the backend, and saved for next time. <paramref name="commit"/> applies
     /// the change to the vault copy, and <paramref name="undo"/> reverts it when the vault cannot save. Switch to this
     /// node and the switch to a backup share this method, so both follow the same route and Tor rules.</summary> <param
     /// name="progress">Notified when a restart begins, since it takes a while.</param> <param name="stillWanted">Asked
     /// once more just before anything changes, and again just before a restart (when the change is already
     /// made).</param>
     private async Task<(NodeMoveResult Result, string Message)> MoveToNodeAsync(
-        string address, Action commit, Action undo, Action<string>? progress, Func<bool>? stillWanted = null)
+        string address, string? pin, Action commit, Action undo, Action<string>? progress, Func<bool>? stillWanted = null)
     {
         // While the wallet is starting (or restarting), its route is being decided for the node it has, and neither a
         // restart nor a live switch can follow a change, so the node would be saved but not used, and the checks of it
@@ -280,11 +304,15 @@ public sealed partial class WalletViewModel
         string targetRoute = AppServices.Instance.DescribeRoute(address);
         bool routeRestart = IsReady && NodeSwitchNeedsRestart(RouteName, _route, targetRoute, ConfiguredProxy);
 
+        // wallet-rpc applies a pinned certificate only from its launch options (set_daemon does not pin), so a move to
+        // or from a pinned node restarts the backend, which reads the pin of the new node at launch.
+        bool pinRestart = IsReady && !routeRestart && (pin is not null || _secrets.PinFor(_secrets.DaemonAddress) is not null);
+
         // The backend also keeps the mode it was started in: the user's own local test chain
         // (--allow-mismatched-daemon-version) or not. A node of the other kind also needs a restart, which sets the
         // network label of the wallet again; a node that cannot be asked leaves everything as it is.
         bool chainRestart = false;
-        if (IsReady && !routeRestart)
+        if (IsReady && !routeRestart && !pinRestart)
         {
             LocalTestChain chain;
             try
@@ -299,12 +327,14 @@ public sealed partial class WalletViewModel
             chainRestart = chain != LocalTestChain.Unknown && (chain == LocalTestChain.Yes) != IsLocalTestChain;
         }
 
-        bool restart = routeRestart || chainRestart;
+        bool restart = routeRestart || chainRestart || pinRestart;
         if (restart && (ShowSendConfirm || Sending))
         {
             return (NodeMoveResult.HeldBack, routeRestart
                 ? "A payment is being confirmed or sent. Let it finish first: that node is reached by another route, so the wallet must restart to use it."
-                : "A payment is being confirmed or sent. Let it finish first: that node is on a different chain, so the wallet must restart to use it.");
+                : pinRestart
+                    ? "A payment is being confirmed or sent. Let it finish first: a pinned certificate is set when the wallet starts, so the wallet must restart to use that node."
+                    : "A payment is being confirmed or sent. Let it finish first: that node is on a different chain, so the wallet must restart to use it.");
         }
 
         if (stillWanted is not null && !stillWanted())
@@ -337,7 +367,9 @@ public sealed partial class WalletViewModel
 
                 progress?.Invoke(routeRestart
                     ? "Restarting this wallet to reach that node by the route your network settings set…"
-                    : "Restarting this wallet for the chain of that node…");
+                    : pinRestart
+                        ? "Restarting this wallet to use that node…"
+                        : "Restarting this wallet for the chain of that node…");
                 await (RestartForCheck?.Invoke() ?? RestartBackendAsync());
                 OnPropertyChanged(nameof(CanRescanSpent));
                 return StartupFailed

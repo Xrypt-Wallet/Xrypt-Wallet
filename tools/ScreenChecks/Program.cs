@@ -280,6 +280,7 @@ internal static partial class Program
         CheckSecretFieldsAndCallouts(outDir);
         CheckCoinChoice(outDir);
         CheckNodeFailover(outDir);
+        CheckNodePins(outDir);
         CheckReview103UnitA();
         CheckSecureWallet(outDir);
         CheckRowsStylesAndContrast(outDir);

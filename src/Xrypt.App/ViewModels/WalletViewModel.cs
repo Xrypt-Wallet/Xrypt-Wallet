@@ -943,11 +943,28 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
                 return;
             }
 
+            string node = _secrets.DaemonAddress;
             try
             {
-                StoreDaemonProbe(await (ProbeNodeForCheck?.Invoke(_secrets.DaemonAddress, _cts.Token)
-                                        ?? MoneroDiagnostics.ProbeDaemonInfoAsync(_secrets.DaemonAddress, _route, _cts.Token)));
+                StoreDaemonProbe(await (ProbeNodeForCheck?.Invoke(node, _cts.Token)
+                                        ?? MoneroDiagnostics.ProbeDaemonInfoAsync(node, _route, _secrets.PinFor(node), _cts.Token)));
                 NoteNodeAnswered();
+                if (_certificateChange is not null)
+                {
+                    ForgetCertificateChange(node); // it shows its pinned certificate again
+                    RaiseCertificateLine();
+                }
+            }
+            catch (NodeCertificateChangedException ex)
+            {
+                // The pinned node shows another certificate. wallet-rpc refuses it as well, so it counts as silent and
+                // a minute of these moves the wallet to a backup node; nothing is pinned again by itself.
+                StoreDaemonProbe(default);
+                if (!_cts.IsCancellationRequested && _secrets.DaemonAddress == node)
+                {
+                    OnNodeCertificateChanged(ex.Fingerprint);
+                    NoteNodeFailed();
+                }
             }
             catch (Exception ex) when (MoneroDiagnostics.IsUnverifiedTls(ex))
             {
@@ -996,7 +1013,8 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         {
             IsSynced = false;
             SyncProgress = 0;
-            SyncText = "Reaching the node…";
+            SyncText = !NodeCertificateChanged ? "Reaching the node…"
+                : IsSecureWallet ? "The certificate of this node changed." : "The certificate of this node changed. Check it in Manage.";
             Status = SyncText;
             UpdateKeepSyncHint();
             return;

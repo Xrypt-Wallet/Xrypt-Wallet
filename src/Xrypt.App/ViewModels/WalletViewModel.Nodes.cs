@@ -8,8 +8,9 @@ using Xrypt.Engine.Vault;
 
 namespace Xrypt.App.ViewModels;
 
-/// <summary>One backup node of a wallet as Manage lists it (number 1 is tried first).</summary>
-public sealed record BackupNodeRow(int Position, string Address, bool CanMoveUp, bool CanMoveDown)
+/// <summary>One backup node of a wallet as Manage lists it (number 1 is tried first), and whether its certificate is
+/// pinned.</summary>
+public sealed record BackupNodeRow(int Position, string Address, bool CanMoveUp, bool CanMoveDown, bool IsPinned = false)
 {
     public string Number => Position.ToString(CultureInfo.InvariantCulture);
 
@@ -48,7 +49,7 @@ public sealed partial class WalletViewModel
         List<string> nodes = _secrets.BackupNodes;
         for (int i = 0; i < nodes.Count; i++)
         {
-            BackupNodes.Add(new BackupNodeRow(i + 1, nodes[i], CanMoveUp: i > 0, CanMoveDown: i < nodes.Count - 1));
+            BackupNodes.Add(new BackupNodeRow(i + 1, nodes[i], CanMoveUp: i > 0, CanMoveDown: i < nodes.Count - 1, IsPinned: _secrets.PinFor(nodes[i]) is not null));
         }
 
         OnPropertyChanged(nameof(HasBackupNodes));
@@ -59,11 +60,16 @@ public sealed partial class WalletViewModel
     /// checks).</summary>
     internal Func<string, CancellationToken, Task<DaemonProbe>>? ProbeNodeForCheck { get; set; }
 
-    /// <summary>Asks <paramref name="address"/> about itself the way this wallet would reach it: over the wallet route
-    /// when the node uses that route (and it is up), otherwise as Test does for a typed node. Through the built-in Tor
-    /// while it is not connected nothing is sent (<see cref="TorNotReadyException"/>), and unless <paramref
-    /// name="startTor"/> is set Tor is neither started nor awaited.</summary>
-    private async Task<DaemonProbe> ProbeNodeAsync(string address, CancellationToken ct, bool startTor)
+    /// <summary>Asks <paramref name="address"/> about itself the way this wallet would reach it (<see
+    /// cref="NodeProxyAsync"/>), under <paramref name="pin"/> when the node is pinned.</summary>
+    private async Task<DaemonProbe> ProbeNodeAsync(string address, string? pin, CancellationToken ct, bool startTor) =>
+        await MoneroDiagnostics.ProbeDaemonInfoAsync(address, await NodeProxyAsync(address, ct, startTor), pin, ct);
+
+    /// <summary>Returns the proxy a request to <paramref name="address"/> takes, the way this wallet would reach it: the
+    /// wallet route when the node uses that route (and it is up), otherwise the route Test takes for a typed node.
+    /// Through the built-in Tor while it is not connected nothing is sent (<see cref="TorNotReadyException"/>), and
+    /// unless <paramref name="startTor"/> is set Tor is neither started nor awaited.</summary>
+    private async Task<string?> NodeProxyAsync(string address, CancellationToken ct, bool startTor)
     {
         string targetRoute = AppServices.Instance.DescribeRoute(address);
         bool ownRoute = IsReady && !RouteDown && !NodeSwitchNeedsRestart(RouteName, _route, targetRoute, ConfiguredProxy);
@@ -72,8 +78,7 @@ public sealed partial class WalletViewModel
             throw new TorNotReadyException("Tor is not connected.");
         }
 
-        string? proxy = ownRoute ? _route : await AppServices.Instance.GetNetworkProxyAsync(address, ct);
-        return await MoneroDiagnostics.ProbeDaemonInfoAsync(address, proxy, ct);
+        return ownRoute ? _route : await AppServices.Instance.GetNetworkProxyAsync(address, ct);
     }
 
     private static string? ConfiguredProxy => AppServices.Instance.Settings.ProxyAddress.Trim() is { Length: > 0 } p ? p : null;
@@ -150,14 +155,25 @@ public sealed partial class WalletViewModel
         try
         {
             Notice("Testing the node before adding it…");
+            string? pin = NodePin.CanPin(address) ? _fieldPin : null; // a pin set in the field goes with its address
             DaemonProbe probe;
             try
             {
-                probe = await (ProbeNodeForCheck?.Invoke(address, _cts.Token) ?? ProbeNodeAsync(address, _cts.Token, startTor: true));
+                probe = await (ProbeNodeForCheck?.Invoke(address, _cts.Token) ?? ProbeNodeAsync(address, pin, _cts.Token, startTor: true));
             }
             catch (OperationCanceledException) when (_cts.IsCancellationRequested)
             {
                 return; // locked in the meantime (a timed out node is handled below like any other failure)
+            }
+            catch (NodeCertificateChangedException ex)
+            {
+                if (FieldAddress == address)
+                {
+                    NoteCertificateChange(address, ex.Fingerprint);
+                }
+
+                Notice("Not added: the node answered with another certificate than the pinned one.", error: true);
+                return;
             }
             catch (Exception ex)
             {
@@ -178,12 +194,15 @@ public sealed partial class WalletViewModel
             }
 
             List<string> before = _secrets.BackupNodes;
+            var pinsBefore = new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal);
             _secrets.BackupNodes = [.. before, address];
+            _secrets.SetPin(address, pin);
             if ((VaultRoomForCheck?.Invoke() ?? _profile.VaultRoomLeft()) is { } room && room < RoomToKeepAfterABackup)
             {
                 // A backup that barely fits would make a later routine save (a new address, a payment record)
                 // fail. It is refused here, plainly, with nothing changed.
                 _secrets.BackupNodes = before;
+                _secrets.NodePins = pinsBefore;
                 Notice("Not added: the vault is almost full, and a backup node would leave too little space for changes to this wallet. Remove a wallet, contacts or notes first.",
                     error: true);
                 return;
@@ -192,6 +211,7 @@ public sealed partial class WalletViewModel
             if (await SaveProfileAsync() is { } error)
             {
                 _secrets.BackupNodes = before;
+                _secrets.NodePins = pinsBefore;
                 Notice(error, error: true);
                 return;
             }
@@ -271,11 +291,14 @@ public sealed partial class WalletViewModel
             }
 
             List<string> after = [.. before];
+            var pinsBefore = new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal);
             change(after, index);
             _secrets.BackupNodes = after;
+            _secrets.DropOrphanPins(); // a removed backup takes its pin with it
             if (await SaveProfileAsync() is { } error)
             {
                 _secrets.BackupNodes = before;
+                _secrets.NodePins = pinsBefore;
                 Notice(error, error: true);
                 return;
             }
@@ -429,6 +452,7 @@ public sealed partial class WalletViewModel
             bool StillWantedAt(string node) => !_disposed && IsReady && !PaymentInFlight && _nodeFailingSince is not null && _secrets.DaemonAddress == node;
             bool StillWanted() => StillWantedAt(from);
             List<string> backups = [.. _secrets.BackupNodes];
+            bool certificate = NodeCertificateChanged; // the reason given when the wallet moves on
             for (int i = 0; i < backups.Count; i++)
             {
                 string candidate = backups[i];
@@ -442,9 +466,10 @@ public sealed partial class WalletViewModel
                     continue;
                 }
 
+                string? pin = _secrets.PinFor(candidate);
                 try
                 {
-                    DaemonProbe probe = await (ProbeNodeForCheck?.Invoke(candidate, _cts.Token) ?? ProbeNodeAsync(candidate, _cts.Token, startTor: false));
+                    DaemonProbe probe = await (ProbeNodeForCheck?.Invoke(candidate, _cts.Token) ?? ProbeNodeAsync(candidate, pin, _cts.Token, startTor: false));
                     if (OtherChain(probe) is not null || !CanServeNow(probe))
                     {
                         continue;
@@ -469,10 +494,11 @@ public sealed partial class WalletViewModel
                 }
 
                 int index = i;
-                (string Node, List<string> Backups) before = (_secrets.DaemonAddress, _secrets.BackupNodes);
-                (NodeMoveResult result, string message) = await MoveToNodeAsync(candidate,
+                (string Node, List<string> Backups, Dictionary<string, string> Pins) before =
+                    (_secrets.DaemonAddress, _secrets.BackupNodes, new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal));
+                (NodeMoveResult result, string message) = await MoveToNodeAsync(candidate, pin,
                     () => _secrets.UseBackupNode(index),
-                    () => (_secrets.DaemonAddress, _secrets.BackupNodes) = before,
+                    () => (_secrets.DaemonAddress, _secrets.BackupNodes, _secrets.NodePins) = before,
                     progress: null,
                     stillWanted: () => StillWanted() || StillWantedAt(candidate)); // asked before and after the change
                 if (result == NodeMoveResult.Refused)
@@ -504,10 +530,12 @@ public sealed partial class WalletViewModel
                     NodeAddress = candidate; // the field in Manage follows, unless something else was typed in it
                 }
 
+                string why = certificate ? "The certificate of the node of this wallet changed" : "The node of this wallet was silent for more than a minute";
                 ShowNodeSwitchNotice(result == NodeMoveResult.RestartFailed
-                    ? $"The node of this wallet was silent for more than a minute, so it switched to its next node, {candidate}. That needs a restart, which failed: press Retry."
-                    : $"The node of this wallet was silent for more than a minute, so it switched to its next node: {candidate}. The node it left is tried again after the others (Manage wallet, Name & node).",
+                    ? $"{why}, so it switched to its next node, {candidate}. That needs a restart, which failed: press Retry."
+                    : $"{why}, so it switched to its next node: {candidate}. The node it left is tried again after the others (Manage wallet, Name & node).",
                     noneAnswered: false);
+                RaiseCertificateLine();
                 return;
             }
 

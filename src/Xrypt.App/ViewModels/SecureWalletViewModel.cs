@@ -393,7 +393,7 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
 
             if (fromNow)
             {
-                ulong tip = await TipAsync(parent.DaemonAddress, _leave.Token);
+                ulong tip = await TipAsync(parent.DaemonAddress, parent.PinFor(parent.DaemonAddress), _leave.Token);
                 if (Abandoned)
                 {
                     return;
@@ -417,6 +417,13 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
                 RestoreHeight = height,
                 DaemonAddress = parent.DaemonAddress,
             };
+
+            // The node of the stored wallet comes with its pinned certificate, held for this session only like
+            // everything else of a secure wallet.
+            if (parent.PinFor(parent.DaemonAddress) is { } pin)
+            {
+                wallet.SetPin(wallet.DaemonAddress, pin);
+            }
 
             EnteredKeys check = keys;
             WalletFiles? keptFiles = kept;
@@ -570,11 +577,11 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
 
     /// <summary>Returns the node height, or 0 when the node is unreachable, too slow to answer or still
     /// syncing.</summary>
-    private static async Task<ulong> TipAsync(string daemon, CancellationToken ct)
+    private static async Task<ulong> TipAsync(string daemon, string? pin, CancellationToken ct)
     {
         try
         {
-            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemon, await AppServices.Instance.GetNetworkProxyAsync(daemon, ct), ct);
+            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemon, await AppServices.Instance.GetNetworkProxyAsync(daemon, ct), pin, ct);
             return probe.StillSyncing ? 0 : probe.Height;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
