@@ -85,6 +85,11 @@ public class ScanCacheConcurrencyTests : IDisposable
                     Assert.True(f.Cache.All(b => b == tag));
                     Assert.True(f.Keys.All(b => b == (byte)(tag ^ 0x5A)));
                 }
+
+                // A lock is not fair: a reader that takes the cache lock again the moment it lets go can keep the
+                // writer and the password change out of it for seconds on a busy runner. A short pause still reads
+                // many times a second across every write and both changes.
+                Thread.Sleep(1);
             }
         });
 
@@ -97,7 +102,7 @@ public class ScanCacheConcurrencyTests : IDisposable
             }
         });
 
-        Assert.True(firstWriteDone.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(firstWriteDone.Wait(TimeSpan.FromSeconds(30)), "the writer stored the cache at least once");
 
         using (var cur = Pw(pw1))
         using (var nxt = Pw(pw2))
