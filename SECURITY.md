@@ -920,30 +920,56 @@ follow no redirect and read at most 64 KiB, and what a node says in an error is 
 
 An `http://` node address is unencrypted, so anyone on the network path sees, and can alter, the wallet's
 traffic with that node. The built-in presets are all `http://`. For an `https://` address the program starts
-monero-wallet-rpc with `--daemon-ssl enabled --daemon-ssl-allow-any-cert` (and asks for the same when a
-wallet's node is switched), so the connection must be TLS and never plain HTTP. Without that, wallet-rpc's
-default would fall back to plain HTTP if the TLS handshake failed, and an attacker on the path could quietly
-remove the encryption. An `http://` node keeps that default: wallet-rpc first offers TLS on each new connection
-and falls back to plain HTTP, so the node sees a TLS attempt, and one that accepts it gets an unverified TLS
-session. The node's certificate is not verified. monero-wallet-rpc (v0.18.4) refuses
-`--daemon-ssl enabled` with only system certificate authorities, and its CA-file option does not check the
-host name, so it cannot verify an `https://` node the way a browser does (its default accepts an unverified
-certificate too, with a log warning). This keeps the traffic encrypted against someone listening, but someone
-who can intercept the connection can still impersonate the node. Pinning the node's certificate fingerprint
-would close that and is not offered yet. A `.onion` node reached through Tor (the built-in Tor, or your own
-SOCKS proxy) is encrypted and authenticated by Tor itself.
+monero-wallet-rpc with `--daemon-ssl enabled` (and restarts it the same way when a wallet's node is switched), so
+the connection must be TLS and never plain HTTP. Without that, wallet-rpc's default would fall back to plain HTTP if
+the TLS handshake failed, and an attacker on the path could quietly remove the encryption. An `http://` node keeps
+that default: wallet-rpc first offers TLS on each new connection and falls back to plain HTTP, so the node sees a TLS
+attempt, and one that accepts it gets an unverified TLS session.
 
-The program's own checks of a node (Test, Add backup, the sync line and the watch for a silent node) do verify the
-certificate. *Test* and *Add backup* therefore refuse a node with a self-signed certificate, or one not made for
-the address typed, although the wallet would sync with it. For the node a wallet already uses, such an answer is
-not taken as silence: the sync line shows no node height, and the wallet is not moved to a backup.
+Manage wallet, Name & node can pin the certificate of an `https://` node. The SHA-256 fingerprint of the
+certificate the node shows is then kept with the wallet in the vault, in a field every slot writes, so a pin does not
+tell a real profile from a decoy. monero-wallet-rpc starts with `--daemon-ssl-allowed-fingerprints` for that node and
+without `--daemon-ssl-allow-any-cert`, and accepts the node only when it shows that exact certificate, directly and
+through Tor or a proxy alike. The program's own checks (Test, Add to backups, the sync line and the watch for a silent
+node) apply the same rule. Only the certificate the node shows is compared, not the chain above it or the name in it,
+which is how wallet-rpc checks a pin, so a certificate from a public authority is pinned by the node's own
+certificate and never by the authority's. monero-wallet-rpc reads a pin only when it starts, so pinning or unpinning
+the wallet's node, and any move to or from a pinned node, restarts the wallet's backend (it resumes where it
+stopped, without a rescan). A live node switch never carries a pin.
 
-Through Tor or a proxy, monero-wallet-rpc refuses to open or create a wallet for any node it cannot verify
-(anything but an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`. The
-program passes that flag with `--proxy`, so for a clearnet node the certificate is not checked there either (as
-in wallet-rpc's default). Tor hides the IP address from the node, but an `http://` node's traffic is readable
-between the exit relay and the node, and nothing proves that a clearnet node is the one you meant. Use an
-`.onion` node, or your own, for that.
+When a pinned node shows another certificate, nothing syncs from it, since wallet-rpc refuses it too. The sync line
+says the certificate changed, a closable notice gives the new fingerprint, and after about a minute the wallet moves to
+its first backup node that answers, as for a silent node. Nothing is pinned again by itself: Manage offers to trust the
+new certificate or to remove the pin.
+
+A pin proves that the node is the one whose certificate was pinned, so nobody between the computer and the node can
+pose as it. It does not prove that the node is honest: a node someone else runs can still lie about the chain (see
+below), pinned or not. A certificate also changes when it is renewed. monerod's own certificate (`monerod --rpc-ssl
+enabled` writes `rpc_ssl.crt` into its data folder and keeps it across restarts) stays the same, while one from a
+public certificate authority, such as Let's Encrypt, is usually replaced every 60 to 90 days, and each renewal shows as
+a changed certificate. The new fingerprint is worth comparing with one the node's operator gives out before it is
+trusted.
+
+The certificate of an unpinned `https://` node is not verified. The program adds `--daemon-ssl-allow-any-cert`,
+because monero-wallet-rpc (v0.18.4) refuses `--daemon-ssl enabled` with only system certificate authorities, and its
+CA-file option does not check the host name, so it cannot verify an `https://` node the way a browser does (its
+default accepts an unverified certificate too, with a log warning). This keeps the traffic encrypted against someone
+listening, but someone who can intercept the connection can still impersonate the node, and Manage says "Certificate
+not pinned" under such a node. A `.onion` node reached through Tor (the built-in Tor, or your own SOCKS proxy) is
+encrypted and authenticated by Tor itself, and is not offered a pin.
+
+The program's own checks of an unpinned node verify its certificate against the system's certificate authorities and
+the host name. *Test* and *Add to backups* therefore refuse an unpinned node with a self-signed certificate, or one not
+made for the address typed, although the wallet would sync with it; pinning it first lets both pass. For the node a
+wallet already uses, such an answer is not taken as silence: the sync line shows no node height, and the wallet is not
+moved to a backup.
+
+Through Tor or a proxy, monero-wallet-rpc refuses to open or create a wallet for any node it cannot verify (anything
+but a pinned node, or an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`.
+The program passes that flag with `--proxy` for every node that is not pinned, so for an unpinned clearnet node the
+certificate is not checked there either (as in wallet-rpc's default). Tor hides the IP address from the node, but an
+`http://` node's traffic is readable between the exit relay and the node, and nothing proves that an unpinned clearnet
+node is the one you meant. Use a pinned `https://` node, an `.onion` node, or your own, for that.
 
 ### The height a new seed starts from
 
@@ -969,9 +995,11 @@ behind, by the same path as *Switch to this node*, so a node reached another way
 - A wallet on your own local node is never moved automatically.
 - When no backup answers, the wallet keeps its node and tries the backups again after about five minutes.
 - The list goes round in its own order, so a node that failed is tried again only after the others.
+- A pinned node keeps its pin as a backup, and is asked and used under it; a pinned node that shows another
+  certificate counts as one that did not answer.
 
-A move re-seals that profile's slot like any change of node. The list is sealed with the wallet and written in
-every slot (empty when there are none), and the log records nothing about it.
+A move re-seals that profile's slot like any change of node. The list and the pins are sealed with the wallet and
+written in every slot (empty when there are none), and the log records nothing about them.
 
 ## Price rates
 

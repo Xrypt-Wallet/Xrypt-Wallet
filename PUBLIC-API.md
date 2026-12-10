@@ -125,7 +125,10 @@ memory times iterations above 8 GiB) and AES-256-GCM (`Encrypt`, `TryDecrypt`), 
   `Mnemonic` and `SeedOffset` (seed), `Address`, `ViewKey` and `SpendKey` (keys and watch-only), `RestoreHeight`,
   `DaemonAddress`, `EphemeralWalletPassword`, and the wallet's own `SubaddressCounts` (per account, so a restored
   wallet re-creates what it handed out), `Labels` (`"account/index"` to label), `AccountLabels`, `TxNotes`,
-  `FrozenKeyImages` (applied again every time the wallet opens), `BackupNodes` (up to `MaxBackupNodes`, 4), and `Payments` (transaction id
+  `FrozenKeyImages` (applied again every time the wallet opens), `BackupNodes` (up to `MaxBackupNodes`, 4), `NodePins` (node address to
+  the pin of its certificate, see `NodePin`; `PinFor(address)` answers only for the wallet's node and its backups,
+  `SetPin(address, pin)` sets or removes one and refuses a pin that cannot apply, `DropOrphanPins()` drops pins of nodes
+  that left the wallet, as `UseNode` does), and `Payments` (transaction id
   to `SentPayment`, holding the payment's `TxKey`, its `Destinations` as `SentDestination` with `Address` and an atomic
   `Amount`, and `NeedsCheck` while an interrupted broadcast waits to be checked). `RecordPayment(txid, payment)` keeps
   one (lower-case hex id and key, false for anything else) and drops the oldest past `MaxPayments` (300), never one
@@ -134,12 +137,13 @@ memory times iterations above 8 GiB) and AES-256-GCM (`Encrypt`, `TryDecrypt`), 
 - `MoneroNetwork`: `Mainnet`, `Stagenet`, `Testnet`.
 
 The sealed payload (the internal `SlotContent`) has the same shape for every slot:
-`{"v":1,"wipeOther":...,"active":...,"wallets":[{"id","name","type","network","mnemonic","seedOffset","address","viewKey","spendKey","restoreHeight","daemonAddress","nodes","ephemeralWalletPassword","subaddresses","labels","accountLabels","notes","frozen","payments":{"<txid>":{"txKey","destinations":[{"address","amount"}...],"needsCheck"}...}}...],"contacts":[{"id","name","address","note"}...]}`.
+`{"v":1,"wipeOther":...,"active":...,"wallets":[{"id","name","type","network","mnemonic","seedOffset","address","viewKey","spendKey","restoreHeight","daemonAddress","nodes","pins","ephemeralWalletPassword","subaddresses","labels","accountLabels","notes","frozen","payments":{"<txid>":{"txKey","destinations":[{"address","amount"}...],"needsCheck"}...}}...],"contacts":[{"id","name","address","note"}...]}`.
 A wallet's kind is `type`, and no real or decoy marker exists. Payload version 1 (`SlotContent.CurrentVersion`) is the
 only version written and read. Any other `v`, or a profile without wallets, is refused with `InvalidDataException`.
 `frozen` (the key images of frozen coins) is always written, as `[]` when nothing is frozen, `payments` as `{}` when
 there are none, and `nodes` (up to four backup nodes) is written in every slot, so the shape stays the same for every
-slot. An absent `nodes` reads as the current node alone.
+slot. An absent `nodes` reads as the current node alone. `pins` (node address to pin) is written in every slot too, as
+`{}` when nothing is pinned, and keeps only pins of the wallet's own `https://` nodes; an absent `pins` reads as no pins.
 
 ### AttemptLimiter and VaultEraser
 
@@ -377,6 +381,17 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   failure is `false`, with a 5 s timeout. `ProbeLocalTestChainAsync(daemonUrl, proxy)` returns a `LocalTestChain`
   (`Yes`, `No` or `Unknown`) that tells a node that answered as something else from one that could not be asked or did
   not answer in JSON. A local node is asked directly.
+- Each probe above also takes a `pin` (`ProbeDaemonInfoAsync(daemonUrl, proxy, pin)` and the like). With one, the node
+  is accepted only when its leaf certificate is the pinned one, whatever its chain or name (the rule wallet-rpc
+  applies), and any other certificate raises `NodeCertificateChangedException` with the `Fingerprint` the node showed,
+  which `IsUnverifiedTls` never counts as an unverified certificate. `ReadCertificateAsync(daemonUrl, proxy)` runs the
+  TLS handshake of an `https://` node only, refuses it, and returns the `NodeCertificate` it showed (`Fingerprint`,
+  `IssuedTo`, `IssuedBy`, `ValidUntil`, `Vouched` when a trusted authority vouches for it and the name), so the node
+  receives no request.
+- `NodePin` reads and checks pins: the SHA-256 of the DER leaf certificate as 64 lower-case hex digits
+  (`IsPin`, `Of(certificate)`), `TryParse(text)` for a typed or pasted fingerprint (any case, with or without colons
+  or white space, after an optional `...=` label), `CanPin(address)` for an `https://` node that is not an `.onion` or
+  `.i2p` name, and `Grouped(pin)` for display.
 - `LoopbackListeners.HeldByAnotherAccount(port)` is true when a program of another account on this computer listens on
   that loopback port (IPv4 or IPv6, a loopback address or all addresses). It is also true when the owner of a listener
   on the port cannot be read on two reads in a row (macOS, for one). It is false when nobody does or when only this

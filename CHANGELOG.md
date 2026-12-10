@@ -3,6 +3,31 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## Unreleased
+
+### Added
+- The certificate of an `https://` node can be pinned in Manage wallet, Name & node. *Check certificate* shows what
+  the node presents (its SHA-256 fingerprint, who it was issued to and by, and until when it is valid) without
+  sending it a request, and *Pin this certificate* keeps the fingerprint with the wallet in the vault. A fingerprint
+  pasted from the node's operator is compared with it first. monero-wallet-rpc then accepts that node only with that
+  certificate, directly and through Tor or a proxy, and so do the program's own checks (Test, Add to backups, the
+  sync line and the watch for a silent node). This closes the known limitation of 1.0.5.
+- Pins go with their nodes: into the backup list, where a pinned node is marked *Pinned*, and back when a backup is
+  picked. Pinning or unpinning the wallet's node, and any move to or from a pinned node, restarts the wallet's
+  backend, without a rescan, because monero-wallet-rpc applies a pin only when it starts.
+- When a pinned node shows another certificate, nothing syncs from it. The sync line says the certificate changed, a
+  closable notice gives the new fingerprint, and after about a minute the wallet moves to its first backup node that
+  answers. Manage offers to trust the new certificate or to remove the pin; nothing is pinned again by itself.
+- Under an unpinned `https://` node, Manage says that its certificate is not pinned.
+
+### Changed
+- The vault keeps a `pins` field for every wallet, written in every slot whether it holds a pin or not. A vault
+  from 1.0.5 opens unchanged, and 1.0.5 opens a vault from this release but ignores its pins and drops them at its
+  next save.
+- A secure wallet uses the pin of its stored wallet's node, for its session only.
+- *Test* and *Add to backups* still refuse an unpinned node whose certificate is self-signed, and now say that
+  pinning it lets them pass.
+
 ## 1.0.5
 
 Still a beta and unaudited. This release fixes the findings of two outside code reviews of 1.0.4 that held up

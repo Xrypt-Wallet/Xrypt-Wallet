@@ -157,6 +157,9 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
   a wallet restored and synced and a payment sent, and fail if three seed words in a row, either private key or
   the wallet file's password appear in it, or if anything connects anywhere but the wallet's node. Node names are
   resolved by Tor, never on this computer.
+- **Pinned node certificates.** An `https://` node can be pinned to its certificate, so that through Tor, a proxy
+  or directly, the wallet syncs only from the node that shows it, and says so when it changes. Without a pin the
+  connection is encrypted but the node is not authenticated. See [Pin a node's certificate](#pin-a-nodes-certificate).
 - **What Tor cannot hide.** The node still sees which blocks a wallet asks for and the transactions it sends, and
   Tor's own files show that it is used on this computer. See [SECURITY.md](SECURITY.md#network-and-tor).
 
@@ -175,6 +178,7 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Coin choice | Tick the coins of an account a payment may use. The rest are held back for that payment, and the result is checked against the choice before review. Send max sweeps only the chosen coins. |
 | Secure wallet | A separate wallet made from the seed and a passphrase typed at each open and never stored. Nothing of it is kept in the vault, and its files can optionally be kept in a folder you choose. |
 | Backup nodes | Up to four per wallet. The wallet moves to the first one that answers when its own node stops, never during a payment. |
+| Pinned node certificates | Pin the certificate of an `https://` node in Manage. The wallet and its checks then accept that node only with that certificate, through Tor or a proxy too, and say so when it changes. See [Pin a node's certificate](#pin-a-nodes-certificate). |
 | Proofs | The transaction key of any payment sent (safe to share, since it cannot spend), a check for anyone's payment, signed messages, and reserve proofs, each made and checked in Tools. |
 | Address check on import | Importing a seed shows the derived primary address for confirmation before anything is saved, which catches a wrong seed offset, a typo or the wrong network. |
 | Remember sync progress | Optional. Unlocking continues where each wallet's scan stopped instead of scanning again, from an encrypted `wallets.cache` built like the vault, with one equal part per password. See [Restore heights](#restore-heights). |
@@ -373,10 +377,34 @@ Tools also offers the following.
   minute, until the lock, so switching back is instant. The vault reopens on the wallet used last. Lock locks them
   all.
 - **Manage.** Rename the wallet, change its node (typed, or picked from the public nodes of the wallet's network;
-  applies at once with no rescan), create and name accounts (separate balances inside one wallet, picked next to the
+  applies at once with no rescan) and pin the certificate of an `https://` node, create and name accounts (separate balances inside one wallet, picked next to the
   balance), show its seed and keys or its wallet info (address, public and private keys, kind, network, restore
   height; both after your password), or remove it from the vault (with your password and its name). The last wallet
   cannot be removed. A removed wallet's money stays on the blockchain, reachable only with its seed.
+
+### Pin a node's certificate
+
+The traffic to an `https://` node is encrypted, but without a pin nothing checks who answers, so someone who can
+intercept the connection can pose as the node. To pin it, put the node in the field in Manage, Name & node (typed, or
+the wallet's own), press *Check certificate*, compare the fingerprint with the one the node's operator gives, and
+press *Pin this certificate*. A fingerprint pasted into the field beside it is compared first, and a different one is
+refused. The pin is sealed with the wallet in the vault, goes with the node into the backup list (marked *Pinned*),
+and holds through Tor or a proxy too. Pinning or unpinning the wallet's own node restarts its backend, without a
+rescan. A node you only typed in the field keeps its pin once you press *Switch to this node* or *Add to backups*.
+`.onion` and `.i2p` nodes are authenticated by Tor and I2P and are not offered a pin.
+
+A node operator reads the fingerprint with OpenSSL:
+
+- monerod's own certificate, which `monerod --rpc-ssl enabled` writes as `rpc_ssl.crt` into its data folder and
+  keeps across restarts: `openssl x509 -in rpc_ssl.crt -noout -fingerprint -sha256`
+- the certificate a reverse proxy serves, read from any computer:
+  `openssl s_client -connect node.example.org:18089 < /dev/null 2> /dev/null | openssl x509 -noout -fingerprint -sha256`
+
+A certificate from a public authority (Let's Encrypt and the like) is replaced at every renewal, about every 60 to
+90 days, and each one shows as a changed certificate. Nothing then syncs from the node, the sync line says *The
+certificate of this node changed*, and after about a minute the wallet moves to its first backup that answers. Manage
+offers *Trust the new certificate* or *Remove the pin*; nothing is pinned again by itself. A pin proves who the node
+is, not that it is honest ([SECURITY.md](SECURITY.md#encryption-to-the-node)).
 
 ### Contacts, history and notes
 
@@ -538,6 +566,7 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/add-wallet.png" alt="Add a wallet" /><br/>New, from a seed, from keys, or watch-only. | <img src="docs/screenshots/wallet-watch-only.png" alt="Watch-only" /><br/>A watch-only wallet, which cannot spend. |
 | <img src="docs/screenshots/wallet-manage.png" alt="Manage" /><br/>Manage: name, node, accounts, backup, removal. | <img src="docs/screenshots/wallet-manage-info.png" alt="Wallet info" /><br/>Wallet info after the password. |
 | <img src="docs/screenshots/wallet-manage-node-picker.png" alt="Node picker" /><br/>Public nodes of the wallet's own network. | <img src="docs/screenshots/wallet-manage-nodes.png" alt="Backup nodes" /><br/>Up to four backup nodes, tried in order. |
+| <img src="docs/screenshots/wallet-manage-cert.png" alt="Checking a node's certificate" /><br/>An `https://` node's certificate, checked before it is pinned. | <img src="docs/screenshots/wallet-cert-changed.png" alt="A changed certificate" /><br/>A pinned node that shows another certificate. |
 | <img src="docs/screenshots/wallet-secure.png" alt="Secure wallet" /><br/>A secure wallet from the seed and a passphrase that is never stored. | <img src="docs/screenshots/wallet-sync-hint.png" alt="Sync hint" /><br/>A rescan, with the hint about Remember sync progress. |
 | <img src="docs/screenshots/settings.png" alt="Settings" /><br/>Settings: wallet backend, network and privacy, security. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="Integrity check notice" /><br/>A browser connection changed by another program, with Review. |
 | <img src="docs/screenshots/settings-tor.png" alt="Built-in Tor" /><br/>The built-in Tor, connected. | <img src="docs/screenshots/settings-tor-installing.png" alt="Installing Tor" /><br/>Download & install Tor, verified against Tor Project's key. |
@@ -676,6 +705,7 @@ the published exe. A release is drafted only after that Windows test passes on t
 | "The wallet could not start" banner | Xrypt cannot find or start `monero-wallet-rpc`. Open Settings, set the binary path (or use Download & install), press Test, then Retry. |
 | "Another program is answering on the wallet backend's port" | Something else took the random port before wallet-rpc could. Close other wallet software and press Retry, since a fresh port is chosen each time. |
 | Stuck on "Reaching the node" | The node is down, still syncing, or on the wrong network. In Manage, Node, press Test, or switch the wallet to another node ([Add, switch and manage wallets](#add-switch-and-manage-wallets)). A node that does not answer at all holds that wallet's monero-wallet-rpc for each connection attempt (about 20 s on Windows, up to 2 minutes on Linux) before anything else gets an answer, so test a node before applying it. |
+| "The certificate of this node changed" | The node's certificate is not the one pinned for it: renewed, replaced, or someone posing as the node. Nothing syncs from it, and after about a minute the wallet moves to a backup node. Get the new fingerprint from the node's operator, compare it in Manage, Name & node, then press *Trust the new certificate*, or *Remove the pin* ([Pin a node's certificate](#pin-a-nodes-certificate)). |
 | "The vault is full" | One password's profile has to fit in 256 KiB. Hundreds of wallets, contacts and notes fit, but not without limit. Remove some (long notes first) and try again. Nothing was written. |
 | "Your firewall or security software is blocking tor" | Allow the `tor` file named in the message to make outgoing connections (Windows Defender Firewall, or your security product), then press Start or restart in Settings. |
 | "Tor is connecting" never finishes | Settings, Network & privacy shows Tor's own progress. A network that blocks Tor cannot be reached without bridges, which are not supported yet. Use A SOCKS proxy of my own with a Tor that has bridges, or Direct. |
