@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="1.0.5.0" name="Xrypt.App" />
+  <assemblyIdentity version="1.0.6.0" name="Xrypt.App" />
   <!-- Runs with the rights of whoever starts it, never elevated, and takes no UI access to other programs. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>

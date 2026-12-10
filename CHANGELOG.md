@@ -3,7 +3,11 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
-## Unreleased
+## 1.0.6
+
+Still a beta and unaudited. This release lets the certificate of an `https://` node be pinned in Manage
+wallet, Name & node, so that monero-wallet-rpc and the program's own checks accept that node only with that
+certificate.
 
 ### Added
 - The certificate of an `https://` node can be pinned in Manage wallet, Name & node. *Check certificate* shows what
@@ -27,6 +31,11 @@ release notes.
 - A secure wallet uses the pin of its stored wallet's node, for its session only.
 - *Test* and *Add to backups* still refuse an unpinned node whose certificate is self-signed, and now say that
   pinning it lets them pass.
+
+### Known limitation
+- The certificate of an `https://` node that is not pinned is still not checked on the wallet's own connection, as
+  SECURITY.md says under "Encryption to the node". Pinning it in Manage, an `.onion` node, or your own node avoids
+  this.
 
 ## 1.0.5
 
