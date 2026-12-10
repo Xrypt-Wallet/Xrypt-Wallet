@@ -32,19 +32,26 @@ public sealed class NodePinChainTests(ITestOutputHelper output)
     private static WalletRpcOptions Options(string? proxy = null) =>
         IntegrationEnv.Options with { ProxyAddress = proxy, AllowMismatchedDaemonVersion = IntegrationEnv.IsRegtest };
 
-    private static async Task<WalletCredentials> NewWalletOnAsync(string address, string? pin)
+    /// <summary>Makes a wallet on <paramref name="address"/> with <paramref name="pin"/>, then grows the chain past the
+    /// wallet's restore height and returns the node's tip. CI starts the chain at its genesis block and the other test
+    /// classes mine as they run, so without these blocks a wallet could have nothing to sync, whatever its pin.</summary>
+    private static async Task<(WalletCredentials Wallet, ulong Tip)> NewWalletOnAsync(string address, string? pin)
     {
         string mnemonic;
         ulong height;
+        string own;
         await using (MoneroWalletService gen = IntegrationEnv.NewService())
         {
             (mnemonic, height) = await gen.GenerateNewSeedAsync(IntegrationEnv.Network, IntegrationEnv.Daemon!);
+            own = await gen.ValidateSeedOpensAsync(MoneroIntegrationTests.Secrets(mnemonic, height));
         }
 
+        await IntegrationEnv.MineAsync(own, 3);
+        ulong tip = await MoneroDiagnostics.ProbeDaemonAsync(IntegrationEnv.Daemon!, null);
         WalletCredentials wallet = MoneroIntegrationTests.Secrets(mnemonic, height);
         wallet.DaemonAddress = address;
         wallet.SetPin(address, pin);
-        return wallet;
+        return (wallet, tip);
     }
 
     [Fact]
@@ -54,13 +61,14 @@ public sealed class NodePinChainTests(ITestOutputHelper output)
 
         using X509Certificate2 cert = RelayCertificates.Make("node.test");
         await using var relay = new TlsRelay(cert, NodePort());
-        WalletCredentials wallet = await NewWalletOnAsync(relay.Url, NodePin.Of(cert));
+        (WalletCredentials wallet, ulong tip) = await NewWalletOnAsync(relay.Url, NodePin.Of(cert));
 
         await using var svc = new MoneroWalletService(IntegrationEnv.WalletRpc!, Options());
         await svc.OpenAsync(wallet);
         await svc.RefreshAsync();
 
-        Assert.True(await svc.GetHeightAsync() > 1, "the pinned wallet synced through the relay");
+        ulong height = await svc.GetHeightAsync();
+        Assert.True(height >= tip, $"the pinned wallet synced through the relay to the tip ({height} of {tip})");
         Assert.True(relay.Handshakes > 0, "monero-wallet-rpc reached the node over TLS");
         DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(relay.Url, null, NodePin.Of(cert));
         Assert.True(probe.Height > 1);
@@ -74,14 +82,15 @@ public sealed class NodePinChainTests(ITestOutputHelper output)
         using X509Certificate2 cert = RelayCertificates.Make("node.test");
         using X509Certificate2 other = RelayCertificates.Make("node.test");
         await using var relay = new TlsRelay(cert, NodePort());
-        WalletCredentials wallet = await NewWalletOnAsync(relay.Url, NodePin.Of(other));
+        (WalletCredentials wallet, ulong tip) = await NewWalletOnAsync(relay.Url, NodePin.Of(other));
 
         await using var svc = new MoneroWalletService(IntegrationEnv.WalletRpc!, Options());
         await svc.OpenAsync(wallet);
         Exception? refresh = await Record.ExceptionAsync(() => svc.RefreshAsync());
         ulong height = await svc.GetHeightAsync();
-        output.WriteLine($"refresh: {refresh?.GetType().Name ?? "no error"}, height {height}, relay handshakes {relay.Handshakes}");
+        output.WriteLine($"refresh: {refresh?.GetType().Name ?? "no error"}, height {height} of {tip}, relay handshakes {relay.Handshakes}");
 
+        Assert.True(tip > 1, "the chain has blocks past its genesis block to sync");
         Assert.True(height <= 1, "nothing synced from a node that shows another certificate");
         NodeCertificateChangedException changed = await Assert.ThrowsAsync<NodeCertificateChangedException>(
             () => MoneroDiagnostics.ProbeDaemonInfoAsync(relay.Url, null, NodePin.Of(other)));
@@ -99,13 +108,14 @@ public sealed class NodePinChainTests(ITestOutputHelper output)
         string address = $"https://node.test:{relay.Port}";
         Assert.DoesNotContain("--daemon-ssl-allow-any-cert",
             MoneroProcessManager.DaemonConnectionArguments(address, proxy.Address, untrustedDaemon: true, NodePin.Of(cert)));
-        WalletCredentials wallet = await NewWalletOnAsync(address, NodePin.Of(cert));
+        (WalletCredentials wallet, ulong tip) = await NewWalletOnAsync(address, NodePin.Of(cert));
 
         await using var svc = new MoneroWalletService(IntegrationEnv.WalletRpc!, Options(proxy.Address));
         await svc.OpenAsync(wallet);
         await svc.RefreshAsync();
 
-        Assert.True(await svc.GetHeightAsync() > 1, "the pinned wallet synced through the proxy");
+        ulong height = await svc.GetHeightAsync();
+        Assert.True(height >= tip, $"the pinned wallet synced through the proxy to the tip ({height} of {tip})");
         Assert.Contains(proxy.Targets, t => t.Host == "node.test" && t.Port == relay.Port);
         Assert.True(relay.Handshakes > 0);
         DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(address, proxy.Address, NodePin.Of(cert));
