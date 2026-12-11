@@ -12,9 +12,9 @@
 
     <!-- The release name, used by the tag, the archives, Settings and the extension; Version and FileVersion
          carry the same release for .NET and Windows. -->
-    <ReleaseVersion>1.0.6</ReleaseVersion>
-    <Version>1.0.6</Version>
-    <FileVersion>1.0.6.0</FileVersion>
+    <ReleaseVersion>1.0.7</ReleaseVersion>
+    <Version>1.0.7</Version>
+    <FileVersion>1.0.7.0</FileVersion>
     <InformationalVersion>$(ReleaseVersion)</InformationalVersion>
     <AssemblyName>Xrypt</AssemblyName>
     <Product>Xrypt</Product>

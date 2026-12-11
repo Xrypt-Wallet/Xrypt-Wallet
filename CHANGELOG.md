@@ -3,6 +3,63 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.0.7
+
+Still a beta and unaudited. This release checks the certificate of an `https://` node from the first time a wallet
+meets it, adds Tor bridges for networks that block Tor, signs the release checksums with a PGP key, and fixes the
+findings of a review made before the release.
+
+### Fixed
+- The program's own TLS connections (node checks, *Check certificate*, price rates, and the downloads of
+  monero-wallet-rpc and Tor) no longer fetch a missing certificate of a chain, or revocation data, from an address
+  the server's certificate names. That request went around Tor and the proxy and showed your IP address to whoever
+  answered. Chains are now built only from what the server sends and what this computer holds.
+- The same connections no longer resume an earlier TLS session, which let a node link checks made on different
+  wallets' Tor circuits, or before and after a lock, to one program.
+- A password change made with a wallet open no longer writes wallets.cache while Remember sync progress is off, and
+  with the setting off a lock removes a cache left by an earlier version.
+- A password still being checked when Windows locks or sleeps no longer opens the wallet afterwards.
+- On Windows, a stop between the two renames of a vault save could leave no wallets.dat, and setting up a vault
+  then shredded what was left. The next start, and a setup, now put the vault back.
+- A save that carries a duress wipe overwrites the version it replaces even where the folder cannot be flushed.
+- In the Browser link, a selection in a frame with no web address of its own was attributed to the page around it;
+  it now names no site.
+- Installing the same release of Tor again no longer deletes the copy in place, so a running Tor on Windows is left
+  whole; Settings asks to stop Tor first.
+
+### Added
+- An `https://` node that is not pinned is no longer taken on trust. The first time a wallet meets one, Xrypt reads
+  the node's certificate by the wallet's own route, runs the wallet pinned to it for that session, and offers in a
+  closable notice to keep the pin, showing the fingerprint. *Switch to this node*, *Add to backups* and a failover
+  read a node first in the same way. *Use without checking* skips pinning for a node on purpose; the choice is kept
+  with the wallet and shown in Manage and on the backup rows. A change of a pinned certificate is handled as in
+  1.0.6. This closes the known limitation of 1.0.6.
+- Tor bridges, for networks that block Tor: obfs4, Snowflake and meek built in, and bridge lines you paste (obfs4,
+  webtunnel, meek and Snowflake, or plain bridges). The transport program `lyrebird` and the bridge list come from
+  the same Tor Project bundle and signature as `tor`, are hashed when installed and checked again before every
+  start. Settings, Network & privacy, and the first-run Tor setup offer them.
+- Releases carry `SHA256SUMS.asc`, a PGP signature of `SHA256SUMS` made with the Xrypt release key. Its fingerprint
+  is in README.md, SECURITY.md, RELEASE.md and the release notes, and README.md says how to verify a download on
+  Windows, Linux and macOS.
+
+### Changed
+- The vault keeps an `unchecked` field for every wallet, written in every slot. A vault from 1.0.6 opens unchanged,
+  and its unpinned `https://` nodes ask for a pin once; 1.0.6 opens a vault from this release but drops the field at
+  its next save.
+- A secure wallet takes the pin, or the choice not to check, of its stored wallet's node, and reads the node first
+  otherwise.
+- Tor installed by this release also carries the bridge transport. A Tor installed earlier keeps working without
+  bridges until Download & install is pressed again.
+- The release workflow refuses to draft a release while no release key is published, and checks the signature
+  after publishing.
+
+### Known limitation
+- A node's certificate is trusted at the first meeting, so someone who intercepts that first connection can still
+  pose as the node; compare the fingerprint with one the operator gives. `http://` nodes are not authenticated. A
+  wallet cannot start for the first time while its unpinned `https://` node is down.
+- Bridges need the Tor that Xrypt installs for any transport. Downloading Tor itself still needs torproject.org, or
+  your own proxy, or a tor you install by hand.
+
 ## 1.0.6
 
 Still a beta and unaudited. This release lets the certificate of an `https://` node be pinned in Manage
