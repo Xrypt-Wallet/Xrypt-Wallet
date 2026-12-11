@@ -117,11 +117,17 @@ public static class MoneroDiagnostics
     public static async Task<ulong> ProbeDaemonAsync(string daemonAddress, string? proxyAddress, string? pin, CancellationToken ct = default) =>
         (await ProbeDaemonInfoAsync(daemonAddress, proxyAddress, pin, ct).ConfigureAwait(false)).Height;
 
+    /// <summary>Works like <see cref="ProbeDaemonAsync(string, string?, CancellationToken)"/> under <paramref name="trust"/>
+    /// (see <see cref="ProbeDaemonInfoAsync(string, string?, NodeTrust, CancellationToken)"/>).</summary>
+    public static async Task<ulong> ProbeDaemonAsync(string daemonAddress, string? proxyAddress, NodeTrust trust, CancellationToken ct = default) =>
+        (await ProbeDaemonInfoAsync(daemonAddress, proxyAddress, trust, ct).ConfigureAwait(false)).Height;
+
     /// <summary>Returns whether <paramref name="ex"/>, from <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/>,
-    /// means an unpinned node answered over TLS with a certificate this check does not accept (self-signed, or not for
-    /// that name). The wallet backend accepts any certificate of an unpinned node (see
-    /// <see cref="MoneroProcessManager.DaemonSslMode"/>), so such a node may sync well, and its silence is not to be
-    /// read from this. A pinned node that shows another certificate is refused by the backend too, so that case
+    /// means a node checked without a pin answered over TLS with a certificate this check does not accept (self-signed,
+    /// or not for that name). That happens to a node not pinned yet, which only the typed-node Test asks this way, and to
+    /// an https:// node on an .onion name, which the backend reaches without checking its certificate (see
+    /// <see cref="MoneroProcessManager.DaemonSslMode"/>), so such a node may sync well, and its silence is not to be read
+    /// from this. A pinned node that shows another certificate is refused by the backend too, so that case
     /// (<see cref="NodeCertificateChangedException"/>) never counts here.</summary>
     public static bool IsUnverifiedTls(Exception ex)
     {
@@ -153,15 +159,26 @@ public static class MoneroDiagnostics
     /// node is accepted only when its leaf certificate is the pinned one, whatever the chain or the name, which is the
     /// rule wallet-rpc applies to a pinned node, and any other certificate raises
     /// <see cref="NodeCertificateChangedException"/>.</summary>
-    public static async Task<DaemonProbe> ProbeDaemonInfoAsync(string daemonAddress, string? proxyAddress, string? pin, CancellationToken ct = default)
+    public static async Task<DaemonProbe> ProbeDaemonInfoAsync(string daemonAddress, string? proxyAddress, string? pin, CancellationToken ct = default) =>
+        await ProbeDaemonInfoAsync(daemonAddress, proxyAddress, pin is null ? NodeTrust.ReadFirst : NodeTrust.Pinned(pin), ct).ConfigureAwait(false);
+
+    /// <summary>Works like <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/> under
+    /// <paramref name="trust"/>, the way the wallet backend treats the node. <see cref="NodeTrustKind.Pinned"/> accepts
+    /// only the pinned leaf. <see cref="NodeTrustKind.NotChecked"/> accepts any certificate of a node that can be pinned,
+    /// as the backend does with <c>--daemon-ssl-allow-any-cert</c>, so a node the backend reaches unchecked is not taken
+    /// for a silent one. <see cref="NodeTrustKind.ReadFirst"/>, a node not decided yet, and a not-checked .onion node use
+    /// the system's certificate authorities and the node's name, as an unpinned node did in 1.0.6.</summary>
+    public static async Task<DaemonProbe> ProbeDaemonInfoAsync(string daemonAddress, string? proxyAddress, NodeTrust trust, CancellationToken ct = default)
     {
         if (!DaemonAddress.TryParse(daemonAddress, out Uri baseUri))
         {
             throw new ArgumentException("Daemon address must be a valid http(s) URL.", nameof(daemonAddress));
         }
 
-        PinCheck? check = PinCheckFor(daemonAddress, pin);
-        using HttpClient http = DaemonClient(proxyAddress, timeout: null, check);
+        PinCheck? check = trust.Kind == NodeTrustKind.Pinned ? PinCheckFor(daemonAddress, trust.Pin ?? string.Empty) : null;
+        using HttpClient http = trust.Kind == NodeTrustKind.NotChecked && NodePin.CanPin(daemonAddress)
+            ? DaemonClient(proxyAddress, timeout: null, accept: AcceptAnyCheck.Accept)
+            : DaemonClient(proxyAddress, timeout: null, check);
         Uri probeUri = DaemonEndpoint(baseUri, "get_info");
 
         HttpResponseMessage response;
@@ -176,10 +193,8 @@ public static class MoneroDiagnostics
         catch (HttpRequestException ex) when (ex.InnerException is System.Security.Authentication.AuthenticationException authEx)
         {
             throw new InvalidOperationException(
-                $"The TLS connection to the node at {baseUri} could not be verified ({authEx.Message}). " +
-                "The wallet backend connects to an https:// node without checking its certificate unless the certificate is pinned, " +
-                "so the node may still sync, but nothing proves who is answering. Pin its certificate in Manage wallet, Name & node, " +
-                "or use a node you run or trust, preferably over Tor.", ex);
+                $"The TLS connection to the node at {baseUri} could not be verified ({authEx.Message}), " +
+                "so nothing proves who is answering. Pin its certificate in Manage wallet, Name & node, or choose Use without checking.", ex);
         }
         catch (HttpRequestException ex)
         {
@@ -310,12 +325,18 @@ public static class MoneroDiagnostics
     /// <summary>Creates the client of <see cref="DaemonClient(string?, TimeSpan?)"/>. With <paramref name="check"/>, the
     /// TLS handshake accepts the node only when its leaf certificate is the pinned one, whatever the chain or the name
     /// (the rule wallet-rpc applies to a pinned node), and system certificate authorities play no part.</summary>
-    internal static HttpClient DaemonClient(string? proxyAddress, TimeSpan? timeout, PinCheck? check)
+    internal static HttpClient DaemonClient(string? proxyAddress, TimeSpan? timeout, PinCheck? check) =>
+        DaemonClient(proxyAddress, timeout, accept: check is null ? null : check.Accept);
+
+    /// <summary>Creates the client of <see cref="DaemonClient(string?, TimeSpan?)"/>, whose TLS handshake accepts the node
+    /// exactly when <paramref name="accept"/> accepts its leaf certificate (a <see cref="PinCheck"/>, or
+    /// <see cref="AcceptAnyCheck"/> for a node the backend does not check), or by the system's rules without one.</summary>
+    private static HttpClient DaemonClient(string? proxyAddress, TimeSpan? timeout, Func<System.Security.Cryptography.X509Certificates.X509Certificate?, bool>? accept)
     {
         SocketsHttpHandler handler = NodeHandler(proxyAddress);
-        if (check is not null)
+        if (accept is not null)
         {
-            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) => check.Accept(certificate);
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) => accept(certificate);
         }
 
         return new HttpClient(handler, disposeHandler: true)
@@ -390,7 +411,12 @@ public static class MoneroDiagnostics
     /// </summary>
     /// <exception cref="ArgumentException">The address is not an https:// node that can be pinned.</exception>
     /// <exception cref="InvalidOperationException">The node could not be reached or showed no certificate.</exception>
-    public static async Task<NodeCertificate> ReadCertificateAsync(string daemonAddress, string? proxyAddress, CancellationToken ct = default)
+    public static Task<NodeCertificate> ReadCertificateAsync(string daemonAddress, string? proxyAddress, CancellationToken ct = default) =>
+        ReadCertificateAsync(daemonAddress, proxyAddress, ProbeTimeout, ct);
+
+    /// <summary>As <see cref="ReadCertificateAsync(string, string?, CancellationToken)"/>, with <paramref name="timeout"/>
+    /// for the whole read in place of the node checks' 10 s.</summary>
+    internal static async Task<NodeCertificate> ReadCertificateAsync(string daemonAddress, string? proxyAddress, TimeSpan timeout, CancellationToken ct)
     {
         if (!NodePin.CanPin(daemonAddress) || !DaemonAddress.TryParse(daemonAddress, out Uri baseUri))
         {
@@ -416,7 +442,7 @@ public static class MoneroDiagnostics
             return false; // the handshake ends here, before any request
         };
 
-        using var http = new HttpClient(handler, disposeHandler: true) { Timeout = ProbeTimeout, MaxResponseContentBufferSize = MaxProbeResponseBytes };
+        using var http = new HttpClient(handler, disposeHandler: true) { Timeout = timeout, MaxResponseContentBufferSize = MaxProbeResponseBytes };
         try
         {
             using HttpResponseMessage response = await http.GetAsync(DaemonEndpoint(baseUri, "get_info"), ct).ConfigureAwait(false);

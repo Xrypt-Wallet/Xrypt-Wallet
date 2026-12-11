@@ -110,6 +110,7 @@ internal static class SlotContent
                 DaemonAddress = w.DaemonAddress,
                 BackupNodes = w.BackupNodes,
                 Pins = OwnPins(w),
+                Unchecked = OwnUnchecked(w),
                 EphemeralWalletPassword = w.EphemeralWalletPassword,
                 SubaddressCounts = w.SubaddressCounts,
                 Labels = w.Labels,
@@ -167,6 +168,7 @@ internal static class SlotContent
                 Payments = ReadPayments(w.Payments),
             };
             wallet.NodePins = OwnPins(wallet, w.Pins);
+            wallet.UncheckedNodes = OwnUnchecked(wallet, w.Unchecked);
             profile.Wallets.Add(wallet);
         }
 
@@ -223,6 +225,38 @@ internal static class SlotContent
         }
 
         return pins;
+    }
+
+    /// <summary>Returns the nodes <paramref name="wallet"/> uses without checking their certificate, as they are stored:
+    /// one entry per node, only for its own nodes that can be pinned and have no pin (a pin wins), keyed by the address as
+    /// the wallet holds it, in the order of its nodes. Taken from <paramref name="stored"/> when given (a slot being read,
+    /// where an entry that is not a clean address of the wallet's own nodes is dropped, so the node reads as not pinned
+    /// yet and never as not checked), and from the wallet itself otherwise. The pins have to be read first.</summary>
+    private static List<string> OwnUnchecked(WalletCredentials wallet, IEnumerable<string?>? stored = null)
+    {
+        WalletCredentials source = wallet;
+        if (stored is not null)
+        {
+            source = new WalletCredentials { DaemonAddress = wallet.DaemonAddress, BackupNodes = wallet.BackupNodes };
+            foreach (string? node in stored)
+            {
+                if (node is { Length: > 0 and <= WalletCredentials.MaxNodeAddressLength } && Xrypt.Engine.Rpc.DaemonAddress.IsValid(node))
+                {
+                    source.UncheckedNodes.Add(node);
+                }
+            }
+        }
+
+        var marked = new List<string>();
+        foreach (string node in new[] { wallet.DaemonAddress }.Concat(wallet.BackupNodes))
+        {
+            if (wallet.PinFor(node) is null && source.IsUnchecked(node) && !marked.Any(m => WalletCredentials.SameNode(m, node)))
+            {
+                marked.Add(node);
+            }
+        }
+
+        return marked;
     }
 
     /// <summary>Reads the sent payments of a slot in their written order. A payment whose id or key does not have
@@ -291,6 +325,10 @@ internal static class SlotContent
 
         // Written in every slot, as {} when empty, like "nodes". Keyed by node address; a slot without it has no pins.
         [JsonPropertyName("pins")] public Dictionary<string, string>? Pins { get; set; }
+
+        // Written in every slot, as [] when empty, right after "pins", so every slot has the same fields whichever nodes
+        // were pinned or skipped. A slot without it has no skipped node.
+        [JsonPropertyName("unchecked")] public List<string>? Unchecked { get; set; }
         [JsonPropertyName("ephemeralWalletPassword")] public string? EphemeralWalletPassword { get; set; }
         [JsonPropertyName("subaddresses")] public Dictionary<uint, uint>? SubaddressCounts { get; set; }
         [JsonPropertyName("labels")] public Dictionary<string, string>? Labels { get; set; }

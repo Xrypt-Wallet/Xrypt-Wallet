@@ -393,7 +393,7 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
 
             if (fromNow)
             {
-                ulong tip = await TipAsync(parent.DaemonAddress, parent.PinFor(parent.DaemonAddress), _leave.Token);
+                ulong tip = await TipAsync(parent.DaemonAddress, parent.TrustFor(parent.DaemonAddress), _leave.Token);
                 if (Abandoned)
                 {
                     return;
@@ -418,11 +418,16 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
                 DaemonAddress = parent.DaemonAddress,
             };
 
-            // The node of the stored wallet comes with its pinned certificate, held for this session only like
-            // everything else of a secure wallet.
+            // The node of the stored wallet comes with its pinned certificate, or with the choice to use it without
+            // checking, held for this session only like everything else of a secure wallet. A node not pinned yet is
+            // read first when the secure wallet starts, as any other is.
             if (parent.PinFor(parent.DaemonAddress) is { } pin)
             {
                 wallet.SetPin(wallet.DaemonAddress, pin);
+            }
+            else if (parent.IsUnchecked(parent.DaemonAddress))
+            {
+                wallet.MarkUnchecked(wallet.DaemonAddress, skip: true);
             }
 
             EnteredKeys check = keys;
@@ -484,6 +489,11 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
         catch (TorNotReadyException)
         {
             Error = "The built-in Tor is not connected yet, so the node is out of reach. Try again shortly.";
+        }
+        catch (NodeCertificateUnreadableException)
+        {
+            // The node's certificate is read before the seed reaches it; the passphrase was never tried.
+            Error = NodeCertificateUnreadableException.Reason + " Check the node and try again.";
         }
         catch (OperationCanceledException) when (Abandoned)
         {
@@ -577,11 +587,11 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
 
     /// <summary>Returns the node height, or 0 when the node is unreachable, too slow to answer or still
     /// syncing.</summary>
-    private static async Task<ulong> TipAsync(string daemon, string? pin, CancellationToken ct)
+    private static async Task<ulong> TipAsync(string daemon, NodeTrust trust, CancellationToken ct)
     {
         try
         {
-            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemon, await AppServices.Instance.GetNetworkProxyAsync(daemon, ct), pin, ct);
+            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemon, await AppServices.Instance.GetNetworkProxyAsync(daemon, ct), trust, ct);
             return probe.StillSyncing ? 0 : probe.Height;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

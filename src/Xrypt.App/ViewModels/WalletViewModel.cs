@@ -590,6 +590,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         CancellationToken ct = _cts.Token; // read once, because the source is disposed after the lock while the token stays usable
         StartupFailed = false;
         IsReady = false;
+        OnBackendStarting();
         _tipAsked = null; // a reopened wallet (on another node, for example) asks for the tip at once
         try
         {
@@ -625,6 +626,11 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
                 ct.ThrowIfCancellationRequested();
                 Status = resume is not null ? "Opening the wallet where its scan ended…"
                     : _secrets.Kind == WalletKind.Seed ? "Restoring the wallet from its seed…" : "Restoring the wallet from its keys…";
+                if (_secrets.TrustFor(_secrets.DaemonAddress).Kind == NodeTrustKind.ReadFirst)
+                {
+                    SyncText = "Reading the certificate of the node…"; // the backend starts pinned to what it shows
+                }
+
                 await OpenBackendAsync(resume, ct);
             }
             finally
@@ -642,6 +648,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
                 return;
             }
 
+            OnBackendStarted(_wallet.SessionCertificate);
             IsReady = true;
             Status = "Syncing in the background…";
 
@@ -658,7 +665,8 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         {
             // Not logged, because the log must not reveal that a secure wallet was opened. It cannot be retried without
             // its passphrase.
-            ShowStartupFailure("The secure wallet could not be opened: " + Friendly(ex) + " " + SecureRetryText);
+            ShowStartupFailure("The secure wallet could not be opened: "
+                               + (ex is NodeCertificateUnreadableException ? NodeCertificateUnreadableException.Reason : Friendly(ex)) + " " + SecureRetryText);
         }
         catch (Exception ex)
         {
@@ -947,7 +955,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             try
             {
                 StoreDaemonProbe(await (ProbeNodeForCheck?.Invoke(node, _cts.Token)
-                                        ?? MoneroDiagnostics.ProbeDaemonInfoAsync(node, _route, _secrets.PinFor(node), _cts.Token)));
+                                        ?? MoneroDiagnostics.ProbeDaemonInfoAsync(node, _route, CheckTrustFor(node), _cts.Token)));
                 NoteNodeAnswered();
                 if (_certificateChange is not null)
                 {
@@ -957,8 +965,9 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             }
             catch (NodeCertificateChangedException ex)
             {
-                // The pinned node shows another certificate. wallet-rpc refuses it as well, so it counts as silent and
-                // a minute of these moves the wallet to a backup node; nothing is pinned again by itself.
+                // The pinned node, or the node not pinned yet whose certificate was read at the start, shows another
+                // certificate. wallet-rpc refuses it as well, so it counts as silent and a minute of these moves the
+                // wallet to a backup node; nothing is pinned again by itself.
                 StoreDaemonProbe(default);
                 if (!_cts.IsCancellationRequested && _secrets.DaemonAddress == node)
                 {

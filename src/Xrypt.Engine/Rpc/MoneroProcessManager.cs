@@ -31,6 +31,11 @@ public sealed record WalletRpcOptions
     /// <summary>Gets a port to bind on the first attempt only, with free ports after that, so a test can act as the
     /// program that takes the port between selection and binding. Tests only.</summary>
     internal int? FirstPortForTesting { get; init; }
+
+    /// <summary>Gets whether the backend only makes or checks a wallet (it reads an address and stops), so it never reads
+    /// a node's certificate first: a node not pinned yet is reached without checking its certificate, as before 1.0.7. A
+    /// pinned node stays pinned.</summary>
+    internal bool IsHelper { get; init; }
 }
 
 /// <summary>Signals that another process answered on the port chosen for the backend because it took the port before
@@ -80,6 +85,15 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// read from those bytes just before they were written. The flag is not on the command line and the file is shredded
     /// once the backend is up, so tests read it here; it holds no node address and no credential.</summary>
     internal bool PassedUntrustedDaemon { get; private set; }
+
+    /// <summary>Gets whether the config file bytes of the last start held <c>daemon-ssl-allow-any-cert=1</c>, read like
+    /// <see cref="PassedUntrustedDaemon"/>, so tests see whether the backend checks the node's certificate.</summary>
+    internal bool PassedAllowAnyCert { get; private set; }
+
+    /// <summary>Gets the certificate the node showed when this launch read it first (a node not pinned yet, see
+    /// <see cref="NodeTrust"/>). The backend runs pinned to it for the session, and the program offers to keep the pin;
+    /// nothing stores it here. Null when the launch used a stored pin, checked nothing, or has not read yet.</summary>
+    public NodeCertificate? SessionCertificate { get; private set; }
 
     public MoneroProcessManager(string walletRpcBinary, string? proxyAddress = null)
         : this(walletRpcBinary, new WalletRpcOptions { ProxyAddress = proxyAddress })
@@ -178,7 +192,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
     private async Task<MoneroRpcClient> StartFromSeedInternalAsync(WalletCredentials secrets, EnteredKeys? typed, CancellationToken ct)
     {
-        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, secrets.PinFor(secrets.DaemonAddress), ct).ConfigureAwait(false);
+        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, secrets.TrustFor(secrets.DaemonAddress), ct).ConfigureAwait(false);
 
         try
         {
@@ -258,7 +272,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
     private async Task<MoneroRpcClient> StartFromFilesCoreAsync(WalletCredentials secrets, WalletFiles files, EnteredKeys? typed, CancellationToken ct)
     {
-        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, secrets.PinFor(secrets.DaemonAddress), ct).ConfigureAwait(false);
+        MoneroRpcClient client = await LaunchAsync(secrets.Network, secrets.DaemonAddress, secrets.TrustFor(secrets.DaemonAddress), ct).ConfigureAwait(false);
         try
         {
             string walletDir = Path.Combine(_sessionDir!, "wallet");
@@ -295,10 +309,10 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
     /// <summary>
     /// Starts monero-wallet-rpc without an open wallet, ready for create_wallet or open_wallet, as seed generation
-    /// requires.
+    /// requires. This helper sends the node nothing but a height question, so the node's certificate is not checked.
     /// </summary>
     public Task<MoneroRpcClient> StartServerAsync(MoneroNetwork network, string daemonAddress, CancellationToken ct = default) =>
-        LaunchAsync(network, daemonAddress, pin: null, ct);
+        LaunchAsync(network, daemonAddress, NodeTrust.NotChecked, ct);
 
     /// <summary>The number of ports a launch tries before it gives up because other programs hold them.</summary>
     internal const int MaxLaunchAttempts = 3;
@@ -308,13 +322,18 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// be grabbed before the child binds it, by another backend starting at the same time (several wallets open at
     /// unlock) or by any other program, and nothing has been sent to it at that point. A port fixed by a test is kept.
     /// </summary>
-    private async Task<MoneroRpcClient> LaunchAsync(MoneroNetwork network, string daemonAddress, string? pin, CancellationToken ct)
+    private async Task<MoneroRpcClient> LaunchAsync(MoneroNetwork network, string daemonAddress, NodeTrust trust, CancellationToken ct)
     {
+        if (_options.IsHelper && trust.Kind == NodeTrustKind.ReadFirst)
+        {
+            trust = NodeTrust.NotChecked; // a helper that only makes or checks a wallet never reads a certificate first
+        }
+
         for (int attempt = 1; ; attempt++)
         {
             try
             {
-                return await LaunchOnceAsync(network, daemonAddress, pin, attempt, ct).ConfigureAwait(false);
+                return await LaunchOnceAsync(network, daemonAddress, trust, attempt, ct).ConfigureAwait(false);
             }
             catch (BackendPortTakenException) when (attempt < MaxLaunchAttempts && _options.FixedPortForTesting is null)
             {
@@ -323,7 +342,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         }
     }
 
-    private async Task<MoneroRpcClient> LaunchOnceAsync(MoneroNetwork network, string daemonAddress, string? pin, int attempt, CancellationToken ct)
+    private async Task<MoneroRpcClient> LaunchOnceAsync(MoneroNetwork network, string daemonAddress, NodeTrust trust, int attempt, CancellationToken ct)
     {
         if (_process is not null)
         {
@@ -337,6 +356,10 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         {
             throw new ArgumentException("Daemon address is not a valid http(s) URL.", nameof(daemonAddress));
         }
+
+        // The pin the backend starts under: the stored one, the one read from the node just now (a node not pinned yet),
+        // or none. A certificate that cannot be read stops the launch here, before anything connects to the node.
+        string? pin = await LaunchPinAsync(daemonAddress, trust, attempt, ct).ConfigureAwait(false);
 
         // Decided on each launch from the node's own report, and true only for a local node that reports a regtest
         // chain, never for mainnet, stagenet or testnet.
@@ -368,6 +391,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             nodeLines.CopyTo(config, login.Length);
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(login);
             PassedUntrustedDaemon = HasConfigLine(config, "untrusted-daemon=1"u8); // what wallet-rpc is told, read in place
+            PassedAllowAnyCert = HasConfigLine(config, "daemon-ssl-allow-any-cert=1"u8);
             WritePrivateFile(configFile, config); // zeroes config
 
             int port = _options.FixedPortForTesting ?? (attempt == 1 ? _options.FirstPortForTesting : null) ?? FreeLocalPort();
@@ -473,6 +497,88 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             client?.Dispose(); // a failed launch releases the HttpClient and its handler
             await StopAsync().ConfigureAwait(false); // and leaves no process or session folder
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Returns the pin the backend starts under for <paramref name="trust"/>. A pinned node gives its pin. A node not
+    /// pinned yet (<see cref="NodeTrust.ReadsFirst"/>) has its leaf certificate read by the backend's own route (Tor, the
+    /// user's proxy or direct), handshake only, and gives the pin of what it showed; that certificate becomes
+    /// <see cref="SessionCertificate"/>. The backend compares every later connection with it, so an impostor that appears
+    /// after the read is refused. A retry on another port keeps what the first attempt read, so a launch reads once. Any
+    /// other node gives none and starts unchecked, as before 1.0.7.
+    /// </summary>
+    /// <exception cref="NodeCertificateUnreadableException">The certificate of a node not pinned yet could not be read
+    /// (the node is down, Tor or the proxy did not carry it, or it showed none). Nothing has connected to the node.</exception>
+    private async Task<string?> LaunchPinAsync(string daemonAddress, NodeTrust trust, int attempt, CancellationToken ct)
+    {
+        if (trust.Kind == NodeTrustKind.Pinned)
+        {
+            SessionCertificate = null;
+            return NodePin.IsPin(trust.Pin)
+                ? trust.Pin
+                : throw new ArgumentException("A certificate pin has 64 lower-case hex digits.", nameof(trust));
+        }
+
+        if (trust.Kind != NodeTrustKind.ReadFirst || !NodeTrust.ReadsFirst(daemonAddress))
+        {
+            SessionCertificate = null;
+            return null;
+        }
+
+        if (attempt > 1 && SessionCertificate is { } earlier)
+        {
+            return earlier.Fingerprint;
+        }
+
+        SessionCertificate = null;
+        NodeCertificate shown;
+        try
+        {
+            shown = await ReadLaunchCertificateAsync(daemonAddress, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new NodeCertificateUnreadableException(ex);
+        }
+
+        if (!NodePin.IsPin(shown.Fingerprint))
+        {
+            throw new NodeCertificateUnreadableException(null);
+        }
+
+        SessionCertificate = shown;
+        return shown.Fingerprint;
+    }
+
+    /// <summary>Gets or sets how long one certificate read at a launch may take. A TLS handshake through Tor or a slow
+    /// proxy to a clearnet node can take longer than the 10 s of the interactive check, and wallet-rpc itself waited
+    /// longer than that before 1.0.7. Settable for tests.</summary>
+    internal static TimeSpan LaunchCertificateTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Reads the certificate for a launch, trying once more after a failure that the caller did not cause, so a
+    /// circuit that dropped the first handshake does not keep the wallet from opening.</summary>
+    private async Task<NodeCertificate> ReadLaunchCertificateAsync(string daemonAddress, CancellationToken ct)
+    {
+        for (int tryNumber = 1; ; tryNumber++)
+        {
+            try
+            {
+                return await MoneroDiagnostics.ReadCertificateAsync(daemonAddress, _options.ProxyAddress, LaunchCertificateTimeout, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception) when (tryNumber < 2)
+            {
+                // one more read
+            }
         }
     }
 
@@ -589,10 +695,12 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// "enabled" with the default system CA verification when a wallet is opened or created, asking for
     /// --daemon-ssl-allow-any-cert, --daemon-ssl-ca-certificates, --daemon-ssl-allowed-fingerprints or an .onion or .i2p
     /// domain. A CA file is checked without the host name and, without --daemon-ssl-allow-chained, only as the exact
-    /// leaf, so the system bundle would not provide real verification either. An https node therefore also gets
-    /// <c>--daemon-ssl-allow-any-cert</c> (<see cref="DaemonSslAllowAnyCert"/>). The traffic is always encrypted and the
-    /// certificate is not checked, as under "autodetect", which only logs an unverified certificate, unless the node is
-    /// pinned (see <see cref="DaemonConnectionArguments"/>), in which case the pin replaces the flag.
+    /// leaf, so the system bundle would not provide real verification either. An https node is therefore started pinned
+    /// (see <see cref="DaemonConnectionArguments"/>): to its stored pin, or to the certificate read from it at launch when
+    /// it is not pinned yet (<see cref="NodeTrust"/>). Only a node the user chose not to check, a node on this computer
+    /// that is not pinned, and an .onion or .i2p node get <c>--daemon-ssl-allow-any-cert</c>
+    /// (<see cref="DaemonSslAllowAnyCert"/>): the traffic is encrypted and the certificate is not checked, as under
+    /// "autodetect", which only logs an unverified certificate.
     /// </para>
     /// </summary>
     internal static string DaemonSslMode(string daemonAddress) =>
@@ -611,12 +719,14 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// address, TLS for an https:// node (see <see cref="DaemonSslMode"/>) and the SOCKS proxy (built-in Tor or the
     /// user's own), so the node never learns the user's real IP address.
     /// <para>
-    /// <c>--daemon-ssl-allow-any-cert</c> is added once, for an https:// node and for any proxy. With <c>--proxy</c>,
-    /// wallet2.cpp make_basic refuses to open or create a wallet unless the node can be verified or verification is
-    /// waived, and only an .onion or .i2p address with a port counts as verified, so without the flag no clearnet node
-    /// would work over Tor or a proxy. The certificate is then not checked, the same as the wallet-rpc default for an
-    /// http:// node, which tries TLS first and accepts any certificate. The flag is never repeated, because wallet-rpc
-    /// refuses to start with a duplicate.
+    /// Without <paramref name="pin"/>, <c>--daemon-ssl-allow-any-cert</c> is added once, for an https:// node and for
+    /// any proxy. Since 1.0.7 a launch passes a pin for every https:// node it can check (pinned, or read first), so no
+    /// pin means a node the user chose not to check, a loopback node, an .onion or .i2p node, an http:// node or a helper
+    /// backend. With <c>--proxy</c>, wallet2.cpp make_basic refuses to open or create a wallet unless the node can be
+    /// verified or verification is waived, and only an .onion or .i2p address with a port counts as verified, so without
+    /// the flag no such clearnet node would work over Tor or a proxy. The certificate is then not checked, the same as the
+    /// wallet-rpc default for an http:// node, which tries TLS first and accepts any certificate. The flag is never
+    /// repeated, because wallet-rpc refuses to start with a duplicate.
     /// </para>
     /// <para>
     /// <paramref name="untrustedDaemon"/> adds <c>--untrusted-daemon</c>. By default wallet-rpc trusts any node on a

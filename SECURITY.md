@@ -942,9 +942,9 @@ without `--daemon-ssl-allow-any-cert`, and accepts the node only when it shows t
 through Tor or a proxy alike. The program's own checks (Test, Add to backups, the sync line and the watch for a silent
 node) apply the same rule. Only the certificate the node shows is compared, not the chain above it or the name in it,
 which is how wallet-rpc checks a pin, so a certificate from a public authority is pinned by the node's own
-certificate and never by the authority's. monero-wallet-rpc reads a pin only when it starts, so pinning or unpinning
-the wallet's node, and any move to or from a pinned node, restarts the wallet's backend (it resumes where it
-stopped, without a rescan). A live node switch never carries a pin.
+certificate and never by the authority's. monero-wallet-rpc reads a pin only when it starts, so pinning another
+certificate than the one the wallet's backend runs under, removing a pin, and any move to or from a pinned node restart
+the wallet's backend (it resumes where it stopped, without a rescan). A live node switch never carries a pin.
 
 When a pinned node shows another certificate, nothing syncs from it, since wallet-rpc refuses it too. The sync line
 says the certificate changed, a closable notice gives the new fingerprint, and after about a minute the wallet moves to
@@ -959,19 +959,52 @@ public certificate authority, such as Let's Encrypt, is usually replaced every 6
 a changed certificate. The new fingerprint is worth comparing with one the node's operator gives out before it is
 trusted.
 
-The certificate of an unpinned `https://` node is not verified. The program adds `--daemon-ssl-allow-any-cert`,
+An `https://` node on another computer is not used without a certificate check unless you choose so. When a wallet
+starts on such a node and has no pin for it, the program first reads the certificate the node shows (the TLS handshake
+only, no request, by the wallet's own route: the built-in Tor, your proxy or direct) and starts monero-wallet-rpc
+pinned to that certificate for the session, exactly as for a stored pin. Every later connection of the session is
+compared with it, so a certificate that changes during the session is handled as a pinned one that changed. The wallet
+screen then shows the fingerprint in a closable notice with two choices: *Pin this certificate* keeps it for every
+session (without a restart, since the backend already runs under it), and *Use without checking* stops the check for
+that node from its next start, or at once with a restart when the node already shows another certificate than the one
+read, since nothing syncs until then. Closing the notice decides nothing, and it returns at the next start. Nothing is ever
+pinned by itself. The choice not to check a node is kept with the wallet in the vault, in a field every slot writes
+(empty when there is none), so it does not tell a real profile from a decoy either, and Manage and the backup list show
+such a node as "Not checked". *Remove the pin* makes a node one that is read at its next start, not one that is not
+checked. A wallet from an earlier release whose `https://` node was never pinned meets it this way at its next start.
+A secure wallet takes the pin, or the choice not to check, of its stored wallet's node, and is read first otherwise;
+since it keeps nothing, its notice has no buttons and says to pin the node in the stored wallet's Manage.
+
+Trust on first use cannot tell the node from someone who already intercepts the connection at that first read: the
+certificate read is then the impostor's, and the wallet runs under it until you check it. Compare the fingerprint with
+one the node's operator gives before you pin it. Through Tor, the exit relay is on that path for a clearnet node, which
+is one more reason to prefer an `.onion` node or your own.
+
+If the certificate cannot be read (the node is down, Tor or the proxy does not carry the connection, or the node shows
+none), the wallet does not start and nothing connects to the node; the message at the top offers Retry. A wallet whose
+node is not pinned yet therefore cannot start while that node is down, whereas a wallet whose node is pinned, or chosen
+not to be checked, opens as before.
+
+A node you chose not to check starts as an unpinned node did before: the program adds `--daemon-ssl-allow-any-cert`,
 because monero-wallet-rpc (v0.18.4) refuses `--daemon-ssl enabled` with only system certificate authorities, and its
 CA-file option does not check the host name, so it cannot verify an `https://` node the way a browser does (its
 default accepts an unverified certificate too, with a log warning). This keeps the traffic encrypted against someone
-listening, but someone who can intercept the connection can still impersonate the node, and Manage says "Certificate
-not pinned" under such a node. A `.onion` node reached through Tor (the built-in Tor, or your own SOCKS proxy) is
-encrypted and authenticated by Tor itself, and is not offered a pin.
+listening, but someone who can intercept the connection can impersonate the node. An `https://` node on this computer
+that is not pinned is treated the same way, without being asked: nothing crosses a network to reach it, and another
+account on its port is what the owner check above is for, so it is never read first, and Manage can still pin it. A
+`.onion` node reached through Tor (the built-in Tor, or your own SOCKS proxy) is encrypted and authenticated by Tor
+itself, and is not offered a pin. The short-lived backends that only make a new seed, or check that a seed or keys
+typed for a new wallet open, do not read a certificate first either: they read the wallet's address and stop, and a
+pinned node keeps its pin there. The check before a secure wallet opens reads the stored wallet's node first like the
+secure wallet itself.
 
-The program's own checks of an unpinned node verify its certificate against the system's certificate authorities and
-the host name. *Test* and *Add to backups* therefore refuse an unpinned node with a self-signed certificate, or one not
-made for the address typed, although the wallet would sync with it; pinning it first lets both pass. For the node a
-wallet already uses, such an answer is not taken as silence: the sync line shows no node height, and the wallet is not
-moved to a backup.
+The program's own checks follow the backend: a pinned node, and the wallet's node under the certificate read at its
+start, must show that certificate, and a node you chose not to check may show any. *Test* of a node typed in Manage
+that is not pinned yet checks its certificate against the system's certificate authorities and the host name, so it
+refuses a self-signed one. *Switch to this node* and *Add to backups* wait until such a node is pinned or chosen not to
+be checked; their first press reads its certificate. For the node a wallet already uses, an answer refused only by
+that system check (an `https://` `.onion` node, for example) is not taken as silence: the sync line shows no node
+height, and the wallet is not moved to a backup.
 
 Every TLS connection the program makes itself (node checks, *Check certificate*, price rates, the downloads of
 monero-wallet-rpc and Tor) builds the certificate chain only from what the server sends and the certificates on this
@@ -983,11 +1016,11 @@ TLS session is resumed either, because a session offered again on another wallet
 show the server that both connections come from one program.
 
 Through Tor or a proxy, monero-wallet-rpc refuses to open or create a wallet for any node it cannot verify (anything
-but a pinned node, or an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`.
-The program passes that flag with `--proxy` for every node that is not pinned, so for an unpinned clearnet node the
-certificate is not checked there either (as in wallet-rpc's default). Tor hides the IP address from the node, but an
-`http://` node's traffic is readable between the exit relay and the node, and nothing proves that an unpinned clearnet
-node is the one you meant. Use a pinned `https://` node, an `.onion` node, or your own, for that.
+but a pinned node, or an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`. A
+pinned node and a node read first are verified that way and need no flag; the program passes it with `--proxy` only for
+a node that is not checked. Tor hides the IP address from the node, but an `http://` node's traffic is readable between
+the exit relay and the node, and nothing proves that an `http://` node is the one you meant. Use a pinned `https://`
+node, an `.onion` node, or your own, for that.
 
 ### The height a new seed starts from
 
@@ -1015,9 +1048,17 @@ behind, by the same path as *Switch to this node*, so a node reached another way
 - The list goes round in its own order, so a node that failed is tried again only after the others.
 - A pinned node keeps its pin as a backup, and is asked and used under it; a pinned node that shows another
   certificate counts as one that did not answer.
+- A node you chose not to check keeps that choice as a backup, and is asked accepting any certificate.
+- A backup not pinned yet is read first, by its own route, and asked under the certificate it showed; the restart after
+  the move reads it again and offers to pin it, and the notice of the move says its certificate is not pinned yet. One
+  whose certificate cannot be read counts as one that did not answer. The wallet never moves to a backup it could not
+  authenticate in one of these three ways.
+- *Switch to this node* and *Add to backups* take the pin, or the choice not to check, made for the address in Manage
+  with it.
 
-A move re-seals that profile's slot like any change of node. The list and the pins are sealed with the wallet and
-written in every slot (empty when there are none), and the log records nothing about them.
+A move re-seals that profile's slot like any change of node. The list, the pins and the nodes chosen not to be
+checked are sealed with the wallet and written in every slot (empty when there are none), and the log records nothing
+about them.
 
 ## Price rates
 

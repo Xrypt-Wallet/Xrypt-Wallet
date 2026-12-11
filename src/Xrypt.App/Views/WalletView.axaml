@@ -382,6 +382,25 @@
                                AutomationProperties.LiveSetting="Polite" Text="{Binding NodeSwitchNotice}"/>
                 </Grid>
             </Border>
+            <!-- The node of this wallet is not pinned yet: this start read its certificate and runs under it. Pin it, or use
+                 the node without checking; closing decides nothing and the offer returns at the next start -->
+            <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Wallet.NodeCertOffer" Margin="0,14,0,0" Classes="callout"
+                    IsVisible="{Binding ShowNodeCertOffer}">
+                <Grid ColumnDefinitions="Auto,*">
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconLock}" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Top" Margin="0,1,12,0"/>
+                    <StackPanel Grid.Column="1" Spacing="8">
+                        <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Text" AutomationProperties.LiveSetting="Polite"
+                                   Text="The certificate of this wallet's node is not pinned. This session accepts only the one it shows now:"/>
+                        <TextBlock Classes="mono" FontSize="12" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Fingerprint"
+                                   AutomationProperties.Name="SHA-256 fingerprint of the certificate" Text="{Binding NodeCertOfferFingerprint}"/>
+                        <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Advice" Text="{Binding NodeCertOfferAdvice}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !IsSecureWallet}">
+                            <Button Content="Pin this certificate" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Pin" Command="{Binding PinSessionCertificateCommand}"/>
+                            <Button Content="Use without checking" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Skip" Command="{Binding SkipSessionCertificateCommand}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
         </StackPanel>
 
         <!-- ================= Navigation and panels ================= -->

@@ -148,12 +148,12 @@ public sealed partial class WalletViewModel
     {
         Notice("Reaching the node…");
         string address = NodeAddress.Trim();
-        string? pin = _fieldPin;
+        NodeTrust trust = FieldTrust; // as the backend would check it: pinned, not checked, or by the system's authorities while not pinned yet
         try
         {
             ulong height = ProbeNodeForCheck is { } probe
                 ? (await probe(address, _cts.Token)).Height
-                : await MoneroDiagnostics.ProbeDaemonAsync(address, await AppServices.Instance.GetNetworkProxyAsync(address, _cts.Token), pin, _cts.Token);
+                : await MoneroDiagnostics.ProbeDaemonAsync(address, await AppServices.Instance.GetNetworkProxyAsync(address, _cts.Token), trust, _cts.Token);
             Notice(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"OK: the node is at height {height:N0}."));
         }
         catch (NodeCertificateChangedException ex)
@@ -213,6 +213,12 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        // An https:// node on another computer is pinned, or chosen to be used without checking, before it is used.
+        if (!await FieldTrustDecidedAsync())
+        {
+            return;
+        }
+
         if (!_nodeGate.Wait(0))
         {
             Notice(NodeBusy, error: true);
@@ -221,17 +227,24 @@ public sealed partial class WalletViewModel
 
         try
         {
-            (string Node, List<string> Backups, Dictionary<string, string> Pins) before =
-                (_secrets.DaemonAddress, new List<string>(_secrets.BackupNodes), new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal));
+            (string Node, List<string> Backups, Dictionary<string, string> Pins, List<string> Unchecked) before =
+                (_secrets.DaemonAddress, new List<string>(_secrets.BackupNodes), new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal),
+                 new List<string>(_secrets.UncheckedNodes));
             string? pin = NodePin.CanPin(address) ? _fieldPin : null; // a pin set in the field goes with its address
+            bool skip = NodePin.CanPin(address) && pin is null && _fieldUnchecked; // and so does a skip
             (NodeMoveResult result, string message) = await MoveToNodeAsync(address, pin,
                 () =>
                 {
                     _secrets.UseNode(address);
                     _secrets.SetPin(address, pin);
+                    if (skip)
+                    {
+                        _secrets.MarkUnchecked(address, skip: true);
+                    }
                 },
-                () => (_secrets.DaemonAddress, _secrets.BackupNodes, _secrets.NodePins) = before,
-                progress: m => Notice(m));
+                () => (_secrets.DaemonAddress, _secrets.BackupNodes, _secrets.NodePins, _secrets.UncheckedNodes) = before,
+                progress: m => Notice(m),
+                uncheckedTarget: skip);
             if (result == NodeMoveResult.Canceled)
             {
                 return;
@@ -286,9 +299,10 @@ public sealed partial class WalletViewModel
     /// node and the switch to a backup share this method, so both follow the same route and Tor rules.</summary> <param
     /// name="progress">Notified when a restart begins, since it takes a while.</param> <param name="stillWanted">Asked
     /// once more just before anything changes, and again just before a restart (when the change is already
-    /// made).</param>
+    /// made).</param> <param name="uncheckedTarget">Whether the user chose to use <paramref name="address"/> without
+    /// checking its certificate, so a live switch may reach it like an unpinned node.</param>
     private async Task<(NodeMoveResult Result, string Message)> MoveToNodeAsync(
-        string address, string? pin, Action commit, Action undo, Action<string>? progress, Func<bool>? stillWanted = null)
+        string address, string? pin, Action commit, Action undo, Action<string>? progress, Func<bool>? stillWanted = null, bool uncheckedTarget = false)
     {
         // While the wallet is starting (or restarting), its route is being decided for the node it has, and neither a
         // restart nor a live switch can follow a change, so the node would be saved but not used, and the checks of it
@@ -305,8 +319,11 @@ public sealed partial class WalletViewModel
         bool routeRestart = IsReady && NodeSwitchNeedsRestart(RouteName, _route, targetRoute, ConfiguredProxy);
 
         // wallet-rpc applies a pinned certificate only from its launch options (set_daemon does not pin), so a move to
-        // or from a pinned node restarts the backend, which reads the pin of the new node at launch.
-        bool pinRestart = IsReady && !routeRestart && (pin is not null || _secrets.PinFor(_secrets.DaemonAddress) is not null);
+        // or from a pinned node restarts the backend, which reads the pin of the new node at launch. A backend that runs
+        // under the certificate read at its start counts as pinned, and a node not pinned yet is never reached by a live
+        // switch (set_daemon would accept any certificate): the restart reads its certificate first.
+        bool pinRestart = IsReady && !routeRestart
+                          && (pin is not null || EffectivePinFor(_secrets.DaemonAddress) is not null || (NodeTrust.ReadsFirst(address) && !uncheckedTarget));
 
         // The backend also keeps the mode it was started in: the user's own local test chain
         // (--allow-mismatched-daemon-version) or not. A node of the other kind also needs a restart, which sets the

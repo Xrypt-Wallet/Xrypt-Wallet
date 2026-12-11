@@ -80,15 +80,20 @@
                             <c:NodeComboBox x:CompileBindings="False" HorizontalAlignment="Stretch" IsVisible="{Binding HasNodePresets}"
                                             AutomationProperties.AutomationId="Manage.PresetNodes" AutomationProperties.Name="Public nodes"
                                             ItemsSource="{Binding NodePresets}" SelectedItem="{Binding SelectedNodePreset}" PlaceholderText="Or choose a public node…"/>
-                            <!-- The certificate of an https:// node in the field: not pinned, read, pinned, or changed since it was pinned -->
+                            <!-- The certificate of an https:// node in the field: not pinned yet, not checked, read, pinned, or changed since it was pinned or read -->
                             <Border Classes="inset" Padding="14,10" IsVisible="{Binding ShowCertificateLine}" AutomationProperties.AutomationId="Manage.Cert">
                                 <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="*,8,Auto" IsVisible="{Binding CertificateNotPinned}">
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Cert.NotPinned"
-                                                   Text="Certificate not pinned: the connection is encrypted, but nothing checks who answers."/>
-                                        <Button Grid.Column="2" Content="Check certificate" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Cert.Check"
-                                                Command="{Binding CheckCertificateCommand}"/>
-                                    </Grid>
+                                    <StackPanel Spacing="8" IsVisible="{Binding CertificateUnread}">
+                                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Cert.NotPinned" IsVisible="{Binding CertificateNotPinned}"
+                                                   Text="Certificate not pinned: nothing keeps the certificate this node shows, so a later change would go unnoticed."/>
+                                        <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Cert.NotChecked" IsVisible="{Binding CertificateNotChecked}"
+                                                   Text="Certificate not checked: the connection is encrypted, but nothing checks who answers."/>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Check certificate" AutomationProperties.AutomationId="Manage.Cert.Check" Command="{Binding CheckCertificateCommand}"/>
+                                            <Button Content="Use without checking" AutomationProperties.AutomationId="Manage.Cert.Skip" IsVisible="{Binding CertificateNotPinned}"
+                                                    Command="{Binding SkipCertificateCommand}"/>
+                                        </StackPanel>
+                                    </StackPanel>
                                     <StackPanel Spacing="8" IsVisible="{Binding CertificateRead}">
                                         <TextBlock Classes="mono" FontSize="12" AutomationProperties.AutomationId="Manage.Cert.Fingerprint"
                                                    AutomationProperties.Name="SHA-256 fingerprint of the certificate" Text="{Binding ReadFingerprint}"/>
@@ -101,11 +106,13 @@
                                             <TextBlock Grid.Row="4" Grid.Column="2" AutomationProperties.AutomationId="Manage.Cert.ValidUntil" Text="{Binding ReadValidUntil}"/>
                                         </Grid>
                                         <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Cert.Vouch" Text="{Binding ReadVouchText}"/>
-                                        <Grid ColumnDefinitions="*,8,Auto">
-                                            <TextBox Classes="mono" FontSize="12" PlaceholderText="Or paste the fingerprint your node shows" AutomationProperties.AutomationId="Manage.Cert.Paste"
-                                                     AutomationProperties.Name="Fingerprint your node shows" Text="{Binding PastedFingerprint}"/>
-                                            <Button Grid.Column="2" Content="Pin this certificate" AutomationProperties.AutomationId="Manage.Cert.Pin" Command="{Binding PinCertificateCommand}"/>
-                                        </Grid>
+                                        <TextBox Classes="mono" FontSize="12" PlaceholderText="Or paste the fingerprint your node shows" AutomationProperties.AutomationId="Manage.Cert.Paste"
+                                                 AutomationProperties.Name="Fingerprint your node shows" Text="{Binding PastedFingerprint}"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Pin this certificate" AutomationProperties.AutomationId="Manage.Cert.Pin" Command="{Binding PinCertificateCommand}"/>
+                                            <Button Content="Use without checking" AutomationProperties.AutomationId="Manage.Cert.SkipRead" IsVisible="{Binding CanSkipCertificate}"
+                                                    Command="{Binding SkipCertificateCommand}"/>
+                                        </StackPanel>
                                     </StackPanel>
                                     <Grid ColumnDefinitions="*,8,Auto,8,Auto" IsVisible="{Binding CertificatePinned}">
                                         <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Cert.Pinned"
@@ -123,7 +130,10 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="Trust the new certificate" AutomationProperties.AutomationId="Manage.Cert.Trust" IsVisible="{Binding CanTrustNewCertificate}"
                                                     Command="{Binding TrustNewCertificateCommand}"/>
-                                            <Button Content="Remove the pin" AutomationProperties.AutomationId="Manage.Cert.RemoveChanged" Command="{Binding RemovePinCommand}"/>
+                                            <Button Content="Remove the pin" AutomationProperties.AutomationId="Manage.Cert.RemoveChanged" IsVisible="{Binding CertificateChangedPinned}"
+                                                    Command="{Binding RemovePinCommand}"/>
+                                            <Button Content="Use without checking" AutomationProperties.AutomationId="Manage.Cert.SkipChanged" IsVisible="{Binding CertificateChangedSession}"
+                                                    Command="{Binding SkipCertificateCommand}"/>
                                         </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
@@ -155,6 +165,8 @@
                                                        AutomationProperties.AutomationId="Manage.Nodes.Address" Text="{Binding Address}" ToolTip.Tip="{Binding Address}"/>
                                             <TextBlock Grid.Column="2" Classes="caption" Margin="8,0,0,0" VerticalAlignment="Center" Text="Pinned" IsVisible="{Binding IsPinned}"
                                                        AutomationProperties.AutomationId="Manage.Nodes.Pinned"/>
+                                            <TextBlock Grid.Column="2" Classes="caption" Margin="8,0,0,0" VerticalAlignment="Center" Text="Not checked" IsVisible="{Binding IsUnchecked}"
+                                                       AutomationProperties.AutomationId="Manage.Nodes.NotChecked"/>
                                             <Button Grid.Column="3" Classes="ghost icon" Margin="6,0,0,0" IsEnabled="{Binding CanMoveUp}"
                                                     AutomationProperties.AutomationId="Manage.Nodes.Up" AutomationProperties.Name="{Binding UpName}" ToolTip.Tip="Move it up"
                                                     Command="{Binding $parent[w:ManageSheet].((vm:WalletViewModel)DataContext)?.MoveBackupNodeUpCommand}" CommandParameter="{Binding}">

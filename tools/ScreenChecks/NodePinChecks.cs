@@ -94,6 +94,7 @@ internal static partial class Program
         vm.RestartForCheck = () =>
         {
             restarts++;
+            vm.StartedForCheck(null); // the new backend runs under the pin saved for its node
             return Task.CompletedTask;
         };
         vm.SaveForCheck = () =>
@@ -164,10 +165,14 @@ internal static partial class Program
         bool backupPinned = secrets.BackupNodes.SequenceEqual([PinBackup]) && secrets.PinFor(PinBackup) == PinShown
                             && vm.BackupNodes.Count == 1 && vm.BackupNodes[0].IsPinned && restarts == 0;
 
-        // An unpinned https:// backup is listed without the mark.
+        // An https:// backup not pinned yet waits for a choice (the first press reads its certificate); skipped, it is
+        // listed without the Pinned mark.
         vm.NodeAddress = PinTyped;
         Run(vm.AddBackupNodeCommand.ExecuteAsync(null));
-        bool plainBackup = secrets.BackupNodes.Count == 2 && secrets.PinFor(PinTyped) is null && !vm.BackupNodes[1].IsPinned;
+        bool waited = secrets.BackupNodes.Count == 1 && vm.CertificateRead && vm.ManageNoticeIsError;
+        Run(vm.SkipCertificateCommand.ExecuteAsync(null));
+        Run(vm.AddBackupNodeCommand.ExecuteAsync(null));
+        bool plainBackup = waited && secrets.BackupNodes.Count == 2 && secrets.PinFor(PinTyped) is null && !vm.BackupNodes[1].IsPinned && vm.BackupNodes[1].IsUnchecked;
 
         // The pinned backup, picked by hand: a restart, and the field shows its pin.
         vm.NodeAddress = PinBackup;

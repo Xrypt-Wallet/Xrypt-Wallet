@@ -35,6 +35,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <summary>Gets whether the open wallet syncs from the user's own private test chain (a local regtest node).</summary>
     public bool IsLocalTestChain => _proc?.IsLocalTestChain == true;
 
+    /// <summary>Gets the certificate the open wallet's node showed when the backend started, the one the backend runs
+    /// pinned to for this session because the node is not pinned yet (see <see cref="MoneroProcessManager.SessionCertificate"/>);
+    /// null otherwise.</summary>
+    public NodeCertificate? SessionCertificate => _proc?.SessionCertificate;
+
     /// <param name="walletRpcBinary">The path to monero-wallet-rpc.</param>
     /// <param name="proxyAddress">An optional SOCKS proxy ("host:port") for the backend's node traffic; null or empty
     /// means a direct connection.</param>
@@ -52,6 +57,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
             ProxyAddress = string.IsNullOrWhiteSpace(options.ProxyAddress) ? null : options.ProxyAddress.Trim(),
         };
     }
+
+    /// <summary>Gets the options of the throwaway backends that make a seed or check that a seed or keys typed for a new
+    /// wallet open. They read an address and stop, so they never read a node's certificate first (see
+    /// <see cref="WalletRpcOptions.IsHelper"/>). The check before a secure wallet is not one of them.</summary>
+    private WalletRpcOptions HelperOptions => _options with { IsHelper = true };
 
     /// <summary>The number of blocks a new seed's restore height stays below the tip (see <see cref="RestoreHeights"/>).</summary>
     public const ulong GeneratedSeedRestoreMargin = RestoreHeights.SafetyMargin;
@@ -95,7 +105,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             // cancellation), leaves the tip at 0. The later full scan is slow but cannot lose funds.
         }
 
-        await using var backend = new MoneroProcessManager(_walletRpcBinary, _options);
+        await using var backend = new MoneroProcessManager(_walletRpcBinary, HelperOptions);
         using MoneroRpcClient rpc = await backend.StartServerAsync(network, daemonAddress, ct).ConfigureAwait(false);
 
         // The seed arrives in a response, and an impostor on the port could supply a seed it already knows.
@@ -137,7 +147,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// also checks them against the address (see VerifyKeysAsync).</summary>
     public async Task<string> ValidateSeedOpensAsync(WalletCredentials secrets, CancellationToken ct = default)
     {
-        await using var backend = new MoneroProcessManager(_walletRpcBinary, _options);
+        await using var backend = new MoneroProcessManager(_walletRpcBinary, HelperOptions);
         using MoneroRpcClient rpc = await backend.StartFromSeedAsync(secrets, ct).ConfigureAwait(false);
         if (secrets.Kind != WalletKind.Seed)
         {
@@ -158,6 +168,8 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// </summary>
     public async Task<string> ValidateSecureWalletAsync(WalletCredentials secrets, EnteredKeys typed, WalletFiles? kept, CancellationToken ct = default)
     {
+        // Not a helper: it opens a wallet of the stored wallet's node, so a node not pinned yet is read first, as for the
+        // secure wallet that follows, before anything derived from the seed reaches it.
         await using var backend = new MoneroProcessManager(_walletRpcBinary, _options);
         using MoneroRpcClient rpc = kept is null
             ? await backend.StartFromSeedAsync(secrets, typed, ct).ConfigureAwait(false)
@@ -223,7 +235,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             DaemonAddress = secrets.DaemonAddress,
             EphemeralWalletPassword = secrets.EphemeralWalletPassword,
         };
-        await using var backend = new MoneroProcessManager(_walletRpcBinary, _options);
+        await using var backend = new MoneroProcessManager(_walletRpcBinary, HelperOptions);
         using MoneroRpcClient rpc = await backend.StartFromSeedAsync(viewOnly, ct).ConfigureAwait(false);
         return await ReopensAsync(backend, rpc, viewOnly, ct).ConfigureAwait(false);
     }

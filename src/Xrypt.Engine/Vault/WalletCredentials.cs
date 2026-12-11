@@ -112,8 +112,9 @@ public sealed class WalletCredentials
     }
 
     /// <summary>Pins <paramref name="address"/> to <paramref name="pin"/>, replacing any earlier pin of the same node, or
-    /// removes its pin when <paramref name="pin"/> is null. A pin for a node that cannot be pinned, or in any form other
-    /// than the stored one, throws.</summary>
+    /// removes its pin when <paramref name="pin"/> is null. Either way the node loses its place in
+    /// <see cref="UncheckedNodes"/>, so a node whose pin is removed is not pinned yet and is read again at the next start.
+    /// A pin for a node that cannot be pinned, or in any form other than the stored one, throws.</summary>
     public void SetPin(string address, string? pin)
     {
         ArgumentNullException.ThrowIfNull(address);
@@ -127,20 +128,57 @@ public sealed class WalletCredentials
             NodePins.Remove(node);
         }
 
+        UncheckedNodes.RemoveAll(n => SameNode(n, address));
         if (pin is not null)
         {
             NodePins[address.Trim()] = pin;
         }
     }
 
-    /// <summary>Removes the pins of nodes that are neither this wallet's node nor one of its backups, so a node that
-    /// leaves the wallet takes its pin with it.</summary>
+    /// <summary>Gets or sets the https:// nodes of this wallet that the user chose to use without checking their
+    /// certificate (Use without checking). Such a node starts the backend as an unpinned node did in 1.0.6, with any
+    /// certificate. An entry counts only while its node is <see cref="DaemonAddress"/> or one of the
+    /// <see cref="BackupNodes"/>, only for a node that can be pinned, and never beside a pin; look-ups go through
+    /// <see cref="IsUnchecked"/>.</summary>
+    public List<string> UncheckedNodes { get; set; } = new();
+
+    /// <summary>Returns whether <paramref name="address"/> is this wallet's node or one of its backups and the user chose
+    /// to use it without checking its certificate.</summary>
+    public bool IsUnchecked(string? address) =>
+        Xrypt.Engine.Rpc.NodePin.CanPin(address) && IsOwnNode(address) && UncheckedNodes.Any(n => SameNode(n, address));
+
+    /// <summary>Marks <paramref name="address"/> as used without checking its certificate (<paramref name="skip"/> true),
+    /// which removes any pin of that node, or removes the mark. Only a node that can be pinned can be marked.</summary>
+    public void MarkUnchecked(string address, bool skip)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (skip && !Xrypt.Engine.Rpc.NodePin.CanPin(address))
+        {
+            throw new ArgumentException("Only the certificate of an https:// node can be left unchecked.", nameof(address));
+        }
+
+        SetPin(address, null); // removes the pin and any earlier mark of the same node
+        if (skip)
+        {
+            UncheckedNodes.Add(address.Trim());
+        }
+    }
+
+    /// <summary>Returns how the certificate of <paramref name="address"/> is checked when this wallet starts on it or
+    /// checks it: its pin, the user's choice not to check it, or read first (see <see cref="Xrypt.Engine.Rpc.NodeTrust"/>).</summary>
+    public Xrypt.Engine.Rpc.NodeTrust TrustFor(string? address) =>
+        Xrypt.Engine.Rpc.NodeTrust.For(address, PinFor(address), IsUnchecked(address));
+
+    /// <summary>Removes the pins and the unchecked marks of nodes that are neither this wallet's node nor one of its
+    /// backups, so a node that leaves the wallet takes its pin or its mark with it.</summary>
     public void DropOrphanPins()
     {
         foreach (string node in NodePins.Keys.Where(n => !IsOwnNode(n)).ToList())
         {
             NodePins.Remove(node);
         }
+
+        UncheckedNodes.RemoveAll(n => !IsOwnNode(n));
     }
 
     private bool IsOwnNode(string? address) => SameNode(address, DaemonAddress) || BackupNodes.Any(n => SameNode(n, address));
@@ -163,7 +201,8 @@ public sealed class WalletCredentials
 
     /// <summary>Switches the wallet to <paramref name="address"/> chosen by the user. When it is a backup, it trades
     /// places with the current node so that the list keeps all its nodes; any other address simply replaces the
-    /// current one, whose pin goes with it. Pins follow their nodes, since they are kept by address.</summary>
+    /// current one, whose pin or unchecked mark goes with it. Pins and marks follow their nodes, since they are kept by
+    /// address.</summary>
     public void UseNode(string address)
     {
         int backup = BackupNodes.FindIndex(n => SameNode(n, address));
