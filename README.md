@@ -147,7 +147,8 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 
 - **A Tor client of its own.** With *Built-in Tor* chosen, Xrypt runs Tor Project's own `tor`, installed only
   after Tor Project's signature and the download's checksum verify. Node traffic, node checks and downloads go
-  through it. It is the default for a new install.
+  through it. It is the default for a new install. On a network that blocks Tor it connects through bridges: obfs4,
+  Snowflake or meek from the same signed bundle, or bridges you paste.
 - **Fails closed.** While Tor connects, or if it stops, wallets wait, and nothing falls back to a direct
   connection. A badge on every wallet says how it reaches its node (TOR, PROXY, DIRECT or LOCAL NODE).
 - **Separate circuits for every wallet.** Up to eight wallets open at once reach their nodes from different Tor
@@ -184,6 +185,7 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Address check on import | Importing a seed shows the derived primary address for confirmation before anything is saved, which catches a wrong seed offset, a typo or the wrong network. |
 | Remember sync progress | Optional. Unlocking continues where each wallet's scan stopped instead of scanning again, from an encrypted `wallets.cache` built like the vault, with one equal part per password. See [Restore heights](#restore-heights). |
 | Verified backend install | Bring your own `monero-wallet-rpc`, or press Download & install, which checks getmonero.org's `hashes.txt` against binaryFate's signature (key pinned in the program) and the download against its signed SHA-256 before installing anything. |
+| Tor bridges | For a network that blocks Tor: the obfs4, Snowflake and meek bridges of the Tor Expert Bundle, or bridge lines you paste (obfs4, webtunnel, meek and Snowflake, or plain bridges). The transport program `lyrebird` comes from the same signed bundle as `tor` and is checked against its recorded hash before every start. See [Route everything through Tor](#route-everything-through-tor). |
 | Browser link | A Chrome and Firefox extension that pays `monero:` links and addresses from web pages and gets fresh receive addresses through the program. It holds no key, seed or balance, stores nothing, and every payment is confirmed in Xrypt. |
 | Windows installers | A per-user setup program or `.msi` (no administrator rights) with a Start menu entry and an uninstaller. Neither touches the vault in `%APPDATA%`. The zip works as well. |
 | Price rates | Optional, off by default. The balance in USD, CAD, EUR or GBP beside XMR, from a chosen service (CoinGecko, Coinpaprika or Kraken), asked through the Tor or SOCKS route about every 5 minutes while a wallet is open. |
@@ -479,6 +481,30 @@ If a firewall or security product blocks `tor`, Settings says so within seconds 
 your own Tor (Tor Browser listens on `127.0.0.1:9150`), choose A SOCKS proxy of my own instead. What Tor does and does
 not hide is in [SECURITY.md](SECURITY.md#network-and-tor).
 
+A network that blocks Tor needs bridges. In the Tor panel, under BRIDGES, pick a type and press *Use these bridges*:
+the choice is saved at once and Tor restarts through it. The first-run setup card shows the same panel while Tor has
+not connected.
+
+- *obfs4*, *Snowflake* and *meek (built in)* use the bridges Tor Project ships in the Tor Expert Bundle, read from the
+  installed copy at every start, so they follow Tor Project's list when Tor is installed again. They are public, and
+  some networks block them.
+- *Bridges I paste* takes up to 10 lines as Tor Project's bridge page or its email gives them: obfs4, webtunnel, meek
+  and Snowflake bridges, or plain bridges (an address and port). A line that does not read as a bridge is named by its
+  number and nothing is saved. The lines are kept in `settings.json` as written.
+- The transport program, `lyrebird`, and the list of built-in bridges come from the same signed bundle as `tor`.
+  Download & install puts them in a `pluggable_transports` folder beside `tor` and records their hashes, and every
+  start checks them again. A Tor installed by an earlier version has no transports until Download & install is pressed
+  again.
+- A tor of your own (a path in the box, or one on `PATH`) can use plain bridges only. Bridges with a transport need
+  the Tor that Xrypt installs.
+- Through bridges Tor gets 5 minutes to connect instead of 3. If it does not connect, it stops and says why, and it
+  never connects without the bridges you chose.
+
+Bridges do not help the Tor download itself: Download & install still has to reach torproject.org, directly or through
+your own SOCKS proxy, or you install tor by hand.
+
+<p align="center"><img src="docs/screenshots/settings-tor-bridges.png" width="60%" alt="Settings with Tor connected through the built-in obfs4 bridges" /></p>
+
 The optional price rates (Settings, Network & privacy, off by default) take the same route, and with the Direct
 route nothing is asked.
 
@@ -586,6 +612,7 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/settings.png" alt="Settings" /><br/>Settings: wallet backend, network and privacy, security. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="Integrity check notice" /><br/>A browser connection changed by another program, with Review. |
 | <img src="docs/screenshots/settings-tor.png" alt="Built-in Tor" /><br/>The built-in Tor, connected. | <img src="docs/screenshots/settings-tor-installing.png" alt="Installing Tor" /><br/>Download & install Tor, verified against Tor Project's key. |
 | <img src="docs/screenshots/settings-tor-blocked.png" alt="Tor blocked" /><br/>A firewall blocking tor, with the file to allow. | <img src="docs/screenshots/wallet-tor-connecting.png" alt="Waiting for Tor" /><br/>A wallet that waits for Tor instead of going direct. |
+| <img src="docs/screenshots/startup-bridges.png" alt="Bridges on the first run" /><br/>Bridges on the first-run setup card, while Tor has not connected. | <img src="docs/screenshots/settings-tor-bridges-error.png" alt="Pasted bridges refused" /><br/>Pasted bridges, each problem named by its line. |
 | <img src="docs/screenshots/settings-browser-link.png" alt="Browser link settings" /><br/>Connecting Chrome or Firefox, and monero: links. | <img src="docs/screenshots/wallet-send-browser-request.png" alt="A payment request from the browser" /><br/>A payment request from the browser, with its origin. |
 | <img src="docs/screenshots/extension-popup.png" alt="The extension popup" width="300" /><br/>The extension popup, which holds nothing. | <img src="docs/screenshots/wallet-send-confirm-request.png" alt="Confirming a browser request" /><br/>A browser request, sent only after Send now. |
 | <img src="docs/screenshots/wallet-request-held.png" alt="A held request" /><br/>A request held behind Open it while the form is in use. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="The integrity check warning" /><br/>The integrity check reporting a changed browser connection. |
@@ -636,7 +663,7 @@ network on the create screen resets generated seeds and heights.
 | `...\Xrypt\logs\` | Diagnostic log | Seeds, passwords and keys redacted, and nothing per wallet (no heights, nodes or send events) |
 | `%TEMP%\xrypt_*` (one per open wallet) | wallet-rpc's restored wallet files, its log and its ring database | Shredded (overwritten and deleted) at lock and exit, private to your user |
 | `%LOCALAPPDATA%\Xrypt\monero-cli\` (Linux `~/.local/share/Xrypt/monero-cli/`, macOS `~/Library/Application Support/Xrypt/monero-cli/`) | `monero-wallet-rpc`, only if Download & install put it there | Not secret (an official, signature-checked binary) |
-| `%LOCALAPPDATA%\Xrypt\tor\` (Linux `~/.local/share/Xrypt/tor/`, macOS `~/Library/Application Support/Xrypt/tor/`) | `tor` and its GeoIP files, only if Download & install in the Tor panel put them there | Not secret (Tor Project's signature-checked build) |
+| `%LOCALAPPDATA%\Xrypt\tor\` (Linux `~/.local/share/Xrypt/tor/`, macOS `~/Library/Application Support/Xrypt/tor/`) | `tor` and its GeoIP files, and the bridge transport `lyrebird` with its `pt_config.json` in a `pluggable_transports` folder, only if Download & install in the Tor panel put them there | Not secret (Tor Project's signature-checked build) |
 | `%LOCALAPPDATA%\Xrypt\tor-data\` (Linux `~/.local/share/Xrypt/tor-data/`, macOS `~/Library/Application Support/Xrypt/tor-data/`) | Tor's own state (consensus cache, guard choice) while the built-in Tor is used | Not secret, but shows that Tor is used on this computer |
 | Browser connections and `monero:` links (only once turned on in Settings) | Native messaging host manifests and registry keys naming this Xrypt ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md#install)) | Not secret, but they show that Xrypt is installed |
 
@@ -724,7 +751,7 @@ the published exe. A release is drafted only after that Windows test passes on t
 | "The certificate of the node could not be read" | The wallet's `https://` node is not pinned yet, so its certificate is read before the wallet connects to it, and that failed: the node is down, out of reach by the wallet's route (Tor or your proxy), or showed no certificate. Nothing connected to it. Check the node and press Retry, or pick another node in Manage, Name & node. A node you pin, or choose to use without checking, is not read at the start ([Pin a node's certificate](#pin-a-nodes-certificate)). |
 | "The vault is full" | One password's profile has to fit in 256 KiB. Hundreds of wallets, contacts and notes fit, but not without limit. Remove some (long notes first) and try again. Nothing was written. |
 | "Your firewall or security software is blocking tor" | Allow the `tor` file named in the message to make outgoing connections (Windows Defender Firewall, or your security product), then press Start or restart in Settings. |
-| "Tor is connecting" never finishes | Settings, Network & privacy shows Tor's own progress. A network that blocks Tor cannot be reached without bridges, which are not supported yet. Use A SOCKS proxy of my own with a Tor that has bridges, or Direct. |
+| "Tor is connecting" never finishes | Settings, Network & privacy shows Tor's own progress. A network that blocks Tor needs bridges: under BRIDGES in the Tor panel pick obfs4, Snowflake or meek, or paste bridges, and press *Use these bridges*. If one type does not connect, try another, or other bridges ([Route everything through Tor](#route-everything-through-tor)). |
 | Screen animations are unwanted | On Windows, Xrypt follows Settings, Accessibility, Visual effects, Animation effects. On any system, start it with the environment variable `XRYPT_REDUCE_MOTION=1` to turn animations off (`0` turns them on). |
 | A local node stops working with Tor on | A node at `127.0.0.1` is reached directly. A node elsewhere on the local network goes through Tor, which cannot reach private addresses, so use its public address or choose Direct for it. |
 | A watch-only balance looks too high | A watch-only wallet sees what it receives but not what was spent (that needs the spend key), so its figure is labeled *received*. |
@@ -780,7 +807,7 @@ and, for privacy, not the view key either.
 
 - Faster unlocks for old wallets without Remember sync progress (moving the stored restore height past spent history)
 - Signed releases and reproducible builds
-- Verified `.onion` node presets, and Tor bridges for networks that block Tor
+- Verified `.onion` node presets
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
 - Enhanced Security on Linux and macOS

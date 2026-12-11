@@ -172,6 +172,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// <summary>Gets the "Download &amp; install Tor" step.</summary>
     public TorSetupViewModel TorSetup { get; } = new();
 
+    /// <summary>Gets the bridge panel of the Tor panel, which saves and applies its choice on its own.</summary>
+    public BridgeChoiceViewModel Bridges { get; } = new("Settings");
+
     /// <summary>Gets or sets an explicit tor binary (empty means the installed one, otherwise tor
     /// on PATH).</summary>
     [ObservableProperty] private string _torBinaryPath;
@@ -359,6 +362,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             RefreshTorHint();
             TorTestOk = true;
             TorTestResult = $"OK: {installed.VersionLine.TrimEnd('.')} ({installed.Path})";
+            Bridges.Refresh(); // the new install carries the transports
             if (AppServices.Instance.Settings.UseBuiltInTor && string.IsNullOrWhiteSpace(AppServices.Instance.Settings.TorBinaryPath))
             {
                 _ = RestartTorCommand.ExecuteAsync(null); // switch to the new tor
@@ -630,6 +634,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
 
             ApplyTorSetting(torWasOn, torPathBefore != torPath);
+            Bridges.Refresh(); // the review is over, and the tor in use may be another
             AfterSave(enhancedChanged);
             if (syncWasKept && !KeepSyncProgress)
             {

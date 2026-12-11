@@ -113,6 +113,9 @@ internal static partial class Program
             ("settings-tor-connecting", () => SettingsTor(TorState.Starting), w => ScrollToNamed(w, "Settings.TorPanel")),
             ("settings-tor-installing", SettingsTorInstalling, w => ScrollToNamed(w, "Settings.TorPanel", above: 120)),
             ("settings-tor-blocked", () => SettingsTor(TorState.Failed), w => ScrollToNamed(w, "Settings.TorPanel")),
+            ("settings-tor-bridges", SettingsTorBridges, w => ScrollToNamed(w, "Settings.TorPanel", above: 40)),
+            ("settings-tor-bridges-error", SettingsTorBridgesError, w => ScrollToNamed(w, "Settings.Bridges.Mode", above: 160)),
+            ("startup-bridges", StartupBridges, w => ScrollToNamed(w, "Startup.Route", above: 40)),
             ("settings-enhanced-security", () => new SettingsViewModel { Section = SettingsSection.Security }, w => ScrollToNamed(w, "Settings.EnhancedCard", above: 40)),
             ("settings-sync", () => new SettingsViewModel { Section = SettingsSection.Security }, w => ScrollToNamed(w, "Settings.SyncPanel", above: 260)),
             ("settings-enhanced-confirm", () => new SettingsViewModel { EnhancedSecurity = true, Section = SettingsSection.Security }, ShowEnhancedConfirm),
@@ -253,6 +256,7 @@ internal static partial class Program
         CheckBackdropFollowsPointer();
         CheckPaintCosts();
         CheckSettingsScreen(outDir);
+        CheckTorBridges(outDir);
         CheckTorStopWhileStartingStaysOff();
         CheckSettingsRestoreUpdatesVaultExists();
         CheckEnhancedBorder();

@@ -334,6 +334,8 @@
                                                        IsVisible="{Binding TorTestResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                        Foreground="{Binding TorTestOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
                                             <Separator Margin="0,2"/>
+                                            <v:BridgePanel DataContext="{Binding Bridges}"/>
+                                            <Separator Margin="0,2"/>
                                             <v:TorSetupPanel DataContext="{Binding TorSetup}"/>
                                         </StackPanel>
                                     </Border>

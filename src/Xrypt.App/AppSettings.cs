@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Xrypt.Engine.Files;
 using Xrypt.Engine.Logging;
 using Xrypt.Engine.Pricing;
+using Xrypt.Engine.Tor;
 
 namespace Xrypt.App;
 
@@ -85,6 +86,16 @@ public sealed class AppSettings
     /// <summary>Gets or sets an explicit tor binary. Empty means the one Xrypt installed, otherwise
     /// tor on PATH.</summary>
     public string TorBinaryPath { get; set; } = "";
+
+    /// <summary>Gets or sets the bridges the built-in Tor uses (Settings, Network &amp; privacy, and the first-run Tor
+    /// setup): empty for none (the default), "obfs4", "snowflake" or "meek" for the bridges built into the installed
+    /// Tor, or "custom" for <see cref="TorBridges"/> (see <see cref="TorBridgeConfig"/>).</summary>
+    public string TorBridgeMode { get; set; } = "";
+
+    /// <summary>Gets or sets the bridge lines the user pasted, normalized (<see cref="TorBridgeLines"/>). They are kept
+    /// when another choice is made, so a switch does not lose them, and are stored here as written, in plain text,
+    /// because Tor starts before the vault opens.</summary>
+    public List<string> TorBridges { get; set; } = new();
 
     /// <summary>Gets or sets the main window bounds at the last close (0 means never saved). Not
     /// secret and the same for every password, so it reveals nothing about which one was
@@ -175,12 +186,20 @@ public sealed class AppSettings
     /// is shown as it was. Not saved.</summary>
     internal bool RouteUnknown { get; set; }
 
+    /// <summary>Gets or sets whether the last load could not read the bridges: the file was missing beside a vault,
+    /// unreadable or damaged, <see cref="TorBridgeMode"/> or <see cref="TorBridges"/> was of the wrong type, the mode was
+    /// not one Xrypt knows, or a pasted line did not pass <see cref="TorBridgeLines"/> (it is dropped). While the
+    /// settings need review the built-in Tor then does not start, since without the bridges it would reach the Tor
+    /// network directly. Not saved.</summary>
+    internal bool BridgesUnknown { get; set; }
+
     /// <summary>Marks the settings as reviewed: from now on the values belong to the user and are saved.</summary>
     public void ConfirmReview()
     {
         NeedsReview = false;
         ReviewPending = null;
         RouteUnknown = false;
+        BridgesUnknown = false;
     }
 
     /// <summary>The properties a save may write while <see cref="NeedsReview"/> holds: choices that say
@@ -225,6 +244,7 @@ public sealed class AppSettings
         {
             settings.RequireReview("settings.json is missing, so the way Xrypt connects (Tor, proxy) is unknown.");
             settings.RouteUnknown = true;
+            settings.BridgesUnknown = true;
         }
         else if (!found)
         {
@@ -267,6 +287,7 @@ public sealed class AppSettings
         {
             settings.RequireReview("settings.json could not be read (a different program may have it open), so its choices are unknown.");
             settings.RouteUnknown = true;
+            settings.BridgesUnknown = true;
             return settings;
         }
 
@@ -314,7 +335,11 @@ public sealed class AppSettings
 
         settings.RouteUnknown = !root.TryGetProperty(nameof(UseBuiltInTor), out _) || !root.TryGetProperty(nameof(ProxyAddress), out _)
                                 || lost.Contains(nameof(UseBuiltInTor)) || lost.Contains(nameof(ProxyAddress));
+        settings.BridgesUnknown = lost.Contains(nameof(TorBridgeMode)) || lost.Contains(nameof(TorBridges))
+                                  || !TorBridgeConfig.Modes.Contains(settings.TorBridgeMode ?? string.Empty, StringComparer.Ordinal);
         settings.Clamp();
+        bool badBridges = !settings.KeepValidBridges();
+        settings.BridgesUnknown |= badBridges;
         if (lost.Count > 0)
         {
             try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
@@ -328,6 +353,13 @@ public sealed class AppSettings
             // proxy is never used, so it is not looked at.
             try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
             settings.RequireReview("The SOCKS proxy in settings.json is not an IP address and port, such as 127.0.0.1:9050.");
+        }
+        else if (settings.BridgesUnknown)
+        {
+            // Settings save only bridges that pass the check, so these are a hand edit or come from another version. Tor
+            // waits until they are reviewed, as it would reach the network without them.
+            try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
+            settings.RequireReview("The bridges in settings.json are not all bridges Xrypt accepts, so Tor waits until Settings are reviewed and saved.");
         }
         else if (!string.IsNullOrWhiteSpace(settings.ReviewPending))
         {
@@ -344,7 +376,33 @@ public sealed class AppSettings
         try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
         defaults.RequireReview(what);
         defaults.RouteUnknown = true;
+        defaults.BridgesUnknown = true;
         return defaults;
+    }
+
+    /// <summary>Keeps the pasted bridge lines that pass <see cref="TorBridgeLines"/>, normalized, at most ten, and
+    /// returns whether every line did.</summary>
+    private bool KeepValidBridges()
+    {
+        var kept = new List<string>();
+        bool all = true;
+        foreach (string line in TorBridges)
+        {
+            if (TorBridgeLines.ParseLine(line, out _) is { } bridge && kept.Count < TorBridgeLines.MaxLines)
+            {
+                if (!kept.Contains(bridge.Line, StringComparer.Ordinal))
+                {
+                    kept.Add(bridge.Line);
+                }
+            }
+            else
+            {
+                all = false;
+            }
+        }
+
+        TorBridges = kept;
+        return all;
     }
 
     /// <summary>Writes the settings. While <see cref="NeedsReview"/> holds, only the unprotected choices are
@@ -545,6 +603,8 @@ public sealed class AppSettings
         DefaultDaemonAddress ??= "";
         ProxyAddress ??= "";
         TorBinaryPath ??= "";
+        TorBridgeMode = TorBridgeConfig.Modes.Contains(TorBridgeMode ?? string.Empty, StringComparer.Ordinal) ? TorBridgeMode ?? "" : "";
+        TorBridges = (TorBridges ?? new List<string>()).Where(b => b is not null).ToList();
         FiatProvider = RateAdapters.Find(FiatProvider)?.Id ?? "";
         FiatCurrency = RateAdapters.Find(FiatProvider)?.Supports(FiatCurrency) == true ? FiatCurrency : "";
         lock (PinGate)

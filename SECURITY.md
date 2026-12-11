@@ -532,11 +532,13 @@ their text out.
 Besides the encrypted vault, Xrypt writes three plaintext items under `%APPDATA%\Xrypt\` (`~/.config/Xrypt/` on
 Linux, `~/Library/Application Support/Xrypt/` on macOS). `settings.json` holds the monero-wallet-rpc and tor
 paths and the hashes they were chosen with, the default node and network, refresh and auto-lock intervals,
-the Tor or proxy choice, whether amounts are hidden, and the window size. `attempts.json` holds the
+the Tor or proxy choice, the bridges of the built-in Tor (`TorBridgeMode`, and in `TorBridges` the lines you pasted,
+as written), whether amounts are hidden, and the window size. `attempts.json` holds the
 wrong-password count, the time of the last try and the slowdown and auto-destroy settings (see
 [Wrong passwords and auto-destroy](#wrong-passwords-and-auto-destroy)). `logs/` holds high-level events and
 error types. None contains a secret (no seeds, passwords, keys or RPC credentials) or anything that tells
-one profile from the other, so they are not encrypted. A save of `settings.json` and the rotation of the logs
+one profile from the other, so they are not encrypted. Pasted bridge lines tell anyone who can read your files which
+bridges you use; they are kept here because Tor starts before the vault is opened. A save of `settings.json` and the rotation of the logs
 replace their files by name, which leaves earlier versions (earlier node, Tor or proxy choices) in free space
 until it is reused; only the vault, `wallets.cache` and `attempts.json` overwrite the version they replace.
 
@@ -627,6 +629,11 @@ or a host name kept from an older version, is treated the same way: Settings nev
 written as it is it would reach monero-wallet-rpc's options and the program's own connections. Nothing is sent to a
 node on another computer, and nothing is downloaded, until the proxy is corrected in Settings and saved; the notice and
 Settings say so, and Settings shows the proxy as the file has it.
+
+The bridges are treated the same way, and more strictly: a pasted bridge line in the file that Xrypt would not accept
+(it is dropped), a bridge choice it does not know, a bridge value of the wrong type, or a file it could not read at all
+keeps the built-in Tor from starting until Settings are reviewed and saved, since without the bridges it would reach
+the Tor network directly. Meanwhile a save writes nothing over the file's bridges.
 
 Meanwhile the program still saves what says nothing about routes or programs: the way back from Enhanced
 Security (`--no-enhanced-security`), the browsers connected to the Browser link and the ones allowed or refused,
@@ -772,13 +779,29 @@ monero-wallet-rpc installer and installs nothing unless every step succeeds.
    new one. Refusing is the safe failure.
 3. It downloads the Tor Expert Bundle for this computer and requires its SHA-256 to be the signed one. The file
    names in the signed list carry the version, so a list from another release cannot vouch for this download.
-4. It unpacks only what tor needs (the binary, its libraries on Linux and macOS, and the GeoIP files), never
-   using a path from inside the archive to decide where to write, runs it once with `--version`, and installs
-   it in your user profile (`%LOCALAPPDATA%\Xrypt\tor` on Windows, `~/.local/share/Xrypt/tor` on Linux).
+4. It unpacks only what tor needs (the binary, its libraries on Linux and macOS, and the GeoIP files) and the
+   bridge transport: `tor/pluggable_transports/lyrebird` (`lyrebird.exe` on Windows) and that folder's
+   `pt_config.json`, nothing else from it (not `conjure-client`). Entry names are compared exactly, and no path from
+   inside the archive decides where a file is written. It runs tor once with `--version` and lyrebird with
+   `-version`, which must answer with its version line, and installs them in your user profile
+   (`%LOCALAPPDATA%\Xrypt\tor` on Windows, `~/.local/share/Xrypt/tor` on Linux), with lyrebird and its
+   `pt_config.json` in a `pluggable_transports` folder beside tor, restricted to your account.
+5. Its `install.json` records the SHA-256 of every file, lyrebird and `pt_config.json` included (`transports`).
+   Before every start, automatic restarts included, tor and every recorded file are hashed again, and the folder may
+   hold nothing else: an extra file, a folder inside `pluggable_transports`, a link in place of the folder or of a
+   file, or a `pluggable_transports` folder that `install.json` does not record stops the start. lyrebird must sit
+   where no other account can change it, like tor. The built-in bridges are read from the `pt_config.json` that was
+   recorded, hashed as it is read. As for tor itself, the files are hashed and then used, and the safe location is
+   what protects them in between.
+
+A Tor installed by Xrypt 1.0.6 or earlier has no transports recorded. It keeps working without bridges, and
+Download & install replaces it with the same release and its transports (Tor has to be stopped first where Windows
+holds the folder in use).
 
 Tor cannot download itself, so this download goes directly to torproject.org (or through your own SOCKS proxy,
 if one is set instead). Tor Project and anyone watching the connection can see that this computer downloaded
-Tor. Settings can also point at a tor you installed yourself.
+Tor. Bridges do not carry this download. Settings can also point at a tor you installed yourself; such a tor can use
+bridges without a transport only, since Xrypt has nothing to verify a transport program next to it against.
 
 ### Where a release comes from
 
@@ -832,6 +855,22 @@ twice in a row (on macOS when `netstat` cannot be read or prints a layout the pr
 wallet sends through Tor. A port it could not hold is tried again each time it guards the ports. Its backend stops, and the next unlock starts the wallets through Tor again once Tor
 runs.
 
+With bridges chosen (Settings, Network & privacy, or the first-run setup card), the bridges are resolved again at
+every start: the built-in ones from the installed `pt_config.json`, pasted ones checked again. Each must be a transport
+Xrypt carries (obfs4, webtunnel, meek_lite or snowflake, all served by lyrebird) or none, an IP address and port, an
+optional fingerprint and key=value options, in visible ASCII without quotes, backslashes, `#` or backticks, so a line
+cannot add an option, a line or a comment to tor's configuration. They are written to a torrc in the data folder,
+readable by your account only and rewritten at every start (empty without bridges), which tor reads with `-f`; they
+never go on the command line, where another account could read them. tor splits a `ClientTransportPlugin ... exec`
+line on spaces and has no quoting, so lyrebird is named by a path relative to tor's own folder
+(`./pluggable_transports/lyrebird`, `pluggable_transports\lyrebird.exe` on Windows) and tor runs in that folder while a
+transport is in use; an absolute path under a profile folder with a space would not start. Through bridges Tor gets 5
+minutes to connect instead of 3. Nothing falls back: bridges that cannot be served (transports missing or changed, a
+type the bundle lacks, a tor of your own with a transport) stop the start with the reason, and a Tor that does not
+connect through them fails as any Tor that does not connect, with wallets waiting. Every line of tor's output the
+program keeps for a message has bridge addresses, fingerprints, URLs and `cert=` and similar values replaced by
+`[bridge]`, because tor's `SafeLogging` leaves the address in some lines; the log records only error types.
+
 The wallet screen says which route a wallet uses (TOR, PROXY, DIRECT or LOCAL NODE). Changing a wallet's node
 (Manage) keeps that true. A node reached the other way (a remote node for a wallet opened on a node on this
 computer, which has no proxy, or the reverse) restarts the wallet's backend for it instead of switching it
@@ -877,6 +916,13 @@ The node still sees which blocks the wallet asks for and the transactions it bro
 address. monero-wallet-rpc's own sync runs every 20 seconds, as in every Monero wallet, so wallets unlocked
 together on one node can still be linked by when they start. Tor's presence (the install and its data folder)
 is visible on this computer.
+
+Bridges hide from your network that you use Tor, not from the bridge, which sees your IP address as a first relay
+would. They change nothing a node learns. Snowflake and meek also connect outward through their own broker or front
+(a content delivery network), which is Tor's design. The built-in bridges are published by Tor Project, so a network
+that blocks Tor may know and block them too; bridges from Tor Project's bridge page or email are less known. Pasted
+bridges are plain text in `settings.json`, readable by anyone who can read your files, as is the torrc in the data
+folder until the next start of Tor rewrites it, even after you stop using them.
 
 ### Several wallets on one remote node
 

@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Views.BridgePanel"
+             x:DataType="vm:BridgeChoiceViewModel">
+
+    <!-- Bridges for the built-in Tor (Settings, Network & privacy, and the first-run Tor setup). -->
+    <StackPanel Spacing="8">
+        <TextBlock Text="BRIDGES" Classes="eyebrow"/>
+        <Grid ColumnDefinitions="Auto,12,*">
+            <ComboBox Grid.Column="0" MinWidth="220" ItemsSource="{Binding Choices}" SelectedIndex="{Binding ModeIndex}"
+                      AutomationProperties.AutomationId="{Binding ModeId}" AutomationProperties.Name="Bridges">
+                <ComboBox.Styles>
+                    <Style Selector="ComboBoxItem" x:DataType="vm:BridgeChoice">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+                        <Setter Property="IsEnabled" Value="{Binding Available}"/>
+                    </Style>
+                </ComboBox.Styles>
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BridgeChoice">
+                        <TextBlock Text="{Binding Label}"/>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+            <c:HelpNote Grid.Column="2" VerticalAlignment="Center" InfoId="{Binding InfoId}" Title="Bridges" Summary="For a network that blocks Tor."
+                        Detail="A bridge is a Tor relay that is not listed publicly, reached through a transport that makes the traffic look like something else. The transports and the built-in bridges come from the Tor Expert Bundle that Xrypt installs and checks against Tor Project's signature. Bridges you paste are kept in settings.json as written, so they are not secret from this computer. Bridges hide from your network that you use Tor. They do not change what a node learns: Tor still hides your IP address from it."/>
+        </Grid>
+
+        <!-- One row per line, so "Line N" in a message is the Nth row -->
+        <TextBox Classes="mono" FontSize="12.5" AcceptsReturn="True" TextWrapping="NoWrap" MinHeight="84" MaxHeight="168"
+                 IsVisible="{Binding Pasting}" Text="{Binding PastedText}"
+                 PlaceholderText="One bridge per line, as Tor Project's bridge page or an email gives it"
+                 AutomationProperties.AutomationId="{Binding LinesId}" AutomationProperties.Name="Bridge lines"/>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Command="{Binding ApplyCommand}" Content="{Binding ApplyText}"
+                    AutomationProperties.AutomationId="{Binding ApplyId}" AutomationProperties.Name="{Binding ApplyText}"/>
+        </StackPanel>
+
+        <TextBlock Classes="result" FontSize="12.5" TextWrapping="Wrap" Text="{Binding Result}" IsVisible="{Binding HasResult}"
+                   Foreground="{Binding ResultOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"
+                   AutomationProperties.AutomationId="{Binding ResultId}" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock Classes="result" FontSize="12.5" TextWrapping="Wrap" IsVisible="{Binding Tor.BridgesSlow}"
+                   Foreground="{DynamicResource WarningBrush}"
+                   AutomationProperties.AutomationId="{Binding SlowId}" AutomationProperties.LiveSetting="Polite"
+                   Text="Not connected after a minute. A bridge may be blocked: try another type, or other bridges."/>
+    </StackPanel>
+</UserControl>

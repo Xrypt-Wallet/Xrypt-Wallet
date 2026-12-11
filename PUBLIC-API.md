@@ -450,7 +450,17 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   still match the SHA-256 values in its `install.json` (the binary and every file of the verified bundle, with nothing
   else in its folder), or null. `RegisterManagedRoot`, `IsInstallerManaged` and `EnsureMatchesManifest` work as on
   `WalletRpcInstaller`, and any other tor goes to `ReleaseVerifier.EnsureTrusted`. `TorProcess.StartAsync` calls it
-  before every launch and points the loader at the binary's folder only for an installer-managed tor.
+  before every launch and points the loader at the binary's folder only for an installer-managed tor. The install also
+  takes the bundle's bridge transport, lyrebird with its `pt_config.json`, into `<version>/pluggable_transports/`, runs
+  `lyrebird -version` and records both hashes in `install.json` (`transports`), which every check of the install hashes
+  again. `TransportsFor(torBinary)` returns a `TorTransportSet(Lyrebird, Available, BuiltIn)` for an installer-managed
+  tor whose files match and whose lyrebird sits in a safe location, or null. `TransportsShownFor(torBinary)` returns the
+  same for a screen that only shows the choices: it checks the recorded `pt_config.json` and that lyrebird is there, but
+  does not hash tor and lyrebird again, which every launch does. `RecordsTransports(torBinary)` says whether the install
+  has them at all (one made before them does not).
+- `TorTransports`: the layout (`FolderName`, `ConfigName`, `LyrebirdFileName`), the built-in types (`BuiltInTypes`:
+  obfs4, snowflake, meek) and `TransportOf(type)`. A transport counts as available only where the bundle's
+  `pt_config.json` runs lyrebird for it.
 - `TorReleaseList`: `CurrentPlatform()`, `ParseCurrentVersion(json)` (which refuses anything but a plain version), and
   `Select(signedLines, platform, version)`, which returns a `TorBundleArchive(Platform, Version, FileName, Sha256)`.
 - `TorSigningKeys.Trusted` holds the Tor Browser Developers key embedded in the assembly, accepted only for the pinned
@@ -467,6 +477,16 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   one), each never sharing a circuit with another port's streams, one per wallet. `Exited` says when it died.
   `StopAsync` and `DisposeAsync` end it, and it is tied to the parent process either way.
 - `TorDiagnostics.ProbeTorAsync(binaryPath)` runs `--version` (full paths only, like every launch).
+- `TorBridgeLines.Parse(text)` reads pasted bridge lines into a `TorBridgeLinesResult(Lines, Errors)`, and
+  `ParseLine(line, out error)` one line into a `TorBridgeLine(Transport, Line, IsIPv6)`: a transport of `Transports`
+  (obfs4, webtunnel, meek_lite, snowflake) or none, an IP address and port, an optional fingerprint and key=value
+  options, visible ASCII without quotes, backslashes, `#` or backticks, at most `MaxLines` (10) of `MaxLineLength`
+  (1024). Nothing is used while `Errors` holds anything; each error starts "Line N:".
+- `TorBridgeConfig.Resolve(mode, pastedLines, torBinary)` turns a choice of `Modes` (none, `Obfs4`, `Snowflake`,
+  `Meek`, `Custom`) into the bridges of one start, or null for none, and throws `InvalidOperationException` with a
+  message for the user when the tor cannot serve them (a transport needs an installer-managed tor with its transports).
+  `Torrc(windows)` is the text `TorProcess.StartAsync(..., bridges)` writes to the file it passes as `-f`, with
+  lyrebird named relative to tor's folder, which is then tor's working directory.
 
 ## Xrypt.Engine.Pricing
 

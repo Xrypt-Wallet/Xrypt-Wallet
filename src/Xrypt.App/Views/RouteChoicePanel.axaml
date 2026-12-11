@@ -50,6 +50,17 @@
                     IsVisible="{Binding !Tor.IsReady}" AutomationProperties.AutomationId="FirstRun.StartTor" AutomationProperties.Name="Start Tor"/>
         </Grid>
 
+        <!-- Tor selected, a tor present and not connected: bridges, for a network that blocks Tor -->
+        <Border Classes="inset" Padding="12,10" AutomationProperties.AutomationId="FirstRun.Bridges">
+            <Border.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="ShowTorStatus"/>
+                    <Binding Path="!Tor.IsReady"/>
+                </MultiBinding>
+            </Border.IsVisible>
+            <v:BridgePanel DataContext="{Binding Bridges}"/>
+        </Border>
+
         <!-- Tor selected and no tor yet: install it here. This download is the only direct connection. -->
         <Border Classes="inset" Padding="12,10" IsVisible="{Binding NeedsTorInstall}" AutomationProperties.AutomationId="FirstRun.TorInstall">
             <StackPanel Spacing="8">

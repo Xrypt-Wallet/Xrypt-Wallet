@@ -20,6 +20,14 @@ public enum TorState
 /// sent.</summary>
 public sealed class TorNotReadyException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>The bridges chosen in the settings: <see cref="TorBridgeConfig.Modes"/>, the pasted lines, and whether
+/// settings that could not be read leave the choice unknown, in which case Tor does not start until they are
+/// reviewed.</summary>
+public sealed record TorBridgeChoice(string Mode, IReadOnlyList<string> Lines, bool Unknown)
+{
+    public static TorBridgeChoice NoBridges { get; } = new(TorBridgeConfig.None, [], false);
+}
+
 /// <summary>The Tor instance of the app. It starts with the app when the user enabled it, keeps
 /// running while the app runs, and is the only route node traffic may take while it is on. It owns
 /// one <see cref="TorProcess"/> at a time on a SOCKS port chosen once per run, so a restart never
@@ -50,13 +58,44 @@ public sealed partial class TorController : ObservableObject
 
     private readonly Func<bool> _shouldRun;
 
-    internal TorController(Func<string> installRoot, Func<string> dataDirectory, Func<string> configuredBinary, Func<bool> shouldRun)
+    private readonly Func<TorBridgeChoice> _bridges;
+
+    /// <param name="bridges">The bridges chosen in the settings, read at every start; none when omitted.</param>
+    internal TorController(Func<string> installRoot, Func<string> dataDirectory, Func<string> configuredBinary, Func<bool> shouldRun,
+        Func<TorBridgeChoice>? bridges = null)
     {
         _installRoot = installRoot;
         _dataDirectory = dataDirectory;
         _configuredBinary = configuredBinary;
         _shouldRun = shouldRun;
+        _bridges = bridges ?? (() => TorBridgeChoice.NoBridges);
     }
+
+    /// <summary>Gets or sets the bootstrap allowance without bridges, 3 minutes (a check shortens it).</summary>
+    internal TimeSpan Allowance { get; set; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>Gets or sets the bootstrap allowance with bridges, 5 minutes, since Snowflake and meek take longer (a check
+    /// shortens it).</summary>
+    internal TimeSpan BridgeAllowance { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Gets or sets how long a start through bridges may stay under <see cref="SlowBridgePercent"/> before <see
+    /// cref="BridgesSlow"/> says a bridge may be blocked: a minute (a check shortens it).</summary>
+    internal TimeSpan SlowBridgesAfter { get; set; } = TimeSpan.FromSeconds(60);
+
+    internal const int SlowBridgePercent = 15;
+
+    internal const string BridgeTimeout = "Tor did not connect through the bridges. Try another type, or other bridges.";
+
+    internal const string BridgesUnknownText =
+        "The settings file could not be read, so Xrypt does not know whether you use bridges. Tor does not start until you open Settings, review them and save.";
+
+    /// <summary>Gets whether the running Tor, or the start under way, goes through bridges.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    private bool _throughBridges;
+
+    /// <summary>Gets whether a start through bridges has stayed under 15% for a minute, so a bridge may be blocked.</summary>
+    [ObservableProperty] private bool _bridgesSlow;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsReady))]
@@ -82,7 +121,7 @@ public sealed partial class TorController : ObservableObject
     public string StatusText => State switch
     {
         TorState.Starting => $"Tor is connecting… {Percent}%" + (Detail.Length > 0 ? $" · {Detail}" : string.Empty),
-        TorState.Ready => $"Tor connected · SOCKS {SocksAddress}",
+        TorState.Ready => (ThroughBridges ? "Tor connected through bridges" : "Tor connected") + $" · SOCKS {SocksAddress}",
         TorState.Failed => Detail,
         _ => "Tor is off.",
     };
@@ -163,6 +202,26 @@ public sealed partial class TorController : ObservableObject
                 throw new TorNotReadyException("Tor is not installed. Use Download & install in the Network & privacy section of Settings, or pick a tor of your own.");
             }
 
+            // The bridges are resolved at every start, automatic restarts included, and a choice that cannot be served
+            // refuses the start: tor never runs without the bridges the user chose.
+            TorBridgeChoice choice = _bridges();
+            if (choice.Unknown)
+            {
+                throw new TorNotReadyException(BridgesUnknownText);
+            }
+
+            TorBridgeConfig? bridges;
+            try
+            {
+                bridges = TorBridgeConfig.Resolve(choice.Mode, choice.Lines, binary);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new TorNotReadyException(ex.Message, ex);
+            }
+
+            ThroughBridges = bridges is not null;
+            BridgesSlow = false;
             State = TorState.Starting;
             Percent = 0;
             Detail = string.Empty;
@@ -187,16 +246,26 @@ public sealed partial class TorController : ObservableObject
                 Percent = b.Percent;
                 Detail = b.Summary;
             });
+            if (bridges is not null)
+            {
+                _ = FlagSlowBridgesAsync(started);
+            }
+
             try
             {
-                // StopAsync cancels this, so a stop during the bootstrap (up to 3 minutes) returns at
+                // StopAsync cancels this, so a stop during the bootstrap (up to 3 minutes, 5 with bridges) returns at
                 // once.
                 // The guards go only once tor is checked and its files are written, right before it binds the ports.
-                await started.StartAsync(progress, TimeSpan.FromMinutes(3), startCts.Token, beforeSpawn: ReleasePortGuards);
+                await started.StartAsync(progress, bridges is null ? Allowance : BridgeAllowance, startCts.Token,
+                    beforeSpawn: ReleasePortGuards, bridges: bridges);
             }
             catch (OperationCanceledException) when (_stopping)
             {
                 throw new TorNotReadyException(StoppedWhileStarting);
+            }
+            catch (TimeoutException ex) when (bridges is not null)
+            {
+                throw new TorNotReadyException(BridgeTimeout, ex);
             }
             catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or IOException)
             {
@@ -261,6 +330,25 @@ public sealed partial class TorController : ObservableObject
         }
 
         GuardPorts(); // released for tor just before it failed (nothing happens when they are already held)
+    }
+
+    /// <summary>Sets <see cref="BridgesSlow"/> when the start through bridges of <paramref name="process"/> is still under
+    /// <see cref="SlowBridgePercent"/> after <see cref="SlowBridgesAfter"/>. Any change of state clears it.</summary>
+    private async Task FlagSlowBridgesAsync(TorProcess process)
+    {
+        await Task.Delay(SlowBridgesAfter);
+        if (ReferenceEquals(_process, process) && State == TorState.Starting && Percent < SlowBridgePercent)
+        {
+            BridgesSlow = true;
+        }
+    }
+
+    partial void OnStateChanged(TorState value)
+    {
+        if (value != TorState.Starting)
+        {
+            BridgesSlow = false;
+        }
     }
 
     /// <summary>Creates the tor process a start runs (a check can create one that fails the way the real one
@@ -363,13 +451,16 @@ public sealed partial class TorController : ObservableObject
 
     /// <summary>Sets a state to display without a tor behind it (UI snapshots and tests
     /// only).</summary>
-    internal void ShowForPreview(TorState state, int percent = 0, string detail = "", string socks = "", int[]? walletPorts = null)
+    internal void ShowForPreview(TorState state, int percent = 0, string detail = "", string socks = "", int[]? walletPorts = null,
+        bool bridges = false, bool bridgesSlow = false)
     {
+        ThroughBridges = bridges;
+        SocksAddress = socks; // before the state, as a start sets it, so the status line reads it
         State = state;
         Percent = percent;
         Detail = detail;
-        SocksAddress = socks;
         _walletPorts = walletPorts ?? _walletPorts;
+        BridgesSlow = bridgesSlow;
     }
 
     /// <summary>Gets whether a stop is still running (UI snapshots and tests only).</summary>

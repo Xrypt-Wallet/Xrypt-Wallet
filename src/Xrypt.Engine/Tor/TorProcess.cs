@@ -33,6 +33,9 @@ public sealed partial class TorProcess : IAsyncDisposable
     private readonly string _dataDirectory;
     private readonly ConcurrentQueue<string> _tail = new();
     private Process? _process;
+
+    /// <summary>Whether this start uses bridges, so that every line kept from tor's output has them scrubbed.</summary>
+    private bool _scrub;
     private ManualResetEventSlim? _parentThreadRelease;
     private const int TailMax = 40;
 
@@ -101,13 +104,29 @@ public sealed partial class TorProcess : IAsyncDisposable
         return emptyConfig;
     }
 
+    /// <summary>
+    /// Writes the torrc passed as <c>-f</c>: the bridges of this start (<see cref="TorBridgeConfig.Torrc"/>), or nothing
+    /// without bridges. It is rewritten on every start in the private data folder, so bridges that were turned off are
+    /// gone from it, and bridge lines never reach the command line, where another account could read them.
+    /// </summary>
+    internal static string WriteConfig(string dataDirectory, TorBridgeConfig? bridges, bool windows)
+    {
+        string config = Path.Combine(dataDirectory, "torrc");
+        RestrictedFiles.WriteAllText(config, bridges?.Torrc(windows) ?? string.Empty);
+        return config;
+    }
+
     /// <summary>Starts tor and waits until it has bootstrapped, failed, or <paramref name="timeout"/> has passed.</summary>
     /// <exception cref="InvalidOperationException">tor exited or reported an error; the message quotes it.</exception>
     /// <exception cref="TimeoutException">tor did not bootstrap in time.</exception>
     /// <param name="beforeSpawn">Runs after the binary is checked and the data folder and configuration are written,
     /// right before tor is started, which is when a caller holding tor's ports gives them up (S1-08), so they are free
     /// for as short a time as possible. A start that fails earlier never runs it.</param>
-    public async Task StartAsync(IProgress<TorBootstrap>? progress, TimeSpan timeout, CancellationToken ct, Action? beforeSpawn = null)
+    /// <param name="bridges">The bridges of this start (<see cref="TorBridgeConfig.Resolve"/>), or null for none. With
+    /// a transport, tor runs in its own folder, so that the relative path of lyrebird in the torrc holds; every line kept
+    /// from its output has bridge addresses, fingerprints and options replaced by "[bridge]".</param>
+    public async Task StartAsync(IProgress<TorBootstrap>? progress, TimeSpan timeout, CancellationToken ct, Action? beforeSpawn = null,
+        TorBridgeConfig? bridges = null)
     {
         if (_process is not null)
         {
@@ -119,11 +138,13 @@ public sealed partial class TorProcess : IAsyncDisposable
         RestrictedFiles.EnsureDirectory(_dataDirectory);
 
         string emptyConfig = WriteEmptyConfig(_dataDirectory);
+        string config = WriteConfig(_dataDirectory, bridges, OperatingSystem.IsWindows());
+        _scrub = bridges is not null;
 
         var psi = new ProcessStartInfo
         {
             FileName = _torBinary,
-            WorkingDirectory = _dataDirectory,
+            WorkingDirectory = bridges?.UsesTransports == true ? Path.GetDirectoryName(_torBinary)! : _dataDirectory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -136,7 +157,7 @@ public sealed partial class TorProcess : IAsyncDisposable
         }
 
         Option("--defaults-torrc", emptyConfig);
-        Option("-f", emptyConfig);
+        Option("-f", config);
         Option("--SocksPort", DefaultSocksPortArg(SocksAddress));
         foreach (int port in IsolatedPorts)
         {
@@ -178,7 +199,7 @@ public sealed partial class TorProcess : IAsyncDisposable
             }
             else if (IsErrorLine(line))
             {
-                ready.TrySetException(new InvalidOperationException("Tor stopped with an error: " + Clean(line)));
+                ready.TrySetException(new InvalidOperationException("Tor stopped with an error: " + Clean(_scrub ? ScrubBridges(line) : line)));
             }
             else if (IsConnectRefusedLocally(line) && Interlocked.Increment(ref refused) >= RefusalsBeforeGivingUp)
             {
@@ -332,7 +353,7 @@ public sealed partial class TorProcess : IAsyncDisposable
 
     private void Remember(string line)
     {
-        _tail.Enqueue(line);
+        _tail.Enqueue(_scrub ? ScrubBridges(line) : line);
         while (_tail.Count > TailMax)
         {
             _tail.TryDequeue(out string? dropped);
@@ -349,6 +370,50 @@ public sealed partial class TorProcess : IAsyncDisposable
 
         return lines.Length == 0 ? "(tor printed nothing)" : "Last output: " + string.Join(" | ", lines[^Math.Min(3, lines.Length)..].Select(Clean));
     }
+
+    /// <summary>Gets the lines kept from tor's output, scrubbed when bridges are on (tests only).</summary>
+    internal IReadOnlyList<string> KeptLinesForTesting => [.. _tail];
+
+    /// <summary>
+    /// Replaces what would identify a bridge in a line of tor's or lyrebird's output with "[bridge]": IPv4 and IPv6
+    /// addresses with or without a port, 40-digit fingerprints (with a nickname after ~), bridge nicknames in
+    /// "descriptor '...'", URLs, and the values of cert, url, front, fronts, ice and fingerprint. tor's SafeLogging does
+    /// not cover every line (it names a new bridge descriptor with its address), so the program scrubs what it keeps
+    /// itself. The time stamp at the start of a line is left as it is.
+    /// </summary>
+    internal static string ScrubBridges(string line)
+    {
+        const string Bridge = "[bridge]";
+        line = BridgeOption().Replace(line, Bridge);
+        line = Url().Replace(line, Bridge);
+        line = DescriptorName().Replace(line, "${lead}" + Bridge + "'");
+        line = Fingerprint().Replace(line, Bridge);
+        line = BracketedIPv6().Replace(line, Bridge);
+        line = BareIPv6().Replace(line, Bridge);
+        line = IPv4().Replace(line, Bridge);
+        return line;
+    }
+
+    [GeneratedRegex(@"\b(?:cert|url|front|fronts|ice|fingerprint)=\S+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex BridgeOption();
+
+    [GeneratedRegex(@"\b[A-Za-z][A-Za-z0-9+.-]*://\S+", RegexOptions.CultureInvariant)]
+    private static partial Regex Url();
+
+    [GeneratedRegex(@"(?<lead>descriptor ')[^']*'", RegexOptions.CultureInvariant)]
+    private static partial Regex DescriptorName();
+
+    [GeneratedRegex(@"\$?\b[0-9A-Fa-f]{40}\b(?:~[A-Za-z0-9]{1,19})?", RegexOptions.CultureInvariant)]
+    private static partial Regex Fingerprint();
+
+    [GeneratedRegex(@"\[[0-9A-Fa-f:.]{2,45}\](?::\d{1,5})?", RegexOptions.CultureInvariant)]
+    private static partial Regex BracketedIPv6();
+
+    [GeneratedRegex(@"(?<![\w:.])(?:(?=[0-9A-Fa-f:.]*::)[0-9A-Fa-f:.]{3,45}|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?![\w:.])", RegexOptions.CultureInvariant)]
+    private static partial Regex BareIPv6();
+
+    [GeneratedRegex(@"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?![\w.])", RegexOptions.CultureInvariant)]
+    private static partial Regex IPv4();
 
     /// <summary>Returns a tor log line without its timestamp ("[err] Could not bind ...").</summary>
     private static string Clean(string line)

@@ -20,9 +20,11 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
         AppSettings s = AppServices.Instance.Settings;
         _routeMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
         _torInstalled = offered && Tor.ResolveBinary().Length > 0;
+        Bridges = new BridgeChoiceViewModel("FirstRun", inspect: offered && !s.NeedsReview);
         TorSetup.Installed += installed =>
         {
             TorInstalled = true;
+            Bridges.Refresh(); // the new install carries the transports
             if (RouteMode == 1)
             {
                 _ = StartTorAsync(); // switch to the newly installed tor
@@ -40,6 +42,10 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
     /// <summary>Gets the "Download &amp; install Tor" step, the only download that goes straight to
     /// torproject.org.</summary>
     public TorSetupViewModel TorSetup { get; } = new();
+
+    /// <summary>Gets the bridge panel, shown while Tor is chosen, present and not connected, so a user whose network
+    /// blocks Tor finds it where Tor waits.</summary>
+    public BridgeChoiceViewModel Bridges { get; }
 
     /// <summary>Gets whether the settings could not be read, in which case Settings decide the
     /// connection.</summary>

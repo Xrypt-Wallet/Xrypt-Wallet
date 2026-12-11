@@ -41,7 +41,8 @@ public sealed class AppServices
         WalletRpcInstaller.RegisterManagedRoot(WalletRpcInstallRoot);
         Xrypt.Engine.Provisioning.TorInstaller.RegisterManagedRoot(TorInstallRoot);
         TorDataDirectory = Path.Combine(LocalDataRoot() ?? DataDirectory, "Xrypt", "tor-data");
-        Tor = new TorController(() => TorInstallRoot, () => TorDataDirectory, () => Settings.TorBinaryPath, () => Settings.UseBuiltInTor);
+        Tor = new TorController(() => TorInstallRoot, () => TorDataDirectory, () => Settings.TorBinaryPath, () => Settings.UseBuiltInTor,
+            () => new TorBridgeChoice(Settings.TorBridgeMode, [.. Settings.TorBridges], Settings.NeedsReview && Settings.BridgesUnknown));
         Rates = new RateFeed(() => Settings.FiatRatesEnabled, () => Settings.FiatProvider, () => Settings.FiatCurrency,
             GetRateProxyAsync, new RateFetcher());
         CompanionEndpoint = CompanionEndpoint.ForDataDirectory(DataDirectory);

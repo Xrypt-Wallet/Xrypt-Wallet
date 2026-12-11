@@ -1,12 +1,13 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using ICSharpCode.SharpZipLib.BZip2;
+using Xrypt.Engine.Files;
 
 namespace Xrypt.Engine.Provisioning;
 
 /// <summary>
 /// Copies a single named file out of a Monero CLI archive (.zip on Windows, .tar.bz2 elsewhere), or the few
-/// files Tor needs out of a Tor Expert Bundle (.tar.gz). The archive already matched the signed checksum, so
+/// files Tor and its bridge transport need out of a Tor Expert Bundle (.tar.gz). The archive already matched the signed checksum, so
 /// its content is what was published. Even so, no path from inside the archive decides where a file is
 /// written (only the entry's own name is compared), and the amount written is capped.
 /// </summary>
@@ -78,15 +79,21 @@ internal static class ArchiveExtractor
     }
 
     /// <summary>
-    /// Unpacks what a Tor Expert Bundle (.tar.gz) needs to run into <paramref name="destinationDir"/>, without
-    /// subfolders: every file directly under <c>tor/</c> (the binary and, on Linux and macOS, its libraries)
-    /// plus <c>data/geoip</c> and <c>data/geoip6</c>. Pluggable transports, debug builds and documentation are
-    /// skipped. Entry names are compared and never used as paths, and only a plain file name is written.
+    /// Unpacks what a Tor Expert Bundle (.tar.gz) needs to run into <paramref name="destinationDir"/>: every file
+    /// directly under <c>tor/</c> (the binary and, on Linux and macOS, its libraries) plus <c>data/geoip</c> and
+    /// <c>data/geoip6</c>, and, when <paramref name="lyrebirdFileName"/> is given, the bridge transport
+    /// <c>tor/pluggable_transports/&lt;lyrebird&gt;</c> with its <c>pt_config.json</c> into the one subfolder
+    /// <c>pluggable_transports</c>. Those two are taken together or not at all. Every other transport, debug builds and
+    /// documentation are skipped. Entry names are compared exactly and never used as paths, and only a plain file name
+    /// is written.
     /// </summary>
-    /// <returns>The file names written.</returns>
+    /// <returns>The files written, relative to <paramref name="destinationDir"/> with forward slashes.</returns>
     /// <exception cref="InvalidOperationException">The archive has no tor binary, or an entry is too large.</exception>
-    public static IReadOnlyList<string> ExtractTorBundle(string archivePath, string torFileName, string destinationDir, CancellationToken ct)
+    public static IReadOnlyList<string> ExtractTorBundle(string archivePath, string torFileName, string destinationDir, CancellationToken ct,
+        string? lyrebirdFileName = null)
     {
+        const string Transports = TorTransports.FolderName + "/";
+        string transportDir = Path.Combine(destinationDir, TorTransports.FolderName);
         var written = new List<string>();
         using FileStream file = File.OpenRead(archivePath);
         using var gzip = new GZipStream(file, CompressionMode.Decompress);
@@ -105,6 +112,8 @@ internal static class ArchiveExtractor
                 "data/geoip" => "geoip",
                 "data/geoip6" => "geoip6",
                 _ when name.StartsWith("tor/", StringComparison.Ordinal) && IsPlainFileName(name[4..]) => name[4..],
+                _ when lyrebirdFileName is not null
+                       && (name == "tor/" + Transports + lyrebirdFileName || name == "tor/" + Transports + TorTransports.ConfigName) => name[4..],
                 _ => null,
             };
             if (keep is null || written.Contains(keep, StringComparer.OrdinalIgnoreCase))
@@ -117,13 +126,26 @@ internal static class ArchiveExtractor
                 throw new InvalidOperationException($"{keep} in the archive is larger than expected.");
             }
 
-            CopyCapped(data, Path.Combine(destinationDir, keep), ct);
+            bool transport = keep.StartsWith(Transports, StringComparison.Ordinal);
+            if (transport)
+            {
+                RestrictedFiles.EnsureDirectory(transportDir);
+            }
+
+            CopyCapped(data, transport ? Path.Combine(transportDir, keep[Transports.Length..]) : Path.Combine(destinationDir, keep), ct);
             written.Add(keep);
         }
 
         if (!written.Contains(torFileName, StringComparer.Ordinal))
         {
             throw new InvalidOperationException($"{torFileName} is not in the downloaded Tor Expert Bundle.");
+        }
+
+        // A bundle with only one of the two has no usable transport, so neither is kept.
+        if (written.Count(w => w.StartsWith(Transports, StringComparison.Ordinal)) == 1)
+        {
+            Directory.Delete(transportDir, recursive: true);
+            written.RemoveAll(w => w.StartsWith(Transports, StringComparison.Ordinal));
         }
 
         return written;

@@ -40,6 +40,7 @@ jobs:
       - name: Unit tests (reflection runner; fails on zero discovered tests)
         run: dotnet run -c Release --no-build --project tools/UnitRunner
       - name: Unit tests (xUnit)
+        env: { XRYPT_REAL_TOR: "${{ matrix.os != 'macos-15-intel' && '1' || '' }}" } # Linux and Windows also install the real Tor bundle and start its lyrebird (RealTorBridgeLaunchTests)
         run: dotnet test tests/Xrypt.Engine.Tests -c Release --no-build
       - name: Location tests that need root (a folder owned by another account)
         if: matrix.os == 'ubuntu-24.04'

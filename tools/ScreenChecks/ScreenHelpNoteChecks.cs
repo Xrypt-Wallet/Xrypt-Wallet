@@ -30,9 +30,10 @@ internal static partial class Program
         "Manage.RestoreHeight.Info",
     ];
 
-    /// <summary>Returns whether the note belongs to the Tor or the monero-wallet-rpc setup panel, which the startup card,
-    /// the vault setup and Settings share. The notes of those panels are not part of this check.</summary>
-    private static bool InASetupPanel(HelpNote note) => note.GetVisualAncestors().Any(a => a is TorSetupPanel or WalletRpcSetupPanel);
+    /// <summary>Returns whether the note belongs to the Tor, the bridge or the monero-wallet-rpc setup panel, which the
+    /// startup card, the vault setup and Settings share. The notes of those panels are not part of this check (the bridge
+    /// panel has checks of its own, TorBridgeChecks).</summary>
+    private static bool InASetupPanel(HelpNote note) => note.GetVisualAncestors().Any(a => a is TorSetupPanel or WalletRpcSetupPanel or BridgePanel);
 
     private static void CheckScreenHelpNotes()
     {

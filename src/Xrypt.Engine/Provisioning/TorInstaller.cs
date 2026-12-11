@@ -27,8 +27,9 @@ public sealed class TorInstallException(string message, Exception? inner = null)
 /// against the Tor Browser Developers key that ships with the app (<see cref="TorSigningKeys"/>), never
 /// against a key fetched at install time;</item>
 /// <item>download the Tor Expert Bundle for this system and require its SHA-256 to equal the signed value;</item>
-/// <item>unpack only tor with its libraries and GeoIP files, run it once with --version, and only then move it
-/// into <c>&lt;root&gt;/v&lt;version&gt;/</c>.</item>
+/// <item>unpack only tor with its libraries and GeoIP files, and the bridge transport lyrebird with its
+/// <c>pt_config.json</c> (<see cref="TorTransports"/>), run tor once with --version and lyrebird with -version, and only
+/// then move them into <c>&lt;root&gt;/v&lt;version&gt;/</c>, recording the hash of every file.</item>
 /// </list>
 /// A release older than <see cref="MinimumVersion"/> or than an existing install is refused, so a rolled-back
 /// channel cannot push an old Tor. A failure leaves nothing installed. Traffic goes direct, or through the
@@ -90,6 +91,10 @@ public sealed class TorInstaller
     /// refuse every install.</summary>
     internal Func<string, CancellationToken, Task<string>> ProbeBinary { get; init; } =
         (path, ct) => TorDiagnostics.ProbeTorAsync(path, verifyOwnCopy: false, stagedVerifiedBundle: true, ct);
+
+    /// <summary>Runs the staged lyrebird once and returns the line it prints for -version, as <see cref="ProbeBinary"/>
+    /// does for tor.</summary>
+    internal Func<string, CancellationToken, Task<string>> ProbeTransport { get; init; } = TorDiagnostics.ProbeLyrebirdAsync;
 
     /// <summary>Gets the tor binary file name on this system.</summary>
     public static string TorFileName => OperatingSystem.IsWindows() ? "tor.exe" : "tor";
@@ -166,7 +171,7 @@ public sealed class TorInstaller
             string unpacked = RestrictedFiles.EnsureDirectory(System.IO.Path.Combine(staging, "tor"));
             try
             {
-                ArchiveExtractor.ExtractTorBundle(archivePath, TorFileName, unpacked, ct);
+                ArchiveExtractor.ExtractTorBundle(archivePath, TorFileName, unpacked, ct, TorTransports.LyrebirdFileName);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException)
             {
@@ -174,22 +179,30 @@ public sealed class TorInstaller
             }
 
             string stagedBinary = System.IO.Path.Combine(unpacked, TorFileName);
+            string stagedLyrebird = System.IO.Path.Combine(unpacked, TorTransports.FolderName, TorTransports.LyrebirdFileName);
+            bool transports = File.Exists(stagedLyrebird);
             if (!OperatingSystem.IsWindows())
             {
-                // tor and its libraries are executable; the GeoIP files are only read.
-                foreach (string f in Directory.EnumerateFiles(unpacked))
+                // tor, its libraries and lyrebird are executable; the GeoIP files and pt_config.json are only read.
+                foreach (string f in Directory.EnumerateFiles(unpacked).Concat(transports
+                             ? Directory.EnumerateFiles(System.IO.Path.Combine(unpacked, TorTransports.FolderName))
+                             : []))
                 {
                     string name = System.IO.Path.GetFileName(f);
-                    File.SetUnixFileMode(f, name == TorFileName || IsNativeLibrary(name)
+                    File.SetUnixFileMode(f, name == TorFileName || IsNativeLibrary(name) || f == stagedLyrebird
                         ? RestrictedFiles.OwnerFile | UnixFileMode.UserExecute
                         : RestrictedFiles.OwnerFile);
                 }
             }
 
-            // The same location check a launch makes, before the staged tor is run.
-            if (WalletRpcInstaller.StagedLocationReason(stagedBinary) is { } unsafeReason)
+            // The same location check a launch makes, before the staged tor or lyrebird is run.
+            string[] stagedPrograms = transports ? [stagedBinary, stagedLyrebird] : [stagedBinary];
+            foreach (string staged in stagedPrograms)
             {
-                throw new TorInstallException($"The download was not run and nothing was installed: {unsafeReason} " + Provisioning.WalletRpcInstaller.UnsafeInstallHelp);
+                if (WalletRpcInstaller.StagedLocationReason(staged) is { } unsafeReason)
+                {
+                    throw new TorInstallException($"The download was not run and nothing was installed: {unsafeReason} " + Provisioning.WalletRpcInstaller.UnsafeInstallHelp);
+                }
             }
 
             progress?.Report(new InstallProgress(InstallStage.Testing));
@@ -201,6 +214,22 @@ public sealed class TorInstaller
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 throw new TorInstallException("The downloaded tor did not run on this system: " + ex.Message, ex);
+            }
+
+            if (transports)
+            {
+                try
+                {
+                    string transportLine = await ProbeTransport(stagedLyrebird, ct).ConfigureAwait(false);
+                    if (!transportLine.StartsWith("lyrebird ", StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException("it did not report a lyrebird version.");
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new TorInstallException("The downloaded lyrebird did not run on this system: " + ex.Message, ex);
+                }
             }
 
             string installed = MoveIntoPlace(unpacked, archive, sha256);
@@ -361,6 +390,18 @@ public sealed class TorInstaller
                 }
             }
 
+            // The transports folder is allowed only when install.json records it, and then holds exactly the
+            // recorded files with their hashes, as a real folder of real files.
+            if (doc.RootElement.TryGetProperty("transports", out JsonElement transportsEl))
+            {
+                if (!TransportsMatch(dir!, transportsEl))
+                {
+                    return false;
+                }
+
+                expected.Add(TorTransports.FolderName);
+            }
+
             // Any other entry was never verified, whatever its name or kind, as with monero-wallet-rpc. tor loads
             // libraries from this folder through LD_LIBRARY_PATH, DYLD_LIBRARY_PATH or the Windows application
             // folder search, under names the loader chooses, so no list of file endings would be enough.
@@ -377,6 +418,129 @@ public sealed class TorInstaller
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
             return false; // an unreadable or malformed manifest fails closed
+        }
+    }
+
+    /// <summary>Returns whether the <c>pluggable_transports</c> folder beside tor holds exactly the two files
+    /// <paramref name="recorded"/> lists (lyrebird and <c>pt_config.json</c>) with those hashes, and nothing else; the
+    /// folder and the files may not be links.</summary>
+    private static bool TransportsMatch(string versionDir, JsonElement recorded)
+    {
+        if (recorded.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        StringComparer names = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string folder = System.IO.Path.Combine(versionDir, TorTransports.FolderName);
+        if (!Directory.Exists(folder) || IsLink(folder))
+        {
+            return false;
+        }
+
+        var listed = new HashSet<string>(names);
+        foreach (JsonProperty entry in recorded.EnumerateObject())
+        {
+            string? hash = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null;
+            string file = System.IO.Path.Combine(folder, entry.Name);
+            if (!(names.Equals(entry.Name, TorTransports.LyrebirdFileName) || names.Equals(entry.Name, TorTransports.ConfigName))
+                || hash is null || !listed.Add(entry.Name)
+                || !File.Exists(file) || IsLink(file)
+                || !string.Equals(hash, Convert.ToHexString(HashFile(file)), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return listed.Count == 2
+               && Directory.EnumerateFileSystemEntries(folder).All(e => listed.Contains(System.IO.Path.GetFileName(e)));
+    }
+
+    private static bool IsLink(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+
+    /// <summary>
+    /// Returns the bridge transports of a tor this installer placed, checked now: the install matches its
+    /// <c>install.json</c> (<see cref="EnsureMatchesManifest"/>, which hashes lyrebird and <c>pt_config.json</c> as well),
+    /// lyrebird sits where no other account can change it, and the <c>pt_config.json</c> read is the one recorded (its
+    /// bytes are hashed as they are read). Returns null for any other tor, an install that records no transports (one
+    /// made before they were installed), or one that fails a check. A <c>pt_config.json</c> that does not parse gives
+    /// no transports and no built-in bridges.
+    /// </summary>
+    public static TorTransportSet? TransportsFor(string torBinary) =>
+        IsInstallerManaged(torBinary) && MatchesManifest(torBinary) == true ? ReadTransports(torBinary) : null;
+
+    /// <summary>
+    /// Returns what <see cref="TransportsFor"/> returns for an install that still matches its <c>install.json</c>, for a
+    /// screen that only shows which bridges can be chosen. It does not hash tor and lyrebird again (tens of megabytes,
+    /// which every start of Tor hashes anyway before it uses them); <c>pt_config.json</c> is still read and compared with
+    /// its recorded hash, and lyrebird must be present. A launch uses <see cref="TransportsFor"/>.
+    /// </summary>
+    public static TorTransportSet? TransportsShownFor(string torBinary) =>
+        IsInstallerManaged(torBinary)
+        && System.IO.Path.GetDirectoryName(torBinary) is { } dir
+        && File.Exists(System.IO.Path.Combine(dir, TorTransports.FolderName, TorTransports.LyrebirdFileName))
+            ? ReadTransports(torBinary)
+            : null;
+
+    private static TorTransportSet? ReadTransports(string torBinary)
+    {
+        if (System.IO.Path.GetDirectoryName(torBinary) is not { } dir || RecordedTransportHash(dir, TorTransports.ConfigName) is not { } configHash)
+        {
+            return null;
+        }
+
+        string folder = System.IO.Path.Combine(dir, TorTransports.FolderName);
+        string lyrebird = System.IO.Path.Combine(folder, TorTransports.LyrebirdFileName);
+        if ((ReleaseVerifier.Policy?.RequireSafeLocation ?? true) && ReleaseVerifier.UnsafeLocationReason(lyrebird) is not null)
+        {
+            return null;
+        }
+
+        byte[] config;
+        try
+        {
+            using FileStream fs = File.OpenRead(System.IO.Path.Combine(folder, TorTransports.ConfigName));
+            if (fs.Length > TorTransports.MaxConfigBytes)
+            {
+                return new TorTransportSet(lyrebird, new HashSet<string>(), new Dictionary<string, IReadOnlyList<string>>());
+            }
+
+            config = new byte[fs.Length];
+            fs.ReadExactly(config);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        if (!string.Equals(configHash, Convert.ToHexString(SHA256.HashData(config)), StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        (HashSet<string> available, Dictionary<string, IReadOnlyList<string>> builtIn) = TorTransports.Parse(config);
+        return new TorTransportSet(lyrebird, available, builtIn);
+    }
+
+    /// <summary>Returns whether the <c>install.json</c> beside <paramref name="torBinary"/> records bridge transports. An
+    /// install made before they were installed does not, and keeps working without bridges.</summary>
+    public static bool RecordsTransports(string torBinary) =>
+        System.IO.Path.GetDirectoryName(torBinary) is { } dir && RecordedTransportHash(dir, TorTransports.ConfigName) is not null;
+
+    private static string? RecordedTransportHash(string versionDir, string name)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(versionDir, ManifestName)));
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty("transports", out JsonElement transports) && transports.ValueKind == JsonValueKind.Object
+                   && transports.TryGetProperty(name, out JsonElement hash) && hash.ValueKind == JsonValueKind.String
+                ? hash.GetString()
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
         }
     }
 
@@ -520,6 +684,38 @@ public sealed class TorInstaller
         return hashes;
     }
 
+    /// <summary>Returns the lowercase hex SHA-256 of every entry of the <c>pluggable_transports</c> folder in
+    /// <paramref name="dir"/> by name (a subfolder or a link by a value no hash has, and a folder that is a link as
+    /// such), or null without that folder.</summary>
+    private static SortedDictionary<string, string>? HashTransports(string dir)
+    {
+        string folder = System.IO.Path.Combine(dir, TorTransports.FolderName);
+        if (!Directory.Exists(folder))
+        {
+            return null;
+        }
+
+        var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (IsLink(folder))
+        {
+            hashes[string.Empty] = "link";
+            return hashes;
+        }
+
+        foreach (string entry in Directory.EnumerateFileSystemEntries(folder))
+        {
+            hashes[System.IO.Path.GetFileName(entry)] = IsLink(entry) ? "link"
+                : Directory.Exists(entry) ? "folder"
+                : Convert.ToHexString(HashFile(entry)).ToLowerInvariant();
+        }
+
+        return hashes;
+    }
+
+    /// <summary>Test hook called after an earlier install of the same release is set aside and before the new one moves
+    /// into place; throwing simulates a move that fails there.</summary>
+    internal static readonly AsyncLocal<Action?> BeforeMoveIntoPlaceForTesting = new();
+
     /// <summary>Moves the tested files to &lt;root&gt;/v&lt;version&gt;/ and records their origin.</summary>
     private string MoveIntoPlace(string unpacked, TorBundleArchive archive, byte[] archiveSha256)
     {
@@ -529,25 +725,48 @@ public sealed class TorInstaller
         // The manifest lists the verified bundle's files, never the folder's current contents, so reinstalling a
         // release cannot vouch for a library planted beside an older install.
         SortedDictionary<string, string> fileHashes = HashTopLevelFiles(unpacked);
+        SortedDictionary<string, string>? transportHashes = HashTransports(unpacked);
+        string[] subfolders = transportHashes is null ? [] : [TorTransports.FolderName];
         if (Directory.Exists(versionDir) && File.Exists(target)
-            && !Directory.EnumerateDirectories(versionDir).Any()
-            && HashTopLevelFiles(versionDir).SequenceEqual(fileHashes))
+            && Directory.EnumerateDirectories(versionDir).Select(System.IO.Path.GetFileName).SequenceEqual(subfolders)
+            && HashTopLevelFiles(versionDir).SequenceEqual(fileHashes)
+            && (transportHashes is null || HashTransports(versionDir)?.SequenceEqual(transportHashes) == true))
         {
             // The identical release is already in place with nothing extra and may be running, so it stays untouched.
+            // An install of it without the transports is replaced by this one, which has them.
         }
         else
         {
+            // The install it replaces is moved into the staging folder, which goes with the rest of it, instead of being
+            // deleted in place: on Windows a running tor.exe makes that move fail before anything is removed, so the
+            // running install stays whole and still matches its manifest.
+            string replaced = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(unpacked)!, "replaced");
+            bool setAside = false;
             try
             {
                 if (Directory.Exists(versionDir))
                 {
-                    Directory.Delete(versionDir, recursive: true);
+                    Directory.Move(versionDir, replaced);
+                    setAside = true;
                 }
 
+                BeforeMoveIntoPlaceForTesting.Value?.Invoke();
                 Directory.Move(unpacked, versionDir);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (setAside && !Directory.Exists(versionDir))
+                {
+                    try
+                    {
+                        Directory.Move(replaced, versionDir); // the earlier install goes back as it was
+                    }
+                    catch (Exception) when (Directory.Exists(replaced))
+                    {
+                        // it stays in the staging folder; Download & install puts a whole one back
+                    }
+                }
+
                 throw new TorInstallException($"Tor {archive.Version} is already installed and running. Stop Tor in Settings and try again.", ex);
             }
         }
@@ -563,6 +782,11 @@ public sealed class TorInstaller
             ["signingKey"] = TorSigningKeys.TorBrowserSigningSubkey,
             ["installedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
         };
+        if (transportHashes is not null)
+        {
+            manifest["transports"] = transportHashes;
+        }
+
         RestrictedFiles.WriteAllText(System.IO.Path.Combine(versionDir, ManifestName), JsonSerializer.Serialize(manifest, ManifestJson));
         return target;
     }
