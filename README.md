@@ -221,7 +221,7 @@ Each signed release has, beside `SHA256SUMS`, a file `SHA256SUMS.asc`: a signatu
 Xrypt release key. The key's fingerprint:
 
 <!-- release-key:fingerprint -->
-No release key is published yet, so releases are not signed.
+`DAC9 500A 34EC 7965 EBB4 7103 8793 4873 8A34 0FFE`
 <!-- /release-key:fingerprint -->
 
 The same fingerprint is printed in SECURITY.md, in RELEASE.md and in the notes of every signed release, so check that
@@ -856,7 +856,7 @@ and, for privacy, not the view key either.
 ## Planned work
 
 - Faster unlocks for old wallets without Remember sync progress (moving the stored restore height past spent history)
-- Signed releases and reproducible builds
+- Reproducible builds
 - Verified `.onion` node presets
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)

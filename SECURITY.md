@@ -826,7 +826,7 @@ build attestation is a separate proof: it says which workflow, commit and run bu
 the key's holder vouched for the list. The key's fingerprint:
 
 <!-- release-key:fingerprint -->
-No release key is published yet, so releases are not signed.
+`DAC9 500A 34EC 7965 EBB4 7103 8793 4873 8A34 0FFE`
 <!-- /release-key:fingerprint -->
 
 The maintainer makes the key and keeps it on their own computer, under a passphrase, with an offline backup. It is

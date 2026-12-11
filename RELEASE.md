@@ -64,7 +64,7 @@ repository, and the release workflow never signs. The repository holds the publi
 README.md, SECURITY.md and this file print the fingerprint:
 
 <!-- release-key:fingerprint -->
-No release key is published yet, so releases are not signed.
+`DAC9 500A 34EC 7965 EBB4 7103 8793 4873 8A34 0FFE`
 <!-- /release-key:fingerprint -->
 
 **The key, once.** With GnuPG 2.2 or later (Gpg4win on Windows), make one Ed25519 key that certifies and signs, with
