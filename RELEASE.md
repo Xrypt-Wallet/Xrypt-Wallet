@@ -55,6 +55,55 @@ More info and then Run anyway. To distribute without that warning, sign the bina
 (`signtool sign /fd SHA256 ...`). This matters more for a wallet than for most programs, because users trust the
 binary with their keys.
 
+## Signing the checksums
+
+Each release's `SHA256SUMS` is signed with the Xrypt release key, and the signature is published beside it as
+`SHA256SUMS.asc`. The maintainer signs on their own computer. The private key never reaches GitHub, CI or the
+repository, and the release workflow never signs. The repository holds the public key
+(`release-key/xrypt-releases.asc`) and its fingerprint (`release-key/FINGERPRINT`, the single source of truth), and
+README.md, SECURITY.md and this file print the fingerprint:
+
+<!-- release-key:fingerprint -->
+No release key is published yet, so releases are not signed.
+<!-- /release-key:fingerprint -->
+
+**The key, once.** With GnuPG 2.2 or later (Gpg4win on Windows), make one Ed25519 key that certifies and signs, with
+the user ID `Xrypt releases` (no name, email or comment) and an expiry two years ahead, then export its public half and
+install it:
+
+```bash
+gpg --quick-generate-key "Xrypt releases" ed25519 cert,sign 2y
+gpg --armor --output xrypt-releases.asc --export "Xrypt releases"
+bash tools/set-release-key.sh xrypt-releases.asc
+```
+
+Give the key a long random passphrase, and keep an offline backup of the secret key and of the revocation certificate
+that gpg writes (`openpgp-revocs.d/<fingerprint>.rev`) on encrypted media in two places. `tools/set-release-key.sh`
+checks the key (one primary key, public only, that user ID, able to sign, not expired, not revoked), writes
+`release-key/` and rewrites the three fingerprint blocks, or changes nothing. Commit `release-key/` and the three
+documents and let CI pass. The unit tests fail when the blocks and `FINGERPRINT` disagree, when the key file is not
+that one public key, or when any file in the repository looks like a secret key.
+
+**Each release.** After the workflow has made the draft:
+
+1. Download `SHA256SUMS` and the release's files from the draft into an empty folder (a draft's files need
+   `gh release download` or the API, not the public link) and check them with `sha256sum -c SHA256SUMS`.
+2. Sign the list: `gpg --local-user <fingerprint>! --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS`.
+3. Check it as the workflow will: `bash tools/verify-release-signature.sh <folder>` prints `OK`, or why not.
+   `--files <folder>` also checks every other file in the folder against `SHA256SUMS`.
+4. Upload `SHA256SUMS.asc` to the draft.
+5. Download `SHA256SUMS` and `SHA256SUMS.asc` from the draft again into a new folder and run the check once more, so
+   what is published is what was checked. Press Publish only on `OK`.
+
+**Expiry.** Before the key expires, extend it (`gpg --quick-set-expire <fingerprint> 2y`), export the public key
+again, run `tools/set-release-key.sh` with it and commit. The fingerprint does not change, so only
+`release-key/xrypt-releases.asc` does. Once the key has expired, the check reports every signature made with it as
+made by an expired key, the old ones included, and the plan job refuses a draft. It warns from 90 days before.
+
+**If the key is lost or exposed,** revoke it: import its revocation certificate, export the key again and publish
+that revoked key with the next release notes. Then make a new key, install it with `tools/set-release-key.sh` (which
+refuses a revoked key), and say so in the next release notes and in README.md.
+
 ## Maturity
 
 A packaged `.exe` looks finished, but packaging changes nothing about the code's maturity.
@@ -111,6 +160,15 @@ nothing if that test fails. The release notes are a warning header followed by t
 a hyphen (`-rc.1`, for example) is marked as a pre-release, so it never shows as the repository's latest release. The
 binaries are unsigned until a code-signing certificate is added to the workflow.
 
+A draft is made only when the release key is published ([Signing the checksums](#signing-the-checksums)). The plan
+job stops with "No release key is published yet" while `release-key/FINGERPRINT` is not a fingerprint (it says
+`PENDING` until the key exists), and otherwise requires `release-key/xrypt-releases.asc` to be one public key, not
+expired, with the user ID `Xrypt releases` and that primary fingerprint. It warns when the key expires within 90
+days. The workflow never signs: the seven-file check is unchanged, and the maintainer adds `SHA256SUMS.asc` to the
+draft. The warning header of the release notes says that the files are unsigned and `SHA256SUMS` is signed, names
+`SHA256SUMS.asc`, prints the key's fingerprint from `release-key/FINGERPRINT`, and points to README.md, Verify a
+download.
+
 The commit being released must be on the default branch, and the plan job stops otherwise. A draft built from a
 different commit than the one a new run starts from is an error, not a no-op, so delete that draft or run again from
 its commit. The plan job's read-only token may not see drafts, so the release job, which can, checks again just
@@ -137,8 +195,11 @@ the release after publishing, so a pack that is not the pinned one stops the rel
 `global.json`, run `bash tools/runtime-packs.sh update` and review the new hashes in the same change. The script needs
 `openssl`, which is present on the GitHub runners and in Git for Windows.
 
-Publishing a draft creates its tag, which starts the workflow again. That run finds the existing release and does
-nothing. While a draft exists, do not also push the tag by hand, since the tag would point wherever it was pushed and
+Publishing a draft creates its tag, which starts the workflow again. That run finds the existing release and builds
+nothing. Its `signature` job (read-only) downloads `SHA256SUMS` and `SHA256SUMS.asc` from the published release,
+three tries 20 seconds apart, and runs `tools/verify-release-signature.sh` on them. It cannot undo a publish, but it
+turns red when the signature is missing, bad or not made by the pinned key; say so on the release page if it does.
+While a draft exists, do not also push the tag by hand, since the tag would point wherever it was pushed and
 not necessarily at the commit that was built.
 
 Before releasing, let CI finish on the commit being released (the workflow refuses otherwise) and check that

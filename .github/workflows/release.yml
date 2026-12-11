@@ -13,8 +13,13 @@ name: Release
 # Nothing is drafted unless the Windows end-to-end test (e2e-windows.yml) passes on the exact
 # win-x64 zip that will be attached.
 #
+# A draft is made only when the release key is published (release-key/). This workflow never signs: the
+# maintainer signs SHA256SUMS on their own computer and adds SHA256SUMS.asc to the draft before publishing
+# (RELEASE.md, Signing the checksums).
+#
 # Publishing a draft creates its tag, which starts this workflow again through route 1. The plan job
-# then finds the existing release and skips everything, so that second run does nothing.
+# then finds the existing release and builds nothing, and the signature job checks the published
+# SHA256SUMS.asc against the pinned release key.
 on:
   push:
     tags: ['v*']
@@ -147,6 +152,48 @@ jobs:
           fi
 
           { echo "tag=$tag"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+
+      - name: The release key is published (the maintainer signs this draft's SHA256SUMS with it)
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          # A draft is made only when release-key/FINGERPRINT names a key and release-key/xrypt-releases.asc is that
+          # key: public only, one primary key, the user ID "Xrypt releases", not expired or revoked (RELEASE.md,
+          # Signing the checksums). A fpr record straight after the pub record is the primary key's.
+          fpr=$(cat release-key/FINGERPRINT 2> /dev/null || true)
+          if ! [[ "$fpr" =~ ^[0-9A-F]{40}$ ]]; then
+            echo "::error::No release key is published yet (release-key/FINGERPRINT says PENDING). Create the key, run tools/set-release-key.sh, commit release-key/ and the documents, then run again."; exit 1
+          fi
+          key=release-key/xrypt-releases.asc
+          if [ ! -f "$key" ]; then
+            echo "::error::$key is missing, though release-key/FINGERPRINT names a key. Run tools/set-release-key.sh, commit, then run again."; exit 1
+          fi
+          export GNUPGHOME="$RUNNER_TEMP/release-key-check"
+          mkdir -m 700 "$GNUPGHOME"
+          listing=$(gpg --batch --with-colons --fixed-list-mode --show-keys "$key")
+          gpgconf --kill all || true
+          now=$(date +%s)
+          problem=$(awk -F: -v fpr="$fpr" -v now="$now" '
+            $1 == "pub" { pubs++; primary = 1; if ($2 == "e" || $2 == "r" || ($7 != "" && $7 + 0 <= now + 0)) stale = 1; next }
+            $1 == "sec" || $1 == "ssb" { secret = 1 }
+            $1 == "fpr" && primary { primary = 0; if ($10 != fpr) other = 1 }
+            $1 == "sub" { primary = 0 }
+            $1 == "uid" || $1 == "uat" { uids++; if ($1 == "uid" && $10 == "Xrypt releases") named++ }
+            END {
+              if (secret) print "holds a secret key"
+              else if (pubs != 1) print "does not hold exactly one primary key"
+              else if (uids != 1 || named != 1) print "does not have the one user ID \"Xrypt releases\""
+              else if (stale) print "is expired or revoked"
+              else if (other) print "is not the key that release-key/FINGERPRINT names"
+            }' <<<"$listing")
+          if [ -n "$problem" ]; then
+            echo "::error::$key $problem. Run tools/set-release-key.sh with the right public key, commit, then run again."; exit 1
+          fi
+          expires=$(awk -F: '$1 == "pub" { print $7 }' <<<"$listing")
+          if [ -n "$expires" ] && [ "$expires" -lt $((now + 90 * 86400)) ]; then
+            echo "::warning::The release key expires on $(date -u -d "@$expires" +%Y-%m-%d). Extend it before then (RELEASE.md, Signing the checksums)."
+          fi
+          echo "The release key $fpr is published."
 
   publish:
     name: Publish ${{ matrix.rid }}
@@ -412,6 +459,12 @@ jobs:
       - name: Release notes (warning + this version's CHANGELOG section)
         run: |
           version="${TAG#v}"
+          # The plan job has checked the key; the notes print its fingerprint in groups of four.
+          fpr=$(cat release-key/FINGERPRINT)
+          if ! [[ "$fpr" =~ ^[0-9A-F]{40}$ ]]; then
+            echo "::error::release-key/FINGERPRINT names no release key"; exit 1
+          fi
+          grouped=$(sed 's/..../& /g; s/ $//' <<<"$fpr")
           awk -v v="$version" '
             $0 == "## " v || index($0, "## " v " ") == 1 { on = 1; next }
             on && /^## / { exit }
@@ -420,7 +473,7 @@ jobs:
             echo "::error::CHANGELOG.md has no '## ${version}' section"; exit 1
           fi
           {
-            echo "**Beta, unaudited software. Test it on stagenet before it holds real funds.** The binaries and the Windows installers are unsigned, so check them against \`SHA256SUMS\`. A build attestation (which workflow, commit and run built a file) is attached only when GitHub can store one for this repository. \`monero-wallet-rpc\` is not bundled. Download and verify it from getmonero.org, or let the program install it."
+            echo "**Beta, unaudited software. Test it on stagenet before it holds real funds.** The binaries and the Windows installers are unsigned. \`SHA256SUMS\` is signed with the Xrypt release key: its detached signature is \`SHA256SUMS.asc\`, and the key's fingerprint is \`$grouped\`. Check the signature first, then your download against \`SHA256SUMS\` (README.md, Verify a download). A build attestation (which workflow, commit and run built a file) is attached only when GitHub can store one for this repository. \`monero-wallet-rpc\` is not bundled. Download and verify it from getmonero.org, or let the program install it."
             # Relative links (docs/..., SECURITY.md#...) would resolve against the releases page, so they are
             # pinned to the exact commit being released, which exists even while the tag does not (a draft).
             perl -pe 's{\]\((?!https?://|#|mailto:)([^)\s]+)\)}{](https://github.com/$ENV{GITHUB_REPOSITORY}/blob/$ENV{GITHUB_SHA}/$1)}g' section.md
@@ -445,3 +498,20 @@ jobs:
           # ignored when the tag already exists (route 1).
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft $pre \
             --target "$GITHUB_SHA" --title "Xrypt $TAG" --notes-file notes.md
+
+  # Publishing a draft creates its tag, and the run that starts builds nothing. The maintainer adds SHA256SUMS.asc to
+  # the draft before publishing (RELEASE.md, Signing the checksums). This job cannot undo a publish, but it fails loudly
+  # when the published release has no signature, a bad one, or one not made by the key in release-key/FINGERPRINT.
+  signature:
+    name: Signature of the published release
+    needs: plan
+    if: github.event_name == 'push' && needs.plan.outputs.build == 'false'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: SHA256SUMS.asc verifies with the pinned release key
+        run: bash tools/verify-release-signature.sh --download "$TAG"

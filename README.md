@@ -199,7 +199,8 @@ Three things are needed: a release of Xrypt, the official Monero CLI tools, and 
 ### 1. Get the release
 
 Download the latest `Xrypt-<tag>-<platform>` archive from the [releases page](https://github.com/Xrypt-Wallet/Xrypt-Wallet/releases),
-check it against `SHA256SUMS`, and extract it. **This repository is the only official source.** Xrypt is not
+check it against `SHA256SUMS` and that file's signature ([Verify a download](#verify-a-download)), and extract it.
+**This repository is the only official source.** Xrypt is not
 sold or distributed anywhere else, and a copy from another site, a mirror, a forum post or a search ad is not ours,
 so do not use it with real funds. The program names this address in Settings, under About, so you can compare it with
 where yours came from. It is one self-contained executable that needs no .NET install (Windows 10 or 11 x64, Linux x64,
@@ -213,6 +214,54 @@ removes the program the other still lists. Binaries
 and installers are unsigned, so Windows SmartScreen and macOS Gatekeeper ask before the first run. The
 `...-browser-chrome.zip` and `...-browser-firefox.zip` files beside them are the optional Browser link (see
 [the guide](#pay-from-the-browser)).
+
+#### Verify a download
+
+Each signed release has, beside `SHA256SUMS`, a file `SHA256SUMS.asc`: a signature of `SHA256SUMS` made with the
+Xrypt release key. The key's fingerprint:
+
+<!-- release-key:fingerprint -->
+No release key is published yet, so releases are not signed.
+<!-- /release-key:fingerprint -->
+
+The same fingerprint is printed in SECURITY.md, in RELEASE.md and in the notes of every signed release, so check that
+they agree. Get the public key from this repository (`release-key/xrypt-releases.asc`) and save it in the folder with
+your downloads.
+
+**Windows (Gpg4win).** Install Gpg4win from gpg4win.org, then open PowerShell in the folder with the downloads:
+
+```powershell
+gpg --import xrypt-releases.asc
+gpg --fingerprint "Xrypt releases"
+gpg --verify SHA256SUMS.asc SHA256SUMS
+(Get-FileHash .\Xrypt-<tag>-win-x64.zip -Algorithm SHA256).Hash
+```
+
+The last line prints the SHA-256 of your file, which must equal that file's line in `SHA256SUMS` (upper or lower case
+letters aside). In Kleopatra instead: import the key, then File, Decrypt/Verify, and pick `SHA256SUMS.asc`.
+
+**Linux.**
+
+```bash
+gpg --import xrypt-releases.asc
+gpg --fingerprint "Xrypt releases"
+gpg --verify SHA256SUMS.asc SHA256SUMS
+grep Xrypt-<tag>-linux-x64.tar.gz SHA256SUMS | sha256sum -c -
+```
+
+**macOS.** Install GnuPG (`brew install gnupg`), then:
+
+```bash
+gpg --import xrypt-releases.asc
+gpg --fingerprint "Xrypt releases"
+gpg --verify SHA256SUMS.asc SHA256SUMS
+grep Xrypt-<tag>-osx-arm64.tar.gz SHA256SUMS | shasum -a 256 -c -
+```
+
+The check that matters: `gpg --verify` says `Good signature from "Xrypt releases"`, and its `Primary key fingerprint`
+line equals the fingerprint above. GnuPG also prints "This key is not certified with a trusted signature". That is
+expected: nobody has signed the release key, so the fingerprint is what vouches for it. If the signature is missing or
+bad, or the hash differs, do not run the file.
 
 ### 2. Get monero-wallet-rpc
 
@@ -767,7 +816,8 @@ the published exe. A release is drafted only after that Windows test passes on t
 
 **Where can Xrypt be downloaded?**
 Only from this repository's releases, checked against that release's `SHA256SUMS`. Xrypt has no website and no app
-store listing, so a copy from anywhere else is not this program, whatever it calls itself.
+store listing, so a copy from anywhere else is not this program, whatever it calls itself. [Verify a download](#verify-a-download)
+shows how to check the signature of `SHA256SUMS` first, and then your file against it.
 
 **Why supply `monero-wallet-rpc` yourself?**
 Because a wallet's bundled copy of a cryptographic binary should not have to be trusted. You download it from

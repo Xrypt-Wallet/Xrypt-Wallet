@@ -46,8 +46,9 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 Settings, under About, and it is fixed in the code, in both installers and in the Comments entry of the program's
 version information, which PowerShell shows with `(Get-Item .\Xrypt.exe).VersionInfo.Comments`, so a setting or a
 file cannot change it. A wallet built or repackaged by anyone else can hold code that sends your seed away,
-and no check inside a copy can tell you it is honest, so download only from the address above and check the
-archive against `SHA256SUMS` from the same release page.
+and no check inside a copy can tell you it is honest, so download only from the address above, check the signature
+on that release's `SHA256SUMS` (`SHA256SUMS.asc`, made with the Xrypt release key, see
+[Where a release comes from](#where-a-release-comes-from)), and check the archive against `SHA256SUMS`.
 
 ## The vault
 
@@ -814,9 +815,28 @@ apphost) must equal the same files in the pinned package. The pack's other files
 so they are not compared. A publish restore may add nothing to the lock files beyond the
 single-file analyzer tasks. The files a release carries have a build attestation when GitHub can store one for the
 repository (the release notes say so): `gh attestation verify <file> --repo <owner>/<repo>` says which workflow,
-commit and run made a file, which a `SHA256SUMS` made in the same run cannot. The binaries and installers are
-unsigned. The Linux and macOS archives are packed with root as the owner, so extracting them with `sudo` gives no
-local account the program.
+commit and run made a file, which a `SHA256SUMS` made in the same run cannot. The binaries and installers
+themselves are unsigned; the list of their checksums is signed, as below. The Linux and macOS archives are packed
+with root as the owner, so extracting them with `sudo` gives no local account the program.
+
+**The signed checksum list.** `SHA256SUMS` holds the SHA-256 of every file a release carries, and `SHA256SUMS.asc`
+beside it is a detached OpenPGP signature of that list, made with the Xrypt release key, so a good signature covers
+every file in the list. It says that whoever holds the key signed that list, not that the code is free of bugs. The
+build attestation is a separate proof: it says which workflow, commit and run built a file, and the signature says that
+the key's holder vouched for the list. The key's fingerprint:
+
+<!-- release-key:fingerprint -->
+No release key is published yet, so releases are not signed.
+<!-- /release-key:fingerprint -->
+
+The maintainer makes the key and keeps it on their own computer, under a passphrase, with an offline backup. It is
+never on GitHub, in CI or in the repository, which holds only the public key (`release-key/xrypt-releases.asc`) and
+its fingerprint (`release-key/FINGERPRINT`). The program does not embed the key and the archives do not carry it, but
+the README.md and SECURITY.md in every archive print the fingerprint, so a copy of an older release can confirm a new
+one. The release workflow never signs. It refuses to draft a release while no key is published, the maintainer signs
+the draft's `SHA256SUMS` and adds the signature before publishing, and the run that publishing starts checks the
+published signature against the pinned fingerprint and fails loudly when it is missing or wrong. That check cannot
+undo a publish. [README.md](README.md#verify-a-download) shows how to check a download yourself.
 
 ## Network and Tor
 
