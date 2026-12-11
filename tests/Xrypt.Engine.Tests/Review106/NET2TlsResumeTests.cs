@@ -105,7 +105,10 @@ public sealed class NET2TlsResumeTests
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName("node.example");
         req.CertificateExtensions.Add(san.Build());
-        using X509Certificate2 leaf = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(20));
+        using X509Certificate2 made = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(20));
+        // Loaded from PKCS#12, as TestCertificates.Make does, because a TLS server on Windows cannot use a key that exists
+        // only in memory.
+        using X509Certificate2 leaf = X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pfx), password: null);
         string pin = NodePin.Of(leaf);
 
         var tls = new TcpListener(IPAddress.Loopback, 0);

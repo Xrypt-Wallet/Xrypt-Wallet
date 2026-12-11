@@ -19,7 +19,21 @@ public sealed class TorProcessBridgeTests : IDisposable
     private const string Fp = "D9A82D2F9C2F65A18407B1D2B764F130847F8B5D";
     private const string Cert = "bjRaMrr1BRiAW8IE9U5z27fQaYgOhX1UCmOpg2pFpoMvo6ZgQMzLsaTzzQNTlm7hNcb+Sg";
 
-    private readonly string _dir = Directory.CreateTempSubdirectory("xrt-torbridge-").FullName;
+    // By its physical path: on macOS the temporary folder is under /var, a link to /private/var, and the stand-in
+    // reports its working directory with every link resolved.
+    private readonly string _dir = Physical(Directory.CreateTempSubdirectory("xrt-torbridge-").FullName);
+
+    private static string Physical(string path)
+    {
+        string result = Path.GetPathRoot(path)!;
+        foreach (string part in path[result.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string next = Path.Combine(result, part);
+            result = new DirectoryInfo(next).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? next;
+        }
+
+        return result;
+    }
 
     private string Out => Path.Combine(_dir, "out");
 
@@ -36,7 +50,7 @@ public sealed class TorProcessBridgeTests : IDisposable
         "#!/bin/sh\n" +
         $"out='{Out}'\n" +
         "printf '%s\\n' \"$@\" > \"$out/args.txt\"\n" +
-        "pwd > \"$out/cwd.txt\"\n" +
+        "pwd -P > \"$out/cwd.txt\"\n" +
         "prev=''\n" +
         "for a in \"$@\"; do\n" +
         "  if [ \"$prev\" = \"-f\" ]; then cat \"$a\" > \"$out/torrc.seen\"; fi\n" +

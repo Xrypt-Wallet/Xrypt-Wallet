@@ -15,7 +15,7 @@ namespace Xrypt.Engine.Tests.Review106;
 /// <summary>NET-1: whoever answers the TLS handshake of one of the program's own requests (a node, or anyone in its place
 /// behind Tor or the proxy) shows a leaf certificate without its issuer and names an http address for that issuer. The
 /// chain is then built without downloading anything, so no connection goes to that address outside the SOCKS route.
-/// The rig records every connection to that address and every destination asked of the SOCKS proxy.</summary>
+/// The rig records every connection to that address after its warm-up, and every destination asked of the SOCKS proxy.</summary>
 public sealed class NET1CertificateDownloadTests
 {
     private sealed class Rig : IDisposable
@@ -25,6 +25,7 @@ public sealed class NET1CertificateDownloadTests
         private readonly TcpListener _socks = new(IPAddress.Loopback, 0);
         private readonly byte[] _caDer;
         private readonly CancellationTokenSource _stop = new();
+        private volatile bool _warm;
 
         public Rig()
         {
@@ -48,11 +49,34 @@ public sealed class NET1CertificateDownloadTests
             leafReq.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(
                 Array.Empty<string>(), new[] { $"http://127.0.0.1:{issuerPort}/issuer.cer" }, false));
             using X509Certificate2 issued = leafReq.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(20), new byte[] { 1, 2, 3, 4 });
-            Leaf = issued.CopyWithPrivateKey(leafKey);
+            using X509Certificate2 withKey = issued.CopyWithPrivateKey(leafKey);
+            // Loaded from PKCS#12, as TestCertificates.Make does, because a TLS server on Windows cannot use a key that
+            // exists only in memory.
+            Leaf = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx), password: null);
 
             _ = Task.Run(IssuerLoop);
             _ = Task.Run(TlsLoop);
             _ = Task.Run(SocksLoop);
+
+            // The TLS server on Windows (SChannel) fetches the issuer the leaf names the first time it uses the
+            // certificate, and would then send it with the leaf. One handshake here, while the issuer address answers with
+            // nothing usable, settles that: the server then sends only the leaf, and every request recorded is the client's.
+            WarmUp();
+            _warm = true;
+        }
+
+        private void WarmUp()
+        {
+            using var client = new TcpClient();
+            client.Connect(IPAddress.Loopback, ((IPEndPoint)_tls.LocalEndpoint).Port);
+            using var ssl = new SslStream(client.GetStream());
+            ssl.AuthenticateAsClient(new SslClientAuthenticationOptions
+            {
+                TargetHost = "node.example",
+                AllowTlsResume = false,
+                CertificateChainPolicy = new X509ChainPolicy { DisableCertificateDownloads = true, RevocationMode = X509RevocationMode.NoCheck },
+                RemoteCertificateValidationCallback = (_, _, _, _) => true,
+            });
         }
 
         public X509Certificate2 Leaf { get; }
@@ -73,10 +97,16 @@ public sealed class NET1CertificateDownloadTests
                     var buffer = new byte[2048];
                     NetworkStream s = c.GetStream();
                     int n = await s.ReadAsync(buffer, _stop.Token);
-                    IssuerRequests.Enqueue(Encoding.ASCII.GetString(buffer, 0, n).Split('\r')[0]);
-                    string head = $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-cert\r\nContent-Length: {_caDer.Length}\r\nConnection: close\r\n\r\n";
+                    // Before the warm-up ends only the TLS server asks, and it gets nothing it can use.
+                    byte[] body = _warm ? _caDer : [];
+                    if (_warm)
+                    {
+                        IssuerRequests.Enqueue(Encoding.ASCII.GetString(buffer, 0, n).Split('\r')[0]);
+                    }
+
+                    string head = $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-cert\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
                     await s.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
-                    await s.WriteAsync(_caDer, _stop.Token);
+                    await s.WriteAsync(body, _stop.Token);
                 }
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException or IOException)
