@@ -22,6 +22,7 @@ public sealed class AppServices
         RestrictedFiles.TightenTree(DataDirectory);
         LogsDirectory = Path.Combine(DataDirectory, "logs");
         VaultPath = Path.Combine(DataDirectory, "wallets.dat");
+        VaultStore.RecoverInterruptedSwap(VaultPath); // a vault a swap cut short left without its name is put back first
         SettingsPath = Path.Combine(DataDirectory, "settings.json");
         // A vault without settings (deleted, or a profile restored without them) leaves Tor and its proxy unknown,
         // so no node is contacted until Settings are reviewed. Neither file present means a new install, which

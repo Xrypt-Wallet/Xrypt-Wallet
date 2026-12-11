@@ -500,7 +500,8 @@ public sealed class WalletRpcInstaller
 
     /// <summary>Creates a handler that uses the user's SOCKS proxy when set and a direct connection otherwise,
     /// the same route the wallet takes. Redirects are followed, since the download host may pass the request to
-    /// a mirror, but never from HTTPS to HTTP; the signed checksum makes the mirror irrelevant to integrity.</summary>
+    /// a mirror, but never from HTTPS to HTTP; the signed checksum makes the mirror irrelevant to integrity. TLS stays
+    /// on that route (<see cref="MoneroDiagnostics.KeepTlsOnRoute"/>).</summary>
     internal static SocketsHttpHandler CreateHandler(string? proxy)
     {
         var handler = new SocketsHttpHandler
@@ -511,6 +512,7 @@ public sealed class WalletRpcInstaller
             ConnectTimeout = TimeSpan.FromSeconds(30),
             AutomaticDecompression = DecompressionMethods.None,
         };
+        MoneroDiagnostics.KeepTlsOnRoute(handler);
         if (proxy is not null)
         {
             handler.Proxy = new WebProxy("socks5://" + proxy);

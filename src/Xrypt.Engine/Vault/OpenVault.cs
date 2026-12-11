@@ -452,7 +452,9 @@ public sealed class OpenVault : IDisposable
     }
 
     /// <summary>Seals what this profile kept in the cache again under the new slot key that a new password brings
-    /// (<see cref="ScanCache.Merge"/>).</summary>
+    /// (<see cref="ScanCache.Merge"/>). Nothing happens when there is no cache file, as at a change from the lock
+    /// screen (<see cref="ScanCache.Rekey"/>): creating one here would leave a file with Remember sync progress off,
+    /// whose other part the other password cannot open.</summary>
     private void RekeyCache(ScanCache.RegionKeys oldKeys, ScanCache.RegionKeys newKeys,
         WalletCredentials[] wallets, long epoch, bool discardOther)
     {
@@ -460,7 +462,7 @@ public sealed class OpenVault : IDisposable
         {
             lock (_cacheLock)
             {
-                if (_lastCacheEpoch >= epoch)
+                if (_lastCacheEpoch >= epoch || !File.Exists(CachePath))
                 {
                     return;
                 }

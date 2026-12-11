@@ -36,6 +36,10 @@ which slot opened.
   `WipeOtherSlotOnUnlock` on the main profile.
 - `Load(path)` and `Exists(path)`. `DiscardTemporary(vaultPath)` overwrites and deletes `<vault>.tmp`, which a write
   cut short can leave holding a whole vault; every write of the vault does this before it writes that name.
+  `RecoverInterruptedSwap(vaultPath)` puts back a vault that a swap cut short left without its name: when no file has
+  the vault's name, the displaced version waits as `<vault>.prev` or `<vault>.replaced-*`, and `<vault>.tmp` reads as
+  a vault, the temporary file is moved into place (on Windows a stop between the two renames of `File.Replace` leaves
+  that state). Call it before deciding that no vault exists; `Create` does. It never throws.
 - `Unlock(password)` returns an `UnlockResult(Profile)` for whichever slot the password opens, or null. `Secrets` is
   the profile's active wallet. A password matches only by authenticating a slot's AES-GCM tag, and no plaintext
   comparison exists. The opened slot's policy (wipe-on-duress) runs before the method returns. Every successful unlock
@@ -90,7 +94,7 @@ zeroed as soon as it finishes and the atomic replace leaves the write complete o
 - `ReadSync(wallet)` returns the `WalletFiles` this profile kept for that wallet in the sync cache, or null.
   `SaveSync(taken)` keeps the wallet files taken in this session (most recently used first) together with what was
   kept before for the profile's other wallets, dropping removed wallets and any that do not fit. Changing the password
-  through the session seals its part of the cache again under the new key.
+  through the session seals its part of the cache again under the new key, when there is a cache file; it creates none.
 - `Dispose()` zeroes the key and waits for a save in progress. A save after that throws `ObjectDisposedException`.
 
 ### ScanCache
@@ -387,7 +391,8 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   which `IsUnverifiedTls` never counts as an unverified certificate. `ReadCertificateAsync(daemonUrl, proxy)` runs the
   TLS handshake of an `https://` node only, refuses it, and returns the `NodeCertificate` it showed (`Fingerprint`,
   `IssuedTo`, `IssuedBy`, `ValidUntil`, `Vouched` when a trusted authority vouches for it and the name), so the node
-  receives no request.
+  receives no request. None of these handshakes downloads a certificate or revocation data (the chain is built from
+  what the node sends and the certificates on this computer) or resumes an earlier TLS session.
 - `NodePin` reads and checks pins: the SHA-256 of the DER leaf certificate as 64 lower-case hex digits
   (`IsPin`, `Of(certificate)`), `TryParse(text)` for a typed or pasted fingerprint (any case, with or without colons
   or white space, after an optional `...=` label), `CanPin(address)` for an `https://` node that is not an `.onion` or

@@ -731,7 +731,7 @@ test("zips are reproducible and readable", () => {
   }
 });
 
-test("a right-click in a frame without a web address of its own names the page around it", async () => {
+test("a right-click in a frame names that frame's site, and a frame without a web address of its own names no site", async () => {
   const listeners = [];
   const sent = [];
   const chrome = {
@@ -749,24 +749,30 @@ test("a right-click in a frame without a web address of its own names the page a
   try {
     runInNewContext(readFileSync(join(here, "..", "src", "background.js"), "utf8"), { chrome, XryptBridge: shared });
     assert.equal(listeners.length, 1);
-    const originFor = async (frameUrl, pageUrl) => {
+    const originFor = async (frameUrl, pageUrl, frameId) => {
       sent.length = 0;
-      await listeners[0]({ menuItemId: "xrypt-pay", selectionText: MAIN, frameUrl, pageUrl });
+      await listeners[0]({ menuItemId: "xrypt-pay", selectionText: MAIN, frameUrl, pageUrl, frameId });
       assert.equal(sent.length, 1);
       assert.equal(sent[0].uri, "monero:" + MAIN);
       return sent[0].origin;
     };
 
-    // The page's plain http origin still reaches the app, which flags it as not encrypted.
-    assert.equal(await originFor("about:srcdoc", "http://shop.example/pay"), "http://shop.example");
-    assert.equal(await originFor("about:blank", "https://shop.example/pay"), "https://shop.example");
-    assert.equal(await originFor("data:text/html,<p>pay</p>", "https://shop.example/pay"), "https://shop.example");
-    assert.equal(await originFor("blob:https://cdn.example/0b1c2d3e-0000-4000-8000-000000000000", "https://shop.example/"), "https://shop.example");
+    // Another site's frame inside the page can write such a frame, so the page around it is not named.
+    assert.equal(await originFor("about:srcdoc", "http://shop.example/pay", 7), "");
+    assert.equal(await originFor("about:blank", "https://shop.example/pay", 7), "");
+    assert.equal(await originFor("data:text/html,<p>pay</p>", "https://shop.example/pay", 7), "");
+    assert.equal(await originFor("about:srcdoc", "https://shop.example/pay"), ""); // no frame id: still a frame
+    // A blob: frame is named after the site that made it.
+    assert.equal(await originFor("blob:https://cdn.example/0b1c2d3e-0000-4000-8000-000000000000", "https://shop.example/", 7), "https://cdn.example");
+    assert.equal(await originFor("blob:null/0b1c2d3e-0000-4000-8000-000000000000", "https://shop.example/", 7), "");
     // A frame with a web address of its own is named, not the page around it.
-    assert.equal(await originFor("https://pay.example/frame", "http://shop.example/"), "https://pay.example");
+    assert.equal(await originFor("https://pay.example/frame", "http://shop.example/", 7), "https://pay.example");
+    // A selection in the page itself names the page, and its plain http origin reaches the app, which flags it.
     assert.equal(await originFor(undefined, "https://shop.example/pay"), "https://shop.example");
+    assert.equal(await originFor("http://shop.example/pay", "http://shop.example/pay", 0), "http://shop.example");
+    assert.equal(await originFor("blob:https://shop.example/0b1c2d3e-0000-4000-8000-000000000000", "blob:https://shop.example/0b1c2d3e-0000-4000-8000-000000000000", 0), "https://shop.example");
     assert.equal(await originFor(undefined, undefined), "");
-    assert.equal(await originFor("about:srcdoc", "chrome://newtab/"), "");
+    assert.equal(await originFor("about:srcdoc", "chrome://newtab/", 7), "");
   } finally {
     delete globalThis.chrome;
   }

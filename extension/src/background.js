@@ -41,15 +41,23 @@ browserApi.contextMenus.onClicked.addListener(async (info) => {
     return;
   }
 
-  // The origin is that of the frame holding the selection, since a page can embed another site. A frame with no web
-  // address of its own (srcdoc, about:blank, data:, blob:) is named after the page around it.
-  const reply = await ask({ type: "pay", uri, origin: originOf(info.frameUrl || "") || originOf(info.pageUrl || "") });
+  const reply = await ask({ type: "pay", uri, origin: selectionOrigin(info) });
   if (reply.ok) {
     await flag("");
   } else {
     await flag(reply.error.message);
   }
 });
+
+// Returns the origin of the frame holding the selection, since a page can embed another site. A blob: address carries
+// the origin of the site that made it. A frame inside the page with no web address of its own (srcdoc, about:blank,
+// data:) can be written by any frame around it, another site's included, so it is named after no site. Only a
+// selection in the page itself (frame 0, or no frame reported) names the page.
+function selectionOrigin(info) {
+  const webOrigin = (url) => originOf(url) || (/^blob:/iu.test(url) ? originOf(url.slice(5)) : "");
+  const inFrame = Boolean(info.frameUrl) && info.frameId !== 0;
+  return webOrigin(inFrame ? info.frameUrl : info.pageUrl || "");
+}
 
 // Shows a problem on the toolbar button (a "!" with a tooltip) until the next request.
 async function flag(message) {

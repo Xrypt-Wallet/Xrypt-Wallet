@@ -343,6 +343,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public void LockForSystem()
     {
         ScrubUiSecretsForLock(closeLockedSettings: true);
+        LeaveUnlockUnderWay();
         if (_profile is { } profile)
         {
             _ = LockLoggedAsync(profile, "Windows locked");
@@ -357,6 +358,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         try
         {
             ScrubUiSecretsForLock(closeLockedSettings: true);
+            LeaveUnlockUnderWay();
         }
         catch (Exception ex)
         {
@@ -382,6 +384,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             }
 
             _ = LockLoggedAsync(profile, "Windows went to sleep");
+        }
+    }
+
+    /// <summary>Replaces a lock screen whose password is still being checked with a new one, as Settings opening over
+    /// it does, so that the check opens nothing (<see cref="UnlockViewModel.Leave"/>) and no wallet opens on a
+    /// computer that has just locked or gone to sleep. The next lock screen asks for the password again.</summary>
+    private void LeaveUnlockUnderWay()
+    {
+        if (Current is UnlockViewModel { Busy: true })
+        {
+            Current = BuildUnlock();
         }
     }
 

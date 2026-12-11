@@ -102,6 +102,54 @@ public sealed class VaultStore
     }
 
     /// <summary>
+    /// Puts back a vault that a swap cut short left without its name. ReplaceFile on Windows renames the live vault
+    /// aside before it renames the new one into place, so a stop in between (a crash, a power cut) leaves nothing at
+    /// <paramref name="vaultPath"/>: the new vault waits as <c>&lt;vault&gt;.tmp</c>, complete and flushed, and the
+    /// old one as <c>&lt;vault&gt;.prev</c> (or, for a restore, as <c>&lt;vault&gt;.replaced-*</c>). Without this the
+    /// program would offer to set up a vault, and setting one up overwrites both. When no vault exists, a displaced
+    /// version waits beside it as in that state, and the temporary file reads as a vault, the temporary file is moved
+    /// into place, and the displaced version is then cleared as the swap would have cleared it. Anything else (a
+    /// temporary file alone, which a destroy or a first setup cut short can leave) stays as it is. Call it before
+    /// deciding that no vault exists. Best effort; it never throws.
+    /// </summary>
+    public static void RecoverInterruptedSwap(string vaultPath) => RecoverInterruptedSwap(vaultPath, loneTemporary: false);
+
+    /// <summary>
+    /// As <see cref="RecoverInterruptedSwap(string)"/>, and with <paramref name="loneTemporary"/> set a whole vault
+    /// under the temporary name is put back even with no displaced version beside it. Setting up a vault uses that: a
+    /// swap whose fallback kept no second name leaves exactly that state, and the setup would otherwise shred the only
+    /// copy. A start does not, because a destroy cut short is resumed only after it.
+    /// </summary>
+    private static void RecoverInterruptedSwap(string vaultPath, bool loneTemporary)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(vaultPath);
+        string full = Path.GetFullPath(vaultPath);
+        string tmp = full + ".tmp";
+        try
+        {
+            if (IsNameTaken(full) || !File.Exists(tmp) || SecureDelete.IsLink(new FileInfo(tmp)))
+            {
+                return;
+            }
+
+            bool displacedWaits = File.Exists(AtomicReplace.PreviousPath(full))
+                || Directory.EnumerateFiles(Path.GetDirectoryName(full)!, Path.GetFileName(full) + ReplacedSuffix + "*").Any();
+            if (!displacedWaits && !loneTemporary)
+            {
+                return;
+            }
+
+            ReadImage(tmp); // throws unless it is a whole vault
+            File.Move(tmp, full, overwrite: false);
+            AtomicReplace.DiscardPrevious(full);
+        }
+        catch
+        {
+            // Nothing is lost: the files stay as they were, and a later start tries again.
+        }
+    }
+
+    /// <summary>
     /// Returns a name under which a restore keeps the vault it is about to replace:
     /// <c>&lt;vault&gt;.replaced-yyyyMMdd-HHmmss</c>, with <c>-2</c>, <c>-3</c> and so on appended until the name is
     /// free. The swap that keeps the old vault overwrites whatever already has its target name, so a second restore
@@ -171,6 +219,7 @@ public sealed class VaultStore
         ArgumentNullException.ThrowIfNull(mainPassword);
         ArgumentNullException.ThrowIfNull(mainProfile);
 
+        RecoverInterruptedSwap(path, loneTemporary: true); // a vault a cut-short swap left as the temporary file is never overwritten as a leftover
         if (Exists(path))
         {
             throw new IOException($"Nothing was created because a vault already exists at {path}.");
@@ -348,7 +397,7 @@ public sealed class VaultStore
 
                 RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
                 using PinnedSecret newKey = SealUnderNewPassword(candidate, match.Slot.SlotIndex, newPassword, match.Profile);
-                Persist(candidate);
+                Persist(candidate, wipes: match.Wiped);
                 _image = candidate;
                 SettlePendingWipe(candidate);
                 if (match.Wiped)
@@ -414,7 +463,7 @@ public sealed class VaultStore
             }
 
             current.SealSlot(slotIndex, key, salt, payload);
-            Persist(current);
+            Persist(current, wipes: appliedPendingWipe);
             _image = current;
             SettlePendingWipe(current);
             AfterWrite(appliedPendingWipe);
@@ -454,7 +503,7 @@ public sealed class VaultStore
             }
 
             current.SealSlot(slotIndex, newKey, newSalt, content);
-            Persist(current);
+            Persist(current, wipes: appliedPendingWipe);
             _image = current;
             SettlePendingWipe(current);
             AfterWrite(appliedPendingWipe);
@@ -632,7 +681,7 @@ public sealed class VaultStore
             // duress unlock look different from a normal one exactly when that matters most. It is not logged for
             // the same reason: a log line stamped at the duress unlock would tell the same story. A wipe that could
             // not be written stays pending (see PendingWipes), and _image is left unchanged.
-            if (PersistQuietly(candidate))
+            if (PersistQuietly(candidate, wipes: match.Wiped))
             {
                 _image = candidate;
                 SettlePendingWipe(candidate);
@@ -799,19 +848,19 @@ public sealed class VaultStore
     }
 
     /// <summary>Writes <paramref name="image"/> and retries once, returning false without a trace when both
-    /// attempts fail.</summary>
-    private bool PersistQuietly(VaultImage image)
+    /// attempts fail. <paramref name="wipes"/> is that of <see cref="Persist"/>.</summary>
+    private bool PersistQuietly(VaultImage image, bool wipes)
     {
         try
         {
-            Persist(image);
+            Persist(image, wipes);
             return true;
         }
         catch
         {
             try
             {
-                Persist(image);
+                Persist(image, wipes);
                 return true;
             }
             catch
@@ -890,7 +939,10 @@ public sealed class VaultStore
         }
     }
 
-    private void Persist(VaultImage image)
+    /// <summary>Writes <paramref name="image"/> in place of the vault file. <paramref name="wipes"/> is set when the
+    /// write carries a duress wipe: the version it displaces still holds the wiped profile, so it is overwritten at once
+    /// even where the folder flush fails (see <see cref="AtomicReplace.Replace"/>).</summary>
+    private void Persist(VaultImage image, bool wipes)
     {
         byte[] data = image.Serialize();
         string tmp = _path + ".tmp";
@@ -916,7 +968,7 @@ public sealed class VaultStore
         // The atomic replace keeps a crash during the write from damaging the live vault, and the version it
         // displaces is overwritten in place instead of being left in free space. A failed swap still leaves a
         // complete vault.
-        AtomicReplace.Replace(tmp, _path);
+        AtomicReplace.Replace(tmp, _path, requireDurable: !wipes);
     }
 
     /// <summary>Holds a slot opened by a password after its policy ran in memory. <paramref name="WipedSalt"/> is the
@@ -1034,7 +1086,7 @@ public sealed class VaultStore
             {
                 PendingWipes.TryRemove(path, out _);
             }
-            else if (store.PersistQuietly(image))
+            else if (store.PersistQuietly(image, wipes: true))
             {
                 store._image = image;
                 store.SettlePendingWipe(image);

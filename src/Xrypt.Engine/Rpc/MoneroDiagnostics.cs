@@ -325,11 +325,12 @@ public static class MoneroDiagnostics
         };
     }
 
-    /// <summary>Creates the handler behind every node request: no system or environment proxy, no redirects, and the
-    /// user's SOCKS proxy when one is set.</summary>
+    /// <summary>Creates the handler behind every node request: no system or environment proxy, no redirects, the
+    /// user's SOCKS proxy when one is set, and TLS kept on that route (<see cref="KeepTlsOnRoute"/>).</summary>
     private static SocketsHttpHandler NodeHandler(string? proxyAddress)
     {
         var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false };
+        KeepTlsOnRoute(handler);
         if (!string.IsNullOrWhiteSpace(proxyAddress))
         {
             // SOCKS4a, the only SOCKS version wallet-rpc speaks, so a proxy that passes the program's checks also
@@ -339,6 +340,25 @@ public static class MoneroDiagnostics
         }
 
         return handler;
+    }
+
+    /// <summary>
+    /// Keeps the TLS handshakes of <paramref name="handler"/> to the route its requests take. The certificate chain is
+    /// built only from what the server sends and the certificates on this computer: otherwise .NET fetches a missing
+    /// issuer, or revocation data, from an address the certificate names, with a client of its own that knows nothing
+    /// of the SOCKS proxy, so whoever answers the handshake (the node, or a Tor exit relay in its place) would get a
+    /// direct connection from the user's IP address. No TLS session is resumed either: .NET keeps client sessions per
+    /// host name for the whole process, and a session offered again on another wallet's Tor port, or after a lock,
+    /// would show the server that both connections come from one program.
+    /// </summary>
+    internal static void KeepTlsOnRoute(SocketsHttpHandler handler)
+    {
+        handler.SslOptions.CertificateChainPolicy = new System.Security.Cryptography.X509Certificates.X509ChainPolicy
+        {
+            DisableCertificateDownloads = true,
+            RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
+        };
+        handler.SslOptions.AllowTlsResume = false;
     }
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);

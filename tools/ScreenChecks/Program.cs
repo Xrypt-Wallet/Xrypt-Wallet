@@ -291,6 +291,7 @@ internal static partial class Program
         CheckReview104Logic();
         CheckReview104Ui(outDir);
         CheckReview105();
+        CheckReview106();
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

@@ -205,7 +205,8 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   `wallets.dat.prev` (the version replaced, overwritten before it is deleted when that is its only name, and
   only removed when the vault is hard-linked elsewhere; on Linux and macOS it stays until a later save when the
   folder could not be flushed, since overwriting it before the save is on disk could cost both versions, and a
-  write that carries a duress wipe removes it at once), backup and sync-client activity, and file-system
+  write that carries a duress wipe removes it, and overwrites the version that write replaces, at once), backup and
+  sync-client activity, and file-system
   journals show that an unlock happened, never with which password. A duress unlock also shreds the
   `wallets.dat.replaced-*` copies. A copy of the vault taken before and after an unlock still shows which slot
   changed, which is the opened one.
@@ -661,6 +662,11 @@ copies (Settings, Export backup), and keep none you would not want found. Where 
 read (Linux or macOS with no `stat` in `/usr/bin` or `/bin`), the replaced version is overwritten through its
 name, hard-linked copy included, because the duress wipe depends on that overwrite.
 
+Two rarer cases leave the version a duress wipe replaces less than overwritten. On Windows, when another program
+holds `wallets.dat.prev` open during the write that carries the wipe, the replaced version can only be unlinked, so
+it stays in free space. On Linux and macOS, in a folder that cannot be flushed, the wipe's write overwrites the
+replaced version before the new one is surely on disk, so a power cut at that moment can cost the vault.
+
 On SSDs with wear leveling, on copy-on-write or journaling file systems, and in volume snapshots (Windows
 shadow copies, backups), the original blocks may physically remain. Treat shredding as best-effort, not a
 guarantee, and use full-disk encryption underneath the program for strong guarantees.
@@ -676,7 +682,8 @@ password and by nothing else.
 
 By default the wallet locks when Windows locks the session (Win+L, a screen saver that locks, switching user)
 or goes to sleep, as well as after the idle time set in Settings. A sleeping laptop keeps its memory powered,
-and locking stops the backends and zeroes the vault's key first.
+and locking stops the backends and zeroes the vault's key first. A password still being checked on the lock
+screen at that moment opens nothing, and the lock screen asks for it again.
 
 Windows does not wait for work a handler leaves for later once the computer is told to sleep. On sleep (and
 hibernation) the program therefore ends every backend process it has running (the open wallets, wallets still
@@ -685,7 +692,9 @@ seed, even with no vault open), writes the profile to the vault once more so tha
 sleep is lost (a subaddress handed out, a label), and zeroes the vault's key, all before it answers Windows.
 Only then does it shred the session files. The last write gets about a second. If it has not finished by then,
 Windows is answered anyway. The key is zeroed the moment the write ends, and the vault file is replaced whole
-or not at all, so a change that missed the write is lost rather than half written. A subaddress handed out in
+or not at all, so a change that missed the write is lost rather than half written. On Windows the replacement is
+two renames, and a stop between them leaves the new vault as `wallets.dat.tmp` with no `wallets.dat`; the next start
+puts it in place before anything else. A subaddress handed out in
 that last second could be handed out again after the next unlock, if its record was the one that missed.
 
 A password being checked or changed does not hold that write up, because its key derivation runs outside the
@@ -964,6 +973,15 @@ made for the address typed, although the wallet would sync with it; pinning it f
 wallet already uses, such an answer is not taken as silence: the sync line shows no node height, and the wallet is not
 moved to a backup.
 
+Every TLS connection the program makes itself (node checks, *Check certificate*, price rates, the downloads of
+monero-wallet-rpc and Tor) builds the certificate chain only from what the server sends and the certificates on this
+computer, and checks no revocation online. .NET would otherwise download a missing certificate from an address the
+server's certificate names, outside Tor and the proxy, so whoever answered the connection would learn your IP address.
+An unpinned `https://` node that leaves out a certificate of its chain therefore fails *Test* until it is pinned, and
+*Check certificate* shows it as "Self-signed, or not made for this address". No
+TLS session is resumed either, because a session offered again on another wallet's Tor port, or after a lock, would
+show the server that both connections come from one program.
+
 Through Tor or a proxy, monero-wallet-rpc refuses to open or create a wallet for any node it cannot verify (anything
 but a pinned node, or an `.onion` or `.i2p` address with a port) unless it is given `--daemon-ssl-allow-any-cert`.
 The program passes that flag with `--proxy` for every node that is not pinned, so for an unpinned clearnet node the
@@ -1158,8 +1176,10 @@ under the wallet's own random password) and its wallet file (the scan, the coins
   and one that does not fit is left out and scans again.
 - **Lock and password.** A lock waits up to 20 s for a scan step in progress before it takes a wallet's files,
   and after that the wallet is not kept this time. Changing a password, from an open wallet or from the
-  unlock screen, seals its part again under the new key. Turning the setting off
-  overwrites the file and then deletes it (see [Secure deletion on SSDs](#secure-deletion-on-ssds)).
+  unlock screen, seals its part again under the new key when the file exists, and creates none. Turning the setting off
+  overwrites the file and then deletes it (see [Secure deletion on SSDs](#secure-deletion-on-ssds)), and while it is
+  off every lock does the same to a `wallets.cache` still there (earlier versions could write one at a password change
+  made from an open wallet), except while settings read badly wait for review.
 
 ## Secure wallet
 

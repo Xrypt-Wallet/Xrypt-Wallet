@@ -53,7 +53,13 @@ internal static class AtomicReplace
     /// believes (a new password applies, a duress wipe takes effect at once). In every other failure
     /// <paramref name="path"/> keeps the old file and the exception propagates.
     /// </summary>
-    public static void Replace(string written, string path)
+    /// <param name="written">The complete, flushed new version.</param>
+    /// <param name="path">The live file.</param>
+    /// <param name="requireDurable">Whether the displaced version, and an earlier one still waiting under its second
+    /// name, are overwritten only after the folder flush succeeds. A write that carries a duress wipe passes false:
+    /// there the displaced version holds the wiped profile, and an earlier one left waiting would otherwise keep the
+    /// second name taken, so the displaced version would lose its last name without being overwritten.</param>
+    public static void Replace(string written, string path, bool requireDurable = true)
     {
         string previous = PreviousPath(path);
         bool hasPrevious = false;
@@ -61,7 +67,7 @@ internal static class AtomicReplace
         {
             if (File.Exists(path))
             {
-                DiscardPrevious(path); // frees the name if an interrupted write left something there
+                DiscardPrevious(path, requireDurable); // frees the name if an interrupted write left something there
                 hasPrevious = OperatingSystem.IsWindows() ? ReplaceKeepingPrevious(written, path, previous) : LinkThenRename(written, path, previous);
             }
             else
@@ -71,7 +77,7 @@ internal static class AtomicReplace
         }
         catch
         {
-            if (!CompleteAfterFailure(written, path, previous))
+            if (!CompleteAfterFailure(written, path, previous, requireDurable))
             {
                 throw;
             }
@@ -84,7 +90,7 @@ internal static class AtomicReplace
         // exist only under its temporary name. When the flush fails (Linux and macOS report it; Windows has no such
         // call), the displaced version is kept, because overwriting it then could cost both versions. A later write,
         // once its flush succeeds, or a duress wipe removes it.
-        if (!IsFolderDurable(path))
+        if (!IsFolderDurable(path) && requireDurable)
         {
             return;
         }
@@ -95,7 +101,7 @@ internal static class AtomicReplace
         }
         else
         {
-            DiscardPrevious(path); // clears a leftover from a time the name was free (ReplaceFile error 1177)
+            DiscardPrevious(path, requireDurable); // clears a leftover from a time the name was free (ReplaceFile error 1177)
         }
     }
 
@@ -326,7 +332,7 @@ internal static class AtomicReplace
     /// deleted, any
     /// second name a failed Unix rename left on the live file is unlinked, and false is returned.
     /// </summary>
-    private static bool CompleteAfterFailure(string written, string path, string previous)
+    private static bool CompleteAfterFailure(string written, string path, string previous, bool requireDurable)
     {
         try
         {
@@ -337,7 +343,7 @@ internal static class AtomicReplace
                     try
                     {
                         File.Move(written, path);
-                        if (IsFolderDurable(path))
+                        if (IsFolderDurable(path) || !requireDurable)
                         {
                             ShredPrevious(previous); // kept otherwise, as in Replace
                         }

@@ -915,7 +915,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
             // The replacement is written durably first (flushed to disk), followed by a single
             // atomic swap, as VaultStore.Persist does. The live vault path holds either the old or
-            // the new vault at every moment, even across a crash or power loss, and is never empty.
+            // the new vault, even across a crash or power loss; a stop between the two renames of
+            // ReplaceFile leaves it empty, and the next start puts the new vault back from .tmp.
+            VaultStore.RecoverInterruptedSwap(vaultPath); // a vault that lost its name is put back, and then kept below
             VaultStore.DiscardTemporary(vaultPath); // a vault a write cut short left there is overwritten, not truncated
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp))
             {

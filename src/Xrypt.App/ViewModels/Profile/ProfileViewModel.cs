@@ -1056,6 +1056,15 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             {
                 await Task.Run(() => _session!.SaveSync(taken));
             }
+            else if (_session is not null && !AppServices.Instance.Settings.NeedsReview
+                     && File.Exists(ScanCache.PathFor(AppServices.Instance.VaultPath)))
+            {
+                // With the setting off nothing is kept, so a wallets.cache still beside the vault (earlier versions
+                // wrote one at a password change made with a wallet open) is overwritten and deleted, at the lock of
+                // either profile alike. Settings read badly may only seem off, so the file then stays.
+                string vault = AppServices.Instance.VaultPath;
+                await Task.Run(() => ScanCache.Delete(vault));
+            }
         }
         catch (ObjectDisposedException)
         {
