@@ -1378,10 +1378,11 @@ starts the host only for the extension ids in its manifest (`allowed_origins`). 
 public key in the extension's manifest, so it is not a secret. An extension loaded unpacked with that key copied
 gets the same id and can talk to the program, as can anything running as you, which can use the channel directly
 anyway. The check keeps other installed extensions out, not a deliberate copy. Once the Browser link is in the Chrome
-Web Store, a release will allow only the store's id. For Firefox the host allows the add-on id `bridge@xrypt.invalid`,
-a plain name that any signed or temporary add-on can carry and that is not yet reserved on addons.mozilla.org (see
-[docs/BROWSER-LINK.md](docs/BROWSER-LINK.md)). There the *Allow* question is the only barrier, and an earlier *Allow*
-for Firefox also covers another add-on with that id.
+Web Store, a release will allow only the store's id. For Firefox the host allows the add-on id `bridge@xrypt.invalid`.
+The Browser link's listing on addons.mozilla.org holds that id, so Mozilla signs no other add-on with it, but a
+temporary add-on, or an unsigned one in Firefox Developer Edition or Nightly, can still carry it (see
+[docs/BROWSER-LINK.md](docs/BROWSER-LINK.md)). For such an add-on the *Allow* question is the only barrier, and an
+earlier *Allow* for Firefox also covers it.
 
 ### What the browser gets
 

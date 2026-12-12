@@ -58,9 +58,12 @@ top of the window, and *Open it* puts it in the form.
    - **Chrome.** Unzip, open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick the
      folder. Its id must read `iaepljanlbkpnjlngdaahjpjpjdbebej`, the only Chrome extension Xrypt answers. Other
      Chromium browsers look in their own folders and registry keys, which Connect does not write.
-   - **Firefox.** Release builds of Firefox install only extensions Mozilla has signed. Until the Browser link is listed
-     on addons.mozilla.org, load it from `about:debugging`, *This Firefox*, *Load Temporary Add-on* (it stays until
-     Firefox restarts), sign it yourself as an unlisted add-on, or use Firefox Developer Edition or Nightly. Its id is
+   - **Firefox.** Add it from addons.mozilla.org:
+     [Xrypt Wallet - Browser Link](https://addons.mozilla.org/firefox/addon/xrypt-wallet-browser-link/).
+     Mozilla signs it and Firefox keeps it up to date. A new version reaches the listing after Mozilla reviews it,
+     so the listing can trail a release for a few days. Release builds of Firefox install only extensions Mozilla
+     has signed, so the release's unsigned zip loads only from `about:debugging`, *This Firefox*, *Load Temporary
+     Add-on* (it stays until Firefox restarts), or in Firefox Developer Edition or Nightly. Its id is
      `bridge@xrypt.invalid`.
 3. **Allow the extension once.** The first time the extension in a connected browser reaches Xrypt, the program
    comes forward with *A browser extension asks to connect*, naming the browser and the extension id, with *Allow*
@@ -234,12 +237,13 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   its own address or show an address that is not yours. Check what the program's confirmation says, and compare
   addresses with the program. Install the Browser link only from this repository's releases or its official store
   listing.
-- **A Firefox add-on registered under the same id before the official listing exists.** Until the Browser link is
-  published on addons.mozilla.org, someone else could publish an add-on with its id there, so install it only from this
-  repository. The Chrome id comes from the public key in the extension's manifest, whose private half is not in this repository, so
-  no store listing can claim it. A store listing would get an id of its own, added to the program in a release. Anyone
-  can still load an unpacked copy with that key and get the same id, which is another reason to install only from this
-  repository.
+- **Another add-on with the same id.** The Browser link's listing on addons.mozilla.org holds its Firefox id,
+  `bridge@xrypt.invalid`, and Mozilla signs no other add-on with it. A temporary add-on loaded from `about:debugging`,
+  or an unsigned one in Firefox Developer Edition or Nightly, can still carry it, so install the Browser link only
+  from its listing or this repository's releases. The Chrome id comes from the public key in the extension's manifest,
+  whose private half is not in this repository, so no store listing can claim it. A store listing would get an id of
+  its own, added to the program in a release. Anyone can still load an unpacked copy with that key and get the same
+  id, which is another reason to install only from this repository.
 - **Whoever sees your screen.** The popup shows the receive address it got.
 - **Telling profiles apart.** Status does not say the network of the wallet on screen or whether it is watch-only. An
   address given to the browser carries its network, so a decoy on another network than the real wallet can then be

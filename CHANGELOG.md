@@ -3,6 +3,12 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## Unreleased
+
+### Changed
+- The Browser link is listed on addons.mozilla.org, so Firefox installs it from there, signed by Mozilla and kept up
+  to date. Its Firefox id is now held by that listing, and README.md, docs/BROWSER-LINK.md and SECURITY.md say so.
+
 ## 1.0.7
 
 Still a beta and unaudited. This release checks the certificate of an `https://` node from the first time a wallet

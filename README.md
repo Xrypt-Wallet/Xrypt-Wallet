@@ -592,10 +592,10 @@ was left at, and while a wallet catches up, the sync line estimates the time lef
 ### Pay from the browser
 
 1. In Xrypt, open Settings, Browser link, and press Connect next to Chrome or Firefox.
-2. Install the extension from the release (`...-browser-chrome.zip` or `...-browser-firefox.zip`). In Chrome, open
-   `chrome://extensions`, turn on Developer mode and choose Load unpacked. In Firefox, open `about:debugging`, This
-   Firefox, Load Temporary Add-on (until it is listed on addons.mozilla.org). Every step and the reasons behind it
-   are in [docs/BROWSER-LINK.md](docs/BROWSER-LINK.md).
+2. Install the extension. In Firefox, add it from addons.mozilla.org:
+   [Xrypt Wallet - Browser Link](https://addons.mozilla.org/firefox/addon/xrypt-wallet-browser-link/).
+   In Chrome, unzip the release's `...-browser-chrome.zip`, open `chrome://extensions`, turn on Developer mode and
+   choose Load unpacked. Every step and the reasons behind it are in [docs/BROWSER-LINK.md](docs/BROWSER-LINK.md).
 3. On a checkout page, click the Xrypt button. It shows whether the program is unlocked and lists the `monero:`
    links and addresses visible on the page, with the site's name and the page's own words in quotes. Pay opens one
    in Xrypt's Send tab and says where it came from. Check the address against the page and confirm in the program.
@@ -861,7 +861,7 @@ and, for privacy, not the view key either.
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
 - Enhanced Security on Linux and macOS
-- The Browser link on the Chrome Web Store and addons.mozilla.org, signed and updated by the stores
+- The Browser link on the Chrome Web Store, signed and updated by the store
 - A professional third-party security audit
 
 ## License and credits
