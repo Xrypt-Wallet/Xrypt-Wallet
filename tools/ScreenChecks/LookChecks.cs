@@ -706,18 +706,50 @@ internal static partial class Program
             {
                 AppSettings settings = AppServices.Instance.Settings;
                 (settings.FiatRatesEnabled, settings.FiatProvider, settings.FiatCurrency) = (true, "coingecko", "CAD");
-                Run(rig.Feed.TickAsync(true, CancellationToken.None));
                 WalletViewModel fiat = FiatWallet("Main Purse");
-                fiat.RefreshFiat();
                 w = ShowWallet(fiat);
+
+                // The rate is seeded instead of fetched, and a figure is measured again when the feed lost its rate
+                // meanwhile. The feed is the app's own: a profile that locks anywhere in the run resets it, and a wallet
+                // an earlier check left running ticks it too, so a fetched rate could be gone before the figure was
+                // drawn (seen in CI as a figure with no text, about 1.2:1, and then no dimmed one).
+                var rates = new Dictionary<string, decimal> { ["USD"] = 152.31m, ["CAD"] = 209.5m, ["EUR"] = 140.12m, ["GBP"] = 120.07m };
+                void MeasureFiat(string what, int ageMinutes, bool dimmed)
+                {
+                    for (int attempt = 0; attempt < 3; attempt++)
+                    {
+                        rig.Feed.SeedForCheck("coingecko", rates, rig.Now - Xrypt.Engine.Logging.SteadyClock.DelayTicks(ageMinutes * 60_000));
+                        fiat.RefreshFiat();
+                        Settle();
+                        var seeded = rig.Feed.Latest;
+                        TextBlock? text = FindIn<TextBlock>(w, "Wallet.FiatText");
+                        if (seeded is null || text is null || string.IsNullOrEmpty(text.Text) || text.Classes.Contains("stale") != dimmed)
+                        {
+                            continue;
+                        }
+
+                        (double p5, double min) = MeasuredContrast(w, text);
+                        if (!ReferenceEquals(rig.Feed.Latest, seeded))
+                        {
+                            continue; // the feed changed while the figure was measured
+                        }
+
+                        report.Add($"{theme} {what}: {p5:0.00} (min {min:0.00})");
+                        if (p5 < 4.5)
+                        {
+                            failed.Add($"{theme} {what}: {p5:0.00}:1, needs 4.5:1");
+                        }
+
+                        return;
+                    }
+
+                    failed.Add($"{theme} {what}: not drawn in three tries, because the rate feed kept losing its rate");
+                }
+
                 try
                 {
-                    Measure(w, "currency value (muted)", FindIn<TextBlock>(w, "Wallet.FiatText"), 4.5);
-                    rig.Advance(11 * 60_000);
-                    fiat.RefreshFiat();
-                    Settle();
-                    TextBlock? stale = FindIn<TextBlock>(w, "Wallet.FiatText");
-                    Measure(w, "currency value, rate over 10 min (dimmed)", stale is { } t && t.Classes.Contains("stale") ? t : null, 4.5);
+                    MeasureFiat("currency value (muted)", 0, dimmed: false);
+                    MeasureFiat("currency value, rate over 10 min (dimmed)", 11, dimmed: true);
                 }
                 finally
                 {
