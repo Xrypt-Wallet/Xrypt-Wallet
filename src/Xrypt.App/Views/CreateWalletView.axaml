@@ -175,13 +175,20 @@
                                             <TextBlock Text="Save backup file"/>
                                         </StackPanel>
                                     </Button>
+                                    <Button AutomationProperties.AutomationId="Create.SaveEncryptedBackup" AutomationProperties.Name="Save encrypted backup" Command="{Binding SaveEncryptedBackupCommand}"
+                                            ToolTip.Tip="Writes a file sealed with a passphrase, which is safe to keep in a folder that a cloud service syncs">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <c:Icon Data="{StaticResource IconShield}" Width="16" Height="16"/>
+                                            <TextBlock Text="Save encrypted backup"/>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                                 <Border app:CloseButtons.Enabled="True" Classes="callout success" AutomationProperties.AutomationId="Create.BackupNotice"
                                         IsVisible="{Binding BackupNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                     <TextBlock AutomationProperties.AutomationId="Create.BackupNotice.Text" Text="{Binding BackupNotice}"/>
                                 </Border>
                                 <c:HelpNote InfoId="Create.SaveBackup.Info" Title="Save backup file" Summary="Save backup file writes your words as plain text."
-                                            Detail="Save backup file stores your 25 words as plain text. Keep that file offline (on a USB stick in a drawer, for example), and delete every other copy."/>
+                                            Detail="Save backup file stores your 25 words as plain text. Keep that file offline (on a USB stick in a drawer, for example), and delete every other copy. Save encrypted backup seals them under a passphrase instead: that file is safe to keep in a folder that a cloud service syncs, and opens only with the passphrase."/>
 
                                 <!-- Optional: a passphrase the words require (the Monero seed offset) -->
                                 <Border Classes="inset" Padding="14,12" AutomationProperties.AutomationId="Create.PassphrasePanel">
@@ -448,5 +455,9 @@
             </Border>
           </ScrollViewer>
         </Border>
+
+        <!-- ===== After a folder is chosen: the question about a synced folder, and the sheet of the encrypted backup ===== -->
+        <v:EncryptedBackupSheet DataContext="{Binding Backups.Encrypted}"/>
+        <v:SyncedFolderSheet DataContext="{Binding Backups.Sync}"/>
     </Grid>
 </UserControl>

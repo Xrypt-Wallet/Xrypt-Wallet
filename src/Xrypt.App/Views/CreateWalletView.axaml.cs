@@ -51,6 +51,7 @@ public partial class CreateWalletView : UserControl
             // Gives the view model access to the platform save dialog without a hard dependency on
             // the view.
             _vm.SaveBackupHandler = SaveBackupAsync;
+            _vm.Backups.PickWriter = name => PickedFile.PickEncryptedWriterAsync(this, name);
             _vm.PropertyChanged += OnViewModelChanged;
         }
     }
@@ -107,5 +108,6 @@ public partial class CreateWalletView : UserControl
         }
     }
 
-    private Task<bool> SaveBackupAsync(Func<string?> contents, string suggestedName) => PickedFile.SaveSeedBackupAsync(this, contents, suggestedName);
+    private Task<bool> SaveBackupAsync(Func<string?> contents, string suggestedName) =>
+        PickedFile.SaveSeedBackupAsync(this, contents, suggestedName, _vm is { } vm ? vm.Backups.AskAsync : null);
 }

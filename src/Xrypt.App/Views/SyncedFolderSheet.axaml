@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Views.SyncedFolderSheet"
+             x:DataType="vm:SyncPrompt">
+    <!-- The question after a folder is chosen and before anything is written. Its DataContext is the SyncPrompt of the
+         screen; it shows while there is a question. While it is open, Tab cycles through its own controls and never
+         reaches the screen under the scrim. Esc and the close button choose another folder. -->
+    <Border x:Name="Scrim" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}" Background="{DynamicResource Scrim}"
+            AutomationProperties.AutomationId="Sync.Scrim">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Border x:Name="Sheet" Classes="card solid" Width="540" Padding="28,24" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    DataContext="{Binding Question}" x:DataType="vm:SyncedFolderQuestion"
+                    KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.AutomationId="Sync.Question">
+                <StackPanel Spacing="16">
+                    <Grid ColumnDefinitions="Auto,12,*,Auto">
+                        <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource WarningSoft}">
+                            <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Grid.Column="2" Classes="h2" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="Sync.Title" Text="{Binding Title}"/>
+                        <Button x:Name="CloseButton" Grid.Column="3" Classes="ghost icon" VerticalAlignment="Top" AutomationProperties.AutomationId="Sync.Close"
+                                AutomationProperties.Name="Close and choose another folder" ToolTip.Tip="Close: choose another folder" Command="{Binding ChooseAnotherCommand}">
+                            <c:Icon Data="{StaticResource IconClose}"/>
+                        </Button>
+                    </Grid>
+                    <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Sync.Text" Text="{Binding Text}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                        <Button x:Name="ChooseButton" Classes="accent" AutomationProperties.AutomationId="Sync.ChooseAnother" AutomationProperties.Name="Choose another folder"
+                                Command="{Binding ChooseAnotherCommand}">
+                            <TextBlock Text="Choose another folder"/>
+                        </Button>
+                        <Button AutomationProperties.AutomationId="Sync.SaveEncrypted" AutomationProperties.Name="Save encrypted instead" IsVisible="{Binding OffersEncrypted}"
+                                Command="{Binding SaveEncryptedCommand}">
+                            <TextBlock Text="Save encrypted instead"/>
+                        </Button>
+                        <Button AutomationProperties.AutomationId="Sync.SaveHere" AutomationProperties.Name="Save here anyway" Command="{Binding SaveHereCommand}">
+                            <TextBlock Text="Save here anyway"/>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Border>
+</UserControl>

@@ -577,7 +577,7 @@ belongs to another account, or has an access list of its own) counts as held: th
 start (exit code 5), since running without the lock could let two copies write the same vault. A data folder this
 account cannot write at all holds nothing the program could change, so it starts there without a lock.
 
-A downloaded seed backup is plain text by design. Store it offline and delete any copy on disk. The program writes
+A plain seed backup is plain text by design. Store it offline and delete any copy on disk. The program writes
 it only where no other ordinary account on the computer can read it (an administrator or root always can): a file
 that another account owns, or whose permissions cannot be made yours alone, is refused with a message and keeps
 what it held. A file system that keeps no permissions at all, which is how a USB drive formatted FAT or exFAT shows
@@ -586,6 +586,36 @@ in. A network share, or a mount that gives every file the same mode, is refused,
 cannot be read. The words are read only once the place is chosen: a save dialog that is still open when the vault
 locks, the computer sleeps or the screen is left writes nothing when it closes, and the same holds for a history
 export whose wallet left the screen meanwhile.
+
+**Synced folders.** After the place is chosen and before a byte is written, the program asks whether it lies in a
+folder that a cloud service keeps in sync, and if it does it asks a closable question that names the service:
+*Choose another folder* (which Esc and the close button answer too), *Save encrypted instead* (a seed backup only) or
+*Save here anyway*. Nothing is written until one is answered, and a screen that is left, a lock or a sleep while the
+question is open answers *Choose another folder*. The detection is a best effort and uses no network and keeps nothing: it reads the OneDrive
+variables and the accounts under `HKCU\Software\Microsoft\OneDrive\Accounts`, Dropbox's `info.json`, `iCloudDrive`,
+Box's folder and the mounted volume labeled "Google Drive" (Windows); `~/Library/Mobile Documents`,
+`~/Library/CloudStorage/*` and, when iCloud keeps them, Desktop and Documents (macOS); Dropbox's `info.json`, the
+`localPath` entries of the Nextcloud and ownCloud settings, the usual MEGA and Insync folders and the `fuse.rclone`
+mounts of `/proc/self/mountinfo` (Linux), and it resolves links before it compares paths. What it does not see is not
+caught: a service it does not know, a client whose settings are not readable as text (the folders that Google Drive
+for desktop mirrors from other places are not read, only its mounted drive and `~/Google Drive`), a share mounted by
+other means, and a folder synced by a tool that leaves no trace in these places. When it cannot tell, it says "not
+synced" and never fails the save. The question is a safeguard against the habit of saving into Desktop or Documents,
+not a promise about where a file ends up.
+
+**Encrypted seed backup.** *Save encrypted backup* seals the backup text under a passphrase typed twice, with the
+vault's own primitives: Argon2id at the vault's cost (256 MiB, 4 passes, 4 lanes) and AES-256-GCM, a fresh random salt
+and nonce for every file. The 32-byte header (the format and its version, the network, the Argon2 cost and the salt)
+is the associated data of the encryption, so a changed byte anywhere gives the same refusal as a wrong passphrase, and
+the file names no wallet, address or word. The passphrase is held in pinned memory and zeroed when the sheet closes,
+as the vault password is, and the words are read, sealed and written only once the place is chosen and the key is
+derived. It is only as strong as the passphrase: the file can be copied and guessed at offline by anyone who gets it,
+at Argon2id's cost, and the strength meter refuses the weakest passphrases as it does for the vault password. A seed
+passphrase (the Monero seed offset) is still not part of the file. Nothing can recover a lost backup passphrase. The
+layout is documented in [PUBLIC-API.md](PUBLIC-API.md#encrypted-seed-backup), so the file can be opened without the
+program, and Add a wallet, *From an encrypted backup* restores from it: the same refusal for a wrong passphrase, a
+changed byte and a file that is not one, an upper bound on the cost a file may ask for, and the words go into the
+form for a typed seed, so the address check before anything is saved still applies.
 
 A vault export is never written over the vault, under any of its names, or into the folder that holds it, where it
 would be one copy reported as two. It is written in full and flushed under a temporary name beside the place you

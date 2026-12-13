@@ -367,6 +367,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         _leaving.Cancel(); // and its generation stops
         _leaving = new CancellationTokenSource();
         _chainProbe?.Cancel();
+        Backups.Scrub(); // a question or the encrypted sheet still open ends, its passphrase zeroed, and writes nothing
         CancelAddressConfirm();
         ClearPasswords();
         RealMnemonic = DuressMnemonic = string.Empty;
@@ -395,6 +396,10 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     /// not. It uses the platform save dialog. The contents are asked for once the place is chosen and are null when the
     /// screen was left, or the seed changed, while the dialog was open; then nothing is written.</summary>
     public Func<Func<string?>, string, Task<bool>>? SaveBackupHandler { get; set; }
+
+    /// <summary>Gets the question about a synced folder and the sheet of the encrypted backup, both shown over this
+    /// screen while open.</summary>
+    public BackupSaving Backups { get; } = new();
 
     public event Action? Created;
 
@@ -676,6 +681,19 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Gets what saving the real wallet's backup is about: the text read once the place is chosen (null once the
+    /// screen was left or the seed changed), and whether it is still the seed that was shown.</summary>
+    private (Func<string?> Content, Func<bool> StillShown) RealBackup()
+    {
+        int epoch = _seedEpoch;
+        string mnemonic = RealMnemonic;
+        bool StillShown() => epoch == _seedEpoch && string.Equals(RealMnemonic, mnemonic, StringComparison.Ordinal);
+        string? Content() => StillShown()
+            ? BackupText(mnemonic, _generatedRestoreHeight, Network, needsPassphrase: RealPassphrase.Length > 0)
+            : null;
+        return (Content, StillShown);
+    }
+
     [RelayCommand]
     private async Task DownloadRealBackupAsync()
     {
@@ -693,25 +711,50 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
         // The words are read once the place is chosen: a dialog left open while the screen was left (Settings, a lock,
         // sleep) or the seed changed writes nothing.
-        int epoch = _seedEpoch;
-        string mnemonic = RealMnemonic;
-        bool StillShown() => epoch == _seedEpoch && string.Equals(RealMnemonic, mnemonic, StringComparison.Ordinal);
-        string? Content() => StillShown()
-            ? BackupText(mnemonic, _generatedRestoreHeight, Network, needsPassphrase: RealPassphrase.Length > 0)
-            : null;
-        (bool saved, string? problem) = await SaveBackupFileAsync(SaveBackupHandler, Content);
+        (Func<string?> content, Func<bool> stillShown) = RealBackup();
+        Backups.Begin(content, Network, () => MarkRealBackedUp(stillShown, encrypted: true)); // for Save encrypted instead
+        (bool saved, string? problem) = await SaveBackupFileAsync(SaveBackupHandler, content);
         if (problem is not null)
         {
             Error = string.Empty; // shows a closed callout again when the same text returns
             Error = problem;
         }
-        else if (saved && StillShown())
+        else if (saved)
         {
-            RealBackedUp = true;
-            BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";
-            OnPropertyChanged(nameof(BackupNotice)); // saved again, so the note returns if it was closed
+            MarkRealBackedUp(stillShown, encrypted: false);
         }
     }
+
+    /// <summary>Opens the sheet that saves the real wallet's seed as an encrypted backup. Saving it counts as a backup, as
+    /// the plain file does.</summary>
+    [RelayCommand]
+    private void SaveEncryptedBackup()
+    {
+        if (string.IsNullOrWhiteSpace(RealMnemonic))
+        {
+            return;
+        }
+
+        (Func<string?> content, Func<bool> stillShown) = RealBackup();
+        Backups.Begin(content, Network, () => MarkRealBackedUp(stillShown, encrypted: true));
+        Backups.OpenEncrypted();
+    }
+
+    private void MarkRealBackedUp(Func<bool> stillShown, bool encrypted)
+    {
+        if (!stillShown())
+        {
+            return;
+        }
+
+        RealBackedUp = true;
+        BackupNotice = encrypted ? EncryptedBackupSavedText : "The backup file is saved. Keep it in a safe place, offline.";
+        OnPropertyChanged(nameof(BackupNotice)); // saved again, so the note returns if it was closed
+    }
+
+    /// <summary>Said when an encrypted backup is saved.</summary>
+    internal const string EncryptedBackupSavedText =
+        "The encrypted backup is saved. It opens only with its passphrase, so keep the passphrase safe, apart from the file.";
 
     [RelayCommand]
     private async Task DownloadDuressBackupAsync()
@@ -729,6 +772,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         string? Content() => epoch == _seedEpoch && string.Equals(DuressMnemonic, mnemonic, StringComparison.Ordinal)
             ? BackupText(mnemonic, _duressRestoreHeight, Network)
             : null;
+        Backups.Begin(Content, Network, () => { }); // for Save encrypted instead; the decoy's backup is not checked off anywhere
         if ((await SaveBackupFileAsync(SaveBackupHandler, Content)).Problem is { } problem)
         {
             Error = string.Empty;
@@ -765,21 +809,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     }
 
     internal static string BackupText(string mnemonic, ulong restoreHeight, MoneroNetwork network, bool needsPassphrase = false) =>
-        "Xrypt Monero seed backup\r\n" +
-        "================================\r\n" +
-        "WARNING: this file holds your seed as plain text. Whoever reads it can\r\n" +
-        "spend your funds. Keep it offline (paper, steel or encrypted media) and delete\r\n" +
-        "every copy that remains on this computer.\r\n\r\n" +
-        $"Created: {DateTime.UtcNow:u}\r\n" +
-        $"Network: {network}\r\n" +
-        $"Restore height: {restoreHeight}\r\n" +
-        (needsPassphrase
-            ? "Seed passphrase: needed, and not part of this file. Restore with these words plus the\r\n" +
-              "passphrase (Monero names it the seed offset); without it they open another wallet,\r\n" +
-              "an empty one.\r\n"
-            : string.Empty) +
-        "\r\n25-word mnemonic:\r\n" +
-        mnemonic + "\r\n";
+        SeedBackupText.Format(mnemonic, restoreHeight, network, needsPassphrase, DateTime.UtcNow);
 
     // ============================ vault creation ============================
 

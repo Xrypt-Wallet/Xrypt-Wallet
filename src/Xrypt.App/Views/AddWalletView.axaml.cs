@@ -47,9 +47,18 @@ public partial class AddWalletView : UserControl
         _vm = DataContext as AddWalletViewModel;
         if (_vm is not null)
         {
-            _vm.SaveBackupHandler = (contents, name) => PickedFile.SaveSeedBackupAsync(this, contents, name);
+            _vm.SaveBackupHandler = (contents, name) => PickedFile.SaveSeedBackupAsync(this, contents, name, _vm is { } vm ? vm.Backups.AskAsync : null);
+            _vm.Backups.PickWriter = name => PickedFile.PickEncryptedWriterAsync(this, name);
+            _vm.PickBackupHandler = PickBackupAsync;
             _vm.PropertyChanged += OnViewModelChanged;
         }
+    }
+
+    private async System.Threading.Tasks.Task<(string Name, byte[] Bytes)?> PickBackupAsync()
+    {
+        Avalonia.Platform.Storage.IStorageFile? file = null;
+        byte[]? bytes = await PickedFile.PickEncryptedBackupAsync(this, f => file = f);
+        return bytes is null ? null : (file?.Name ?? string.Empty, bytes);
     }
 
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)

@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Views.EncryptedBackupSheet"
+             x:DataType="vm:EncryptedBackupViewModel">
+    <!-- The sheet that saves an encrypted seed backup. Its DataContext is the sheet's view model, and it shows while there is
+         one. While it is open, Tab cycles through its own controls and never reaches the screen under the scrim. -->
+    <Border x:Name="Scrim" IsVisible="False" Background="{DynamicResource Scrim}" AutomationProperties.AutomationId="EncryptedBackup.Scrim">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Border x:Name="Sheet" Classes="card solid" Width="500" Padding="28,24" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    IsEnabled="{Binding !Busy}" KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.AutomationId="EncryptedBackup.Sheet">
+                <StackPanel Spacing="14">
+                    <Grid ColumnDefinitions="Auto,12,*,Auto">
+                        <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource AccentSoft}">
+                            <c:Icon Data="{StaticResource IconShield}" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Grid.Column="2" Classes="h2" VerticalAlignment="Center" TextWrapping="Wrap" Text="Save an encrypted backup"/>
+                        <Button Grid.Column="3" Classes="ghost icon" VerticalAlignment="Top" AutomationProperties.AutomationId="EncryptedBackup.Close" AutomationProperties.Name="Close"
+                                ToolTip.Tip="Close" Command="{Binding CloseCommand}">
+                            <c:Icon Data="{StaticResource IconClose}"/>
+                        </Button>
+                    </Grid>
+                    <TextBlock Classes="muted" TextWrapping="Wrap" AutomationProperties.AutomationId="EncryptedBackup.Text"
+                               Text="The words are sealed under a passphrase, so the file can sit in a folder that a cloud service syncs. Nobody can read it without the passphrase."/>
+
+                    <c:SecretTextBox x:Name="PassphraseBox" PlaceholderText="Passphrase" PasswordChar="&#x25CF;" AutomationProperties.AutomationId="EncryptedBackup.Passphrase"
+                                     AutomationProperties.Name="Passphrase of the backup" Secret="{Binding Passphrase}">
+                        <TextBox.InnerRightContent>
+                            <c:RevealButton What="passphrase" AutomationProperties.AutomationId="EncryptedBackup.Passphrase.Reveal"/>
+                        </TextBox.InnerRightContent>
+                    </c:SecretTextBox>
+                    <c:SecretTextBox PlaceholderText="Repeat the passphrase" PasswordChar="&#x25CF;" AutomationProperties.AutomationId="EncryptedBackup.PassphraseConfirm"
+                                     AutomationProperties.Name="Repeat the passphrase of the backup" Secret="{Binding Confirm}">
+                        <TextBox.InnerRightContent>
+                            <c:RevealButton What="passphrase" AutomationProperties.AutomationId="EncryptedBackup.PassphraseConfirm.Reveal"/>
+                        </TextBox.InnerRightContent>
+                    </c:SecretTextBox>
+                    <Grid ColumnDefinitions="*,12,Auto" IsVisible="{Binding StrengthLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <ProgressBar Grid.Column="0" Classes="meter" Classes.fair="{Binding StrengthIsFair}" Classes.strong="{Binding StrengthIsStrong}"
+                                     Minimum="0" Maximum="5" Value="{Binding StrengthScore}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" AutomationProperties.AutomationId="EncryptedBackup.Strength" Text="{Binding StrengthLabel}" Classes="caption" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="EncryptedBackup.Warning">
+                        <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
+                                   Text="Nothing can recover this passphrase. If you lose it, the file opens nothing, so write it down and keep it apart from the file."/>
+                    </Border>
+
+                    <Border app:CloseButtons.Enabled="True" Classes="callout danger" AutomationProperties.AutomationId="EncryptedBackup.ErrorCallout"
+                            IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <TextBlock AutomationProperties.AutomationId="EncryptedBackup.Error" AutomationProperties.LiveSetting="Assertive" Foreground="{DynamicResource TextOnDanger}"
+                                   TextWrapping="Wrap" Text="{Binding Error}"/>
+                    </Border>
+
+                    <Grid ColumnDefinitions="*,10,*">
+                        <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                AutomationProperties.AutomationId="EncryptedBackup.Cancel" Command="{Binding CloseCommand}"/>
+                        <Button Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                AutomationProperties.AutomationId="EncryptedBackup.Save" AutomationProperties.Name="Choose where to save the encrypted backup" Command="{Binding SaveCommand}">
+                            <TextBlock Text="Choose where to save"/>
+                        </Button>
+                    </Grid>
+                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Height="3"/>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Border>
+</UserControl>

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Xrypt.Engine.Logging;
+using Xrypt.Engine.Memory;
 using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
 using Xrypt.Engine.Vault;
@@ -64,12 +65,16 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     internal void ScrubForLock()
     {
         _leave.Cancel(); // a generation or import check still running stops and adds nothing
+        Backups.Scrub(); // a question or the encrypted sheet still open ends, its passphrase zeroed, and writes nothing
+        RestorePassphrase.Clear();
         _chainProbe?.Cancel();
         WipeSeed();
         _pending = null;
         ShowConfirm = false;
         ImportMnemonic = ImportSeedOffset = ImportSpendKey = ImportViewKey = string.Empty; // their fields wipe the edit buffer as they empty
         ImportAddress = ConfirmAddress = string.Empty;
+        _backupFile = null;
+        BackupFileName = RestoredNotice = string.Empty;
         Controls.SecretTextBox.ScrubEditBuffer(); // a field off screen does not wipe it as it empties
     }
 
@@ -90,7 +95,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     // ------------------------------------------------------------------ wallet kind
 
     /// <summary>Gets or sets the kind: 0 new, 1 restore from seed, 2 restore from keys, 3
-    /// watch-only.</summary>
+    /// watch-only, 4 from an encrypted backup (which opens the file and then continues as 1).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNew))]
     [NotifyPropertyChangedFor(nameof(IsSeedImport))]
@@ -98,6 +103,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(IsWatchOnly))]
     [NotifyPropertyChangedFor(nameof(UsesKeys))]
     [NotifyPropertyChangedFor(nameof(IsImport))]
+    [NotifyPropertyChangedFor(nameof(IsBackupRestore))]
     private int _mode;
 
     public bool IsNew => Mode == 0;
@@ -110,9 +116,19 @@ public sealed partial class AddWalletViewModel : ViewModelBase
 
     public bool UsesKeys => Mode is 2 or 3;
 
-    public bool IsImport => Mode != 0;
+    public bool IsImport => Mode is 1 or 2 or 3;
 
-    partial void OnModeChanged(int value) => Error = string.Empty;
+    /// <summary>Gets whether the encrypted backup is being opened (see <see cref="OpenBackupAsync"/>).</summary>
+    public bool IsBackupRestore => Mode == 4;
+
+    partial void OnModeChanged(int value)
+    {
+        Error = string.Empty;
+        if (value != 1)
+        {
+            RestoredNotice = string.Empty; // what the opened backup said belongs to the seed it filled in
+        }
+    }
 
     // ------------------------------------------------------------------ name, network and node
 
@@ -365,6 +381,10 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     /// screen was left, or the seed changed, while the dialog was open; then nothing is written.</summary>
     public Func<Func<string?>, string, Task<bool>>? SaveBackupHandler { get; set; }
 
+    /// <summary>Gets the question about a synced folder and the sheet of the encrypted backup, both shown over this
+    /// screen while open.</summary>
+    public BackupSaving Backups { get; } = new();
+
     /// <summary>Gets whether a backup file of the new seed was saved, which replaces the three-word check as on the
     /// create screen.</summary>
     [ObservableProperty] private bool _seedBackedUp;
@@ -400,23 +420,57 @@ public sealed partial class AddWalletViewModel : ViewModelBase
 
         // The words are read once the place is chosen: a dialog left open across a lock, or a departure from the
         // screen, writes nothing.
-        string mnemonic = _mnemonic;
-        bool StillShown() => !Abandoned && string.Equals(_mnemonic, mnemonic, StringComparison.Ordinal);
-        string? Content() => StillShown()
-            ? CreateWalletViewModel.BackupText(mnemonic, _generatedHeight, Network, needsPassphrase: NewPassphrase.Length > 0)
-            : null;
-        (bool saved, string? problem) = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, Content);
+        (Func<string?> content, Func<bool> stillShown) = NewBackup();
+        Backups.Begin(content, Network, () => MarkBackedUp(stillShown, encrypted: true)); // for Save encrypted instead
+        (bool saved, string? problem) = await CreateWalletViewModel.SaveBackupFileAsync(SaveBackupHandler, content);
         if (problem is not null)
         {
             Error = string.Empty; // shows a closed callout again when the same text returns
             Error = problem;
         }
-        else if (saved && StillShown())
+        else if (saved)
         {
-            SeedBackedUp = true;
-            BackupNotice = "The backup file is saved. Keep it in a safe place, offline.";
-            OnPropertyChanged(nameof(BackupNotice)); // saved again, so the note returns if it was closed
+            MarkBackedUp(stillShown, encrypted: false);
         }
+    }
+
+    /// <summary>Gets what saving the new seed's backup is about: the text, read once the place is chosen (null once the
+    /// screen was left or the seed changed), and whether it is still the seed that was shown.</summary>
+    private (Func<string?> Content, Func<bool> StillShown) NewBackup()
+    {
+        string mnemonic = _mnemonic;
+        bool StillShown() => !Abandoned && string.Equals(_mnemonic, mnemonic, StringComparison.Ordinal);
+        string? Content() => StillShown()
+            ? CreateWalletViewModel.BackupText(mnemonic, _generatedHeight, Network, needsPassphrase: NewPassphrase.Length > 0)
+            : null;
+        return (Content, StillShown);
+    }
+
+    /// <summary>Opens the sheet that saves the new seed as an encrypted backup. Saving it counts as a backup, as the plain
+    /// file does.</summary>
+    [RelayCommand]
+    private void SaveEncryptedBackup()
+    {
+        if (!SeedGenerated || _mnemonic.Length == 0)
+        {
+            return;
+        }
+
+        (Func<string?> content, Func<bool> stillShown) = NewBackup();
+        Backups.Begin(content, Network, () => MarkBackedUp(stillShown, encrypted: true));
+        Backups.OpenEncrypted();
+    }
+
+    private void MarkBackedUp(Func<bool> stillShown, bool encrypted)
+    {
+        if (!stillShown())
+        {
+            return;
+        }
+
+        SeedBackedUp = true;
+        BackupNotice = encrypted ? CreateWalletViewModel.EncryptedBackupSavedText : "The backup file is saved. Keep it in a safe place, offline.";
+        OnPropertyChanged(nameof(BackupNotice)); // saved again, so the note returns if it was closed
     }
 
     // ------------------------------------------------------------------ imports
@@ -447,6 +501,118 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     [GeneratedRegex("^[0-9a-fA-F]{64}$")]
     private static partial Regex HexKey();
 
+    // ------------------------------------------------------------------ from an encrypted backup
+
+    /// <summary>Gets the passphrase of the encrypted backup, typed into a field that keeps it in pinned memory.</summary>
+    public Controls.SecretText RestorePassphrase { get; } = new();
+
+    /// <summary>Gets or sets what the view supplies: the open dialog for the backup file, which returns its name and bytes
+    /// or null when canceled.</summary>
+    public Func<Task<(string Name, byte[] Bytes)?>>? PickBackupHandler { get; set; }
+
+    private byte[]? _backupFile;
+
+    /// <summary>Gets the name of the chosen backup file, or empty.</summary>
+    [ObservableProperty] private string _backupFileName = string.Empty;
+
+    /// <summary>Gets what the opened backup said, shown above the seed it filled in; empty otherwise.</summary>
+    [ObservableProperty] private string _restoredNotice = string.Empty;
+
+    /// <summary>Said when the file did not open: the cases (a wrong passphrase, a changed byte, a file that is not one of
+    /// these) are not told apart.</summary>
+    internal const string BackupNotOpenedText =
+        "That passphrase did not open the file, or the file is not an encrypted Xrypt backup, or it was changed.";
+
+    [RelayCommand]
+    private async Task ChooseBackupAsync()
+    {
+        if (PickBackupHandler is null)
+        {
+            Error = string.Empty;
+            Error = "The open dialog is not available.";
+            return;
+        }
+
+        Error = string.Empty;
+        try
+        {
+            if (await PickBackupHandler() is { } picked && !Abandoned)
+            {
+                _backupFile = picked.Bytes;
+                BackupFileName = picked.Name;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Error = "That file could not be read.";
+        }
+    }
+
+    [RelayCommand]
+    private async Task OpenBackupAsync()
+    {
+        if (Busy)
+        {
+            return;
+        }
+
+        Error = string.Empty;
+        if (_backupFile is not { } file)
+        {
+            Error = "Choose the backup file first.";
+            return;
+        }
+
+        if (RestorePassphrase.IsEmpty)
+        {
+            Error = "Type the passphrase of the backup.";
+            return;
+        }
+
+        Busy = true;
+        try
+        {
+            using PinnedSecret password = RestorePassphrase.ToPassword();
+            (SeedBackupText.Content Content, MoneroNetwork Network)? opened = await Task.Run(() =>
+            {
+                using PinnedSecret? plain = EncryptedSeedBackup.TryOpen(password, file, out MoneroNetwork network);
+                return plain is not null && SeedBackupText.Parse(plain.Span) is { } content ? (content, network) : ((SeedBackupText.Content, MoneroNetwork)?)null;
+            });
+            if (Abandoned)
+            {
+                return;
+            }
+
+            if (opened is not { } result)
+            {
+                Error = BackupNotOpenedText;
+                return;
+            }
+
+            // The words go where a typed seed goes, so the restore from here on is the one for a seed: the address is
+            // shown before anything is saved.
+            NetworkIndex = (int)result.Network;
+            ImportMnemonic = result.Content.Mnemonic;
+            ImportSeedOffset = string.Empty;
+            RestoreHeightText = result.Content.RestoreHeight > 0
+                ? result.Content.RestoreHeight.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : string.Empty;
+            RestoreMode = result.Content.RestoreHeight > 0 ? 1 : 0;
+            RestorePassphrase.Clear();
+            _backupFile = null;
+            BackupFileName = string.Empty;
+            Mode = 1;
+            RestoredNotice = $"The backup is open. Its network is {result.Network}, and its words and scan height are below." +
+                (result.Content.NeedsPassphrase
+                    ? " The words need a seed passphrase that is not in the file: type it below, or they open another wallet, an empty one."
+                    : string.Empty);
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
     // ------------------------------------------------------------------ adding
 
     [ObservableProperty] private string _error = string.Empty;
@@ -471,6 +637,12 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         }
 
         Error = string.Empty;
+        if (IsBackupRestore)
+        {
+            Error = "Open the backup first: choose the file, type its passphrase and press Open the backup.";
+            return;
+        }
+
         string name = Name.Trim();
         if (name.Length is 0 or > ProfileViewModel.MaxNameLength)
         {

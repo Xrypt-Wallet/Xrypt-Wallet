@@ -100,7 +100,7 @@ address.
 
 | Threat | Response |
 |---|---|
-| Information stealers that copy files and browser profiles | They find the vault sealed and nothing else worth taking. No seed, private key or password is written in plain text unless you save a seed backup yourself, and the Browser link holds no key, seed or balance and stores nothing. A stolen vault can only be guessed at offline, at Argon2id's cost. With a seed passphrase, even a stolen seed backup opens an empty wallet, because the file says that a passphrase is needed but does not contain it. |
+| Information stealers that copy files and browser profiles, and cloud copies | They find the vault sealed and nothing else worth taking. No seed, private key or password is written in plain text unless you save a seed backup yourself, and the Browser link holds no key, seed or balance and stores nothing. A stolen vault can only be guessed at offline, at Argon2id's cost. With a seed passphrase, even a stolen seed backup opens an empty wallet, because the file says that a passphrase is needed but does not contain it. Saving a seed backup into a folder that a cloud service syncs asks first, and an encrypted seed backup, which opens only with its passphrase, is the one to keep there. |
 | Clipboard hijackers | For four seconds after an address or payment link is copied, Xrypt watches the clipboard. An address put in its place is cleared, and a warning stays until it is dismissed. Copies stay out of the Windows clipboard history and cloud clipboard and are cleared after 30 seconds. |
 | Address poisoning and lookalikes | Send and the confirmation call out an address that begins and ends like a contact's, one of the wallet's own, or one paid before, without being it. |
 | Screen capture, Recall, screen sharing | With [Enhanced Security](#enhanced-security) on, the window is left out of screenshots, recordings, Windows Recall and screen sharing. |
@@ -309,7 +309,8 @@ send some back, lock and unlock. A full walkthrough is in [STAGENET-TESTING.md](
 1. **Network and node.** Keep Stagenet, and enter a node or pick a preset.
 2. **Recovery seed.** Keep *Create a new wallet* and click Create my seed. `monero-wallet-rpc` itself generates
    the seed. Write the 25 words down in order on paper, then either verify three of them or save a backup file
-   (plain text, so store it offline). Optionally add a seed passphrase (Monero's seed offset, typed twice). The
+   (plain text for paper or an offline drive, or encrypted under a passphrase, see
+   [Seed backups](#seed-backups)). Optionally add a seed passphrase (Monero's seed offset, typed twice). The
    words then open this wallet only together with it, so a stolen or photographed seed opens an empty wallet.
    Write the passphrase down apart from the words. It cannot be recovered, and without it the funds are gone.
 3. **Vault password.** The meter refuses passwords that are easy to guess (common words, sequences, repeats). A
@@ -321,6 +322,21 @@ A freshly generated wallet scans only from the moment it was created (minus a da
 nothing older to find, so its first sync is fast.
 
 <p align="center"><img src="docs/screenshots/create-vault-seed.png" width="60%" alt="Writing down the recovery seed" /></p>
+
+### Seed backups
+
+*Save backup file* writes the 25 words as plain text, which is what a paper copy or an offline drive wants. *Save
+encrypted backup* seals the same text under a passphrase typed twice (Argon2id and AES-256-GCM, the vault's own
+primitives), so the file can sit in a folder that a cloud service syncs: without the passphrase it opens nothing, and
+nothing can recover the passphrase. Either one counts as the backup that creating a wallet asks for.
+
+When the folder you choose is kept in sync by OneDrive, Dropbox, iCloud Drive, Google Drive, Box, Nextcloud, ownCloud,
+MEGA, Insync or an rclone mount, Xrypt asks before it writes anything: *Choose another folder*, *Save encrypted instead*
+or *Save here anyway*. The check reads only the environment, the clients' own local settings files and the mount list
+(no network, nothing stored), so it is a best effort: a service it does not know, or a folder it cannot see, is not
+caught. To restore, Add a wallet, *From an encrypted backup*: choose the file, type its passphrase, and the words, the
+network and the scan height are filled in, with the address shown before anything is saved. The file's layout is in
+[PUBLIC-API.md](PUBLIC-API.md), so it can be opened without Xrypt.
 
 ### Import an existing wallet
 

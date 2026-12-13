@@ -4,6 +4,7 @@
              xmlns:app="clr-namespace:Xrypt.App"
              xmlns:conv="clr-namespace:Xrypt.App"
              xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:v="clr-namespace:Xrypt.App.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1080" d:DesignHeight="714"
@@ -20,7 +21,7 @@
             <Setter Property="Margin" Value="4"/>
         </Style>
 
-        <!-- The four ways to add a wallet, as selectable cards -->
+        <!-- The five ways to add a wallet, as selectable cards -->
         <Style Selector="RadioButton.modeCard">
             <Setter Property="Template">
                 <ControlTemplate>
@@ -67,12 +68,12 @@
                 </Grid>
 
                 <!-- ============ Wallet kind ============ -->
-                <UniformGrid Columns="4" Margin="-5,0" app:Entrance.Rise="60" IsEnabled="{Binding !Busy}">
+                <UniformGrid Columns="5" Margin="-5,0" app:Entrance.Rise="60" IsEnabled="{Binding !Busy}">
                     <RadioButton Classes="modeCard" GroupName="AddMode" AutomationProperties.AutomationId="AddWallet.Mode.New" AutomationProperties.Name="New wallet"
                                  IsChecked="{Binding Mode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}">
                         <StackPanel Spacing="6">
                             <c:Icon Data="{StaticResource IconPlus}" Foreground="{DynamicResource AccentBrush}"/>
-                            <TextBlock Text="New wallet" FontWeight="SemiBold"/>
+                            <TextBlock Text="New wallet" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="A new seed, written down and checked"/>
                         </StackPanel>
                     </RadioButton>
@@ -80,7 +81,7 @@
                                  IsChecked="{Binding Mode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}">
                         <StackPanel Spacing="6">
                             <c:Icon Data="{StaticResource IconKey}" Foreground="{DynamicResource AccentBrush}"/>
-                            <TextBlock Text="Restore from seed" FontWeight="SemiBold"/>
+                            <TextBlock Text="Restore from seed" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="Your 25 words, from this wallet or any other Monero wallet"/>
                         </StackPanel>
                     </RadioButton>
@@ -88,7 +89,7 @@
                                  IsChecked="{Binding Mode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}">
                         <StackPanel Spacing="6">
                             <c:Icon Data="{StaticResource IconShield}" Foreground="{DynamicResource AccentBrush}"/>
-                            <TextBlock Text="Restore from keys" FontWeight="SemiBold"/>
+                            <TextBlock Text="Restore from keys" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="The address, the view key and the spend key"/>
                         </StackPanel>
                     </RadioButton>
@@ -96,8 +97,16 @@
                                  IsChecked="{Binding Mode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}">
                         <StackPanel Spacing="6">
                             <c:Icon Data="{StaticResource IconEye}" Foreground="{DynamicResource AccentBrush}"/>
-                            <TextBlock Text="Watch-only" FontWeight="SemiBold"/>
+                            <TextBlock Text="Watch-only" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="Address and view key: sees payments, cannot spend"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Classes="modeCard" GroupName="AddMode" AutomationProperties.AutomationId="AddWallet.Mode.Backup" AutomationProperties.Name="From an encrypted backup"
+                                 IsChecked="{Binding Mode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=4}">
+                        <StackPanel Spacing="6">
+                            <c:Icon Data="{StaticResource IconDownload}" Foreground="{DynamicResource AccentBrush}"/>
+                            <TextBlock Text="From an encrypted backup" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="A file sealed with a passphrase"/>
                         </StackPanel>
                     </RadioButton>
                 </UniformGrid>
@@ -236,6 +245,13 @@
                                         <TextBlock Text="Save backup file"/>
                                     </StackPanel>
                                 </Button>
+                                <Button AutomationProperties.AutomationId="AddWallet.SaveEncryptedBackup" AutomationProperties.Name="Save encrypted backup" Command="{Binding SaveEncryptedBackupCommand}"
+                                        ToolTip.Tip="Writes a file sealed with a passphrase, which is safe to keep in a folder that a cloud service syncs">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:Icon Data="{StaticResource IconShield}" Width="16" Height="16"/>
+                                        <TextBlock Text="Save encrypted backup"/>
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
                             <Border app:CloseButtons.Enabled="True" Classes="callout success" AutomationProperties.AutomationId="AddWallet.BackupNotice"
                                     IsVisible="{Binding BackupNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
@@ -270,10 +286,46 @@
                     </StackPanel>
                 </Border>
 
+                <!-- ============ From an encrypted backup: choose the file, type its passphrase, and continue as a seed ============ -->
+                <Border Classes="section" IsVisible="{Binding IsBackupRestore}" AutomationProperties.AutomationId="AddWallet.BackupRestore">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="Encrypted backup" Classes="h2"/>
+                        <TextBlock Classes="muted" TextWrapping="Wrap"
+                                   Text="Choose a backup saved with Save encrypted backup and type its passphrase. The words and the scan height are filled in, and you see the address they open before anything is saved."/>
+                        <Grid ColumnDefinitions="Auto,12,*">
+                            <Button AutomationProperties.AutomationId="AddWallet.ChooseBackup" AutomationProperties.Name="Choose the backup file" Command="{Binding ChooseBackupCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:Icon Data="{StaticResource IconDownload}" Width="16" Height="16"/>
+                                    <TextBlock Text="Choose the file"/>
+                                </StackPanel>
+                            </Button>
+                            <TextBlock Grid.Column="2" Classes="caption" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="AddWallet.BackupFileName"
+                                       Text="{Binding BackupFileName}"/>
+                        </Grid>
+                        <c:SecretTextBox PlaceholderText="Passphrase of the backup" PasswordChar="&#x25CF;" AutomationProperties.AutomationId="AddWallet.BackupPassphrase"
+                                         AutomationProperties.Name="Passphrase of the backup" Secret="{Binding RestorePassphrase}">
+                            <TextBox.InnerRightContent>
+                                <c:RevealButton What="passphrase" AutomationProperties.AutomationId="AddWallet.BackupPassphrase.Reveal"/>
+                            </TextBox.InnerRightContent>
+                        </c:SecretTextBox>
+                        <Button Classes="accent" HorizontalAlignment="Left" AutomationProperties.AutomationId="AddWallet.OpenBackup" AutomationProperties.Name="Open the backup"
+                                Command="{Binding OpenBackupCommand}" IsEnabled="{Binding !Busy}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:Icon Data="{StaticResource IconKey}" Width="16" Height="16"/>
+                                <TextBlock Text="Open the backup"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
                 <!-- ============ Restore from seed ============ -->
                 <Border Classes="section" IsVisible="{Binding IsSeedImport}">
                     <StackPanel Spacing="10">
                         <TextBlock Text="Seed" Classes="h2"/>
+                        <Border app:CloseButtons.Enabled="True" Classes="callout success" AutomationProperties.AutomationId="AddWallet.RestoredNotice"
+                                IsVisible="{Binding RestoredNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock AutomationProperties.AutomationId="AddWallet.RestoredNotice.Text" TextWrapping="Wrap" Text="{Binding RestoredNotice}"/>
+                        </Border>
                         <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="The 25-word seed, with spaces between the words" AutomationProperties.AutomationId="AddWallet.Seed"
                                          AutomationProperties.Name="Seed to restore" Text="{Binding ImportMnemonic}" AcceptsReturn="True" Height="76" TextWrapping="Wrap">
                             <TextBox.InnerRightContent>
@@ -427,5 +479,9 @@
             </Border>
           </ScrollViewer>
         </Border>
+
+        <!-- ===== After a folder is chosen: the question about a synced folder, and the sheet of the encrypted backup ===== -->
+        <v:EncryptedBackupSheet DataContext="{Binding Backups.Encrypted}"/>
+        <v:SyncedFolderSheet DataContext="{Binding Backups.Sync}"/>
     </Grid>
 </UserControl>
