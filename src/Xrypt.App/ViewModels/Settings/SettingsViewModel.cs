@@ -165,6 +165,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         SavedMessage = string.Empty;
         DaemonTestResult = string.Empty;
+        PresetNodes = RemoteNodes.Grouped(withOnion: value != 0);
     }
 
     /// <summary>Gets the Tor instance of the app, with its live status, start and stop.</summary>
@@ -293,7 +294,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// below.</summary>
     [ObservableProperty] private RemoteNode? _selectedPreset;
 
-    public IReadOnlyList<object> PresetNodes { get; } = RemoteNodes.Grouped();
+    /// <summary>Gets the public node list. Its .onion nodes are listed while the route chosen below is Tor or a proxy.</summary>
+    [ObservableProperty] private IReadOnlyList<object> _presetNodes = RemoteNodes.Grouped();
+
+    /// <summary>Gets whether the default node is a plain http:// node on another computer, which gets the closable note
+    /// under it.</summary>
+    [ObservableProperty] private bool _showPlainHttpNote;
 
     partial void OnSelectedPresetChanged(RemoteNode? value)
     {
@@ -354,6 +360,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         // built-in Tor instead, the choice of a new install, so a plain Save never turns a Tor or proxy user into a
         // direct one. A route the file stated, Direct included, is shown as it was.
         _networkMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : s.NeedsReview && s.RouteUnknown ? 1 : 0;
+        _presetNodes = RemoteNodes.Grouped(withOnion: _networkMode != 0);
+        _showPlainHttpNote = NodeProtections.IsPlainHttp(_defaultDaemonAddress);
         _torBinaryPath = s.TorBinaryPath;
         InitializeRates();
         RefreshTorHint();
@@ -406,7 +414,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
     }
 
     partial void OnTorBinaryPathChanged(string value) => RefreshPasswordAsk();
-    partial void OnDefaultDaemonAddressChanged(string value) => SavedMessage = string.Empty;
+    partial void OnDefaultDaemonAddressChanged(string value)
+    {
+        SavedMessage = string.Empty;
+        ShowPlainHttpNote = NodeProtections.IsPlainHttp(value.Trim());
+    }
 
     [RelayCommand]
     private async Task BrowseAsync()

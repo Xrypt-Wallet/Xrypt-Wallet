@@ -247,7 +247,7 @@ internal static partial class Program
                 AppTheme.Apply(theme);
                 string suffix = SuffixOf(theme);
                 (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, _, Func<long> advance) =
-                    NodeWalletOn(PinNode, NodeRino, PinBackup);
+                    NodeWalletOn(PinNode, NodeSeth, PinBackup);
                 secrets.SetPin(PinBackup, PinShown);
                 vm.RestartForCheck = () => Task.CompletedTask;
                 vm.ReadCertificateForCheck = (_, _) => Task.FromResult(Shown());

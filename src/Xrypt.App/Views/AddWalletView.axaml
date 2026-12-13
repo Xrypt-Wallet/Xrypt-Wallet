@@ -175,6 +175,13 @@
                                 <c:NodeComboBox Grid.Column="2" x:CompileBindings="False" Width="230" AutomationProperties.Name="Public nodes"
                                           ItemsSource="{Binding PresetNodes}" SelectedItem="{Binding SelectedPreset}" PlaceholderText="Or choose a public node…"/>
                             </Grid>
+                            <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="AddWallet.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                                    <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.AutomationId="AddWallet.PlainHttpNote.Text"
+                                               Text="{x:Static vm:NodeProtectionView.PlainHttpNote}"/>
+                                </Grid>
+                            </Border>
                             <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="AddWallet.TestChainNotice" IsVisible="{Binding IsLocalTestChain}"
                                        Foreground="{DynamicResource InfoBrush}"
                                        Text="This node is a local test chain (regtest), so its coins are worthless. Leave the network on Mainnet: regtest addresses use the mainnet format."/>

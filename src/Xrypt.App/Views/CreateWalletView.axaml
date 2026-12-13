@@ -84,6 +84,13 @@
                         <c:NodeComboBox x:CompileBindings="False" HorizontalAlignment="Stretch"
                                   AutomationProperties.AutomationId="Create.PresetNodes" AutomationProperties.Name="Public nodes" ItemsSource="{Binding PresetNodes}" SelectedItem="{Binding SelectedPreset}"
                                   PlaceholderText="Or choose a public node…"/>
+                        <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Create.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                                <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.AutomationId="Create.PlainHttpNote.Text"
+                                           Text="{x:Static vm:NodeProtectionView.PlainHttpNote}"/>
+                            </Grid>
+                        </Border>
                         <c:HelpNote InfoId="Create.Node.Info" Title="the node you choose" Summary="A node of your own is the most private choice."
                                     Detail="A node of your own is the most private choice. Whoever runs a public node can see your IP address and the transactions you broadcast, but never your balance or keys."/>
                         <Separator Margin="0,2" IsVisible="{Binding Route.Offered}"/>

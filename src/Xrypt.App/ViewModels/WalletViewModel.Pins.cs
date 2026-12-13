@@ -163,6 +163,8 @@ public sealed partial class WalletViewModel
         {
             OnPropertyChanged(name);
         }
+
+        RaiseNodeProtection();
     }
 
     /// <summary>Shows the certificate line for the address now in the node field: its stored pin or skip, nothing pasted,
@@ -499,6 +501,7 @@ public sealed partial class WalletViewModel
             return error;
         }
 
+        RaiseNodeProtection(); // a pin or a skip kept from the offer changes the words of the pill at once
         return null;
     }
 
@@ -613,6 +616,7 @@ public sealed partial class WalletViewModel
         _sessionCertificate = null;
         _runningPin = null;
         ShowNodeCertOffer = false;
+        RaiseNodeProtection();
     }
 
     /// <summary>Stands in for a backend that started, having read <paramref name="session"/> from a node not pinned yet

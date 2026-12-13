@@ -28,8 +28,8 @@ internal static partial class Program
     private static void CheckUnverifiedTlsNodeIsNotSilent(List<string> failed)
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-            NodeWallet(NodeRino);
-        nodes[NodeRino] = () => Answer("stagenet");
+            NodeWallet(NodeSeth);
+        nodes[NodeSeth] = () => Answer("stagenet");
         var tls = new InvalidOperationException("The TLS connection to the node could not be verified.",
             new HttpRequestException("ssl", new System.Security.Authentication.AuthenticationException("RemoteCertificateChainErrors")));
         vm.ProbeNodeForCheck = (address, _) => nodes.TryGetValue(address, out Func<DaemonProbe>? answer)
@@ -47,7 +47,7 @@ internal static partial class Program
     private static void CheckNoNodeSwitchWhileStarting(List<string> failed)
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, _) = NodeWallet();
-        nodes[NodeRino] = () => Answer("stagenet");
+        nodes[NodeSeth] = () => Answer("stagenet");
         int restarts = 0;
         vm.RestartForCheck = () =>
         {
@@ -57,15 +57,15 @@ internal static partial class Program
         var starting = new TaskCompletionSource();
         vm.ShowStartingForCheck(starting.Task);
         vm.OpenManageCommand.Execute(null);
-        vm.NodeAddress = NodeRino;
+        vm.NodeAddress = NodeSeth;
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
         bool held = secrets.DaemonAddress == NodeStart && switched.Count == 0 && restarts == 0 && vm.ManageNoticeIsError
                     && vm.ManageNotice.Contains("still starting", StringComparison.Ordinal);
 
         starting.SetResult();
-        vm.NodeAddress = NodeRino;
+        vm.NodeAddress = NodeSeth;
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
-        bool movedAfter = secrets.DaemonAddress == NodeRino && switched.Count + restarts == 1;
+        bool movedAfter = secrets.DaemonAddress == NodeSeth && switched.Count + restarts == 1;
         if (!held || !movedAfter)
         {
             failed.Add($"switch while starting: held={held}, moved once started={movedAfter} '{vm.ManageNotice}'");
@@ -181,10 +181,10 @@ internal static partial class Program
     private static void CheckLiveSwitchRechecksPaymentAfterSave(List<string> failed)
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, _) = NodeWallet();
-        nodes[NodeRino] = () => Answer("stagenet");
+        nodes[NodeSeth] = () => Answer("stagenet");
 
-        // The backend already takes the route Rino needs, so the switch is live (set_daemon), not a restart.
-        string route = Xrypt.App.AppServices.Instance.DescribeRoute(NodeRino);
+        // The backend already takes the route SethForPrivacy needs, so the switch is live (set_daemon), not a restart.
+        string route = Xrypt.App.AppServices.Instance.DescribeRoute(NodeSeth);
         vm.ShowRouteForPreview(route, proxy: WalletViewModel.IsProxiedRoute(route) ? "127.0.0.1:9050" : null);
         int restarts = 0;
         vm.RestartForCheck = () =>
@@ -203,16 +203,16 @@ internal static partial class Program
             return Task.FromResult<string?>(null);
         };
         vm.OpenManageCommand.Execute(null);
-        vm.NodeAddress = NodeRino;
+        vm.NodeAddress = NodeSeth;
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
         vm.ShowSendConfirm = false;
         bool held = secrets.DaemonAddress == NodeStart && switched.Count == 0 && restarts == 0 && saves == 2 && vm.ManageNoticeIsError;
 
         // Without a review the same switch goes through live, so the check above did take the live path.
         saves = 2;
-        vm.NodeAddress = NodeRino;
+        vm.NodeAddress = NodeSeth;
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
-        bool live = secrets.DaemonAddress == NodeRino && switched.SequenceEqual([NodeRino]) && restarts == 0;
+        bool live = secrets.DaemonAddress == NodeSeth && switched.SequenceEqual([NodeSeth]) && restarts == 0;
         if (!held || !live)
         {
             failed.Add($"live switch during a review: held={held}, live otherwise={live}, saves={saves} '{vm.ManageNotice}'");

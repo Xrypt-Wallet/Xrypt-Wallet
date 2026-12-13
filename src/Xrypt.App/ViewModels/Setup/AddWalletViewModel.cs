@@ -38,8 +38,27 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         _name = $"Wallet {profile.Profile.Wallets.Count + 1}";
         _networkIndex = (int)(current?.Network ?? MoneroNetwork.Stagenet);
         _daemonAddress = current?.DaemonAddress ?? AppServices.Instance.DefaultDaemonAddress;
+        if (_networkIndex == 0 && ProtectedDefault(_daemonAddress) is { } offered)
+        {
+            _daemonAddress = _autoNode = offered.Url; // a mainnet wallet starts on a node that authenticates itself
+        }
+
+        _presetNodes = RemoteNodes.Grouped(withOnion: RemoteNodes.OnionListedFor(AppServices.Instance.DescribeRoute(null)));
+        _showPlainHttpNote = NodeProtections.IsPlainHttp(_daemonAddress);
         _ = ProbeTestChainAsync(_daemonAddress);
     }
+
+    /// <summary>The node this screen put in the field for a mainnet wallet, so it can go back when the network changes; null
+    /// when it did not (a node the user typed or picked is never touched).</summary>
+    private string? _autoNode;
+
+    /// <summary>Returns the protected public node a new mainnet wallet is offered in place of the stock address on this
+    /// computer: on the built-in Tor its .onion node, otherwise its https:// node. Null when the field holds a node the user
+    /// chose, or the default node in Settings was changed.</summary>
+    private static RemoteNode? ProtectedDefault(string field) =>
+        RemoteNodes.IsStockField(field, AppServices.Instance.Settings.DefaultDaemonAddress)
+            ? RemoteNodes.DefaultFor(0, builtInTor: AppServices.Instance.Settings.UseBuiltInTor)
+            : null;
 
     /// <summary>Raised when the user goes back without adding anything.</summary>
     public event Action? Canceled;
@@ -164,7 +183,12 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     /// local regtest chain).</summary>
     public bool IsMainnet => NetworkIndex == 0 && !IsLocalTestChain;
 
-    public IReadOnlyList<object> PresetNodes { get; } = RemoteNodes.Grouped();
+    /// <summary>Gets the public node list; its .onion nodes are listed while the route is Tor or a proxy.</summary>
+    [ObservableProperty] private IReadOnlyList<object> _presetNodes = RemoteNodes.Grouped();
+
+    /// <summary>Gets whether the node field holds a plain http:// node on another computer, which gets the closable note
+    /// under it.</summary>
+    [ObservableProperty] private bool _showPlainHttpNote;
 
     [ObservableProperty] private RemoteNode? _selectedPreset;
 
@@ -184,7 +208,16 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         WipeSeed();
         string port = value switch { 1 => "38081", 2 => "28081", _ => "18081" };
         string current = (DaemonAddress ?? string.Empty).Trim();
-        if (current is "http://127.0.0.1:18081" or "http://127.0.0.1:38081" or "http://127.0.0.1:28081" or "")
+        if (value == 0 && ProtectedDefault(current) is { } offered)
+        {
+            DaemonAddress = _autoNode = offered.Url;
+        }
+        else if (value != 0 && _autoNode is not null && string.Equals(current, _autoNode, StringComparison.Ordinal))
+        {
+            _autoNode = null;
+            DaemonAddress = $"http://127.0.0.1:{port}"; // leaving mainnet: the node offered for it is no node for this network
+        }
+        else if (current is "http://127.0.0.1:18081" or "http://127.0.0.1:38081" or "http://127.0.0.1:28081" or "")
         {
             DaemonAddress = $"http://127.0.0.1:{port}";
         }
@@ -192,7 +225,11 @@ public sealed partial class AddWalletViewModel : ViewModelBase
 
     private CancellationTokenSource? _chainProbe;
 
-    partial void OnDaemonAddressChanged(string value) => _ = ProbeTestChainAsync(value);
+    partial void OnDaemonAddressChanged(string value)
+    {
+        ShowPlainHttpNote = NodeProtections.IsPlainHttp(value.Trim());
+        _ = ProbeTestChainAsync(value);
+    }
 
     private async Task ProbeTestChainAsync(string address)
     {

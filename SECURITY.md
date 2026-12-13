@@ -1047,7 +1047,19 @@ follow no redirect and read at most 64 KiB, and what a node says in an error is 
 ### Encryption to the node
 
 An `http://` node address is unencrypted, so anyone on the network path sees, and can alter, the wallet's
-traffic with that node. The built-in presets are all `http://`. For an `https://` address the program starts
+traffic with that node. The built-in presets are listed by how the node is authenticated: `.onion` nodes first (Tor
+carries them and the address authenticates the node; they are listed only while the route is Tor or a proxy), then
+`https://` nodes, then, under *Plain http (not authenticated)*, the `http://` ones, which a Tor exit relay or your
+network can read and change. Each picker entry ends in `ONION`, `HTTPS` or `HTTP`, and a plain `http://` address on
+another computer, picked or typed, gets a closable note saying so. An entry is bundled only from an address its operator
+publishes or answers on, with the place and date recorded in the source list in `RemoteNodes.cs` and checked again
+before each release (RELEASE.md). No `https://` preset carries a bundled pin, which would go stale when the operator
+renews a certificate: the first use of the node reads its certificate and offers the pin, as for a typed address.
+A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in Tor and its `https://` node otherwise,
+when its node field still holds the address the program put there and the default node in Settings was never changed.
+A wallet saved with a node that is no longer a preset keeps it as an ordinary address.
+
+For an `https://` address the program starts
 monero-wallet-rpc with `--daemon-ssl enabled` (and restarts it the same way when a wallet's node is switched), so
 the connection must be TLS and never plain HTTP. Without that, wallet-rpc's default would fall back to plain HTTP if
 the TLS handshake failed, and an attacker on the path could quietly remove the encryption. An `http://` node keeps

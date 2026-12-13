@@ -259,6 +259,13 @@
                                               AutomationProperties.AutomationId="Settings.PresetNodes" AutomationProperties.Name="Public nodes"
                                               ItemsSource="{Binding PresetNodes}" SelectedItem="{Binding SelectedPreset}"
                                               PlaceholderText="Or choose a public node…"/>
+                                    <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Settings.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
+                                        <Grid ColumnDefinitions="Auto,*">
+                                            <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                                            <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.AutomationId="Settings.PlainHttpNote.Text"
+                                                       Text="{x:Static vm:NodeProtectionView.PlainHttpNote}"/>
+                                        </Grid>
+                                    </Border>
                                     <TextBlock AutomationProperties.AutomationId="Settings.DaemonTestResult" AutomationProperties.LiveSetting="Polite" Text="{Binding DaemonTestResult}" Classes="result"
                                                IsVisible="{Binding DaemonTestResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                Foreground="{Binding DaemonTestOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>

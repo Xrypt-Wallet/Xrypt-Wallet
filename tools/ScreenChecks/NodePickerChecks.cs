@@ -19,13 +19,21 @@ internal static partial class Program
     {
         var failed = new List<string>();
 
-        // The list has one heading per network followed by the nodes of that network, with nothing mixed.
+        // The list has one heading per network followed by the nodes of that network, with nothing mixed. Inside a network the
+        // plain http nodes sit under a lighter heading of their own.
         IReadOnlyList<object> all = RemoteNodes.Grouped();
         int heading = -1;
         int headings = 0;
         foreach (object item in all)
         {
-            if (item is NodeGroup group)
+            if (item is NodeGroup { Minor: true } plain)
+            {
+                if (plain.Title != RemoteNodes.PlainHttpTitle || plain.First)
+                {
+                    failed.Add("the plain http heading is not the one that is meant");
+                }
+            }
+            else if (item is NodeGroup group)
             {
                 headings++;
                 if (group.First != (headings == 1))
@@ -56,7 +64,7 @@ internal static partial class Program
             try
             {
                 var offered = vm.NodePresets.OfType<RemoteNode>().ToList();
-                if (!vm.HasNodePresets || offered.Count == 0 || offered.Any(n => n.NetworkIndex != 1) || vm.NodePresets.OfType<NodeGroup>().Count() != 1)
+                if (!vm.HasNodePresets || offered.Count == 0 || offered.Any(n => n.NetworkIndex != 1) || vm.NodePresets.OfType<NodeGroup>().Count(g => !g.Minor) != 1)
                 {
                     failed.Add($"{theme}: a stagenet wallet is offered {offered.Count} nodes, {offered.Count(n => n.NetworkIndex != 1)} of another network");
                 }
@@ -100,19 +108,19 @@ internal static partial class Program
         {
             AppTheme.Apply(theme);
             var combo = new NodeComboBox { ItemsSource = RemoteNodes.Grouped(), Width = 420, PlaceholderText = "Or choose a public node…" };
-            var window = new Window { Content = new Border { Padding = new Avalonia.Thickness(30, 30, 30, 360), Child = combo }, Width = 520, Height = 520 };
+            var window = new Window { Content = new Border { Padding = new Avalonia.Thickness(30, 30, 30, 700), Child = combo }, Width = 520, Height = 820 };
             window.Show();
             Settle();
             try
             {
                 combo.Focus();
                 var seen = new List<string>();
-                for (int i = 0; i < 12; i++)
+                for (int i = 0; i < RemoteNodes.All.Count + 6; i++)
                 {
                     Tap(window, PhysicalKey.ArrowDown);
                     if (combo.SelectedItem is RemoteNode n)
                     {
-                        seen.Add(n.Name);
+                        seen.Add(n.Url);
                     }
                     else if (combo.SelectedItem is not null)
                     {
@@ -125,7 +133,7 @@ internal static partial class Program
                     failed.Add($"{theme}: the arrow keys reached {seen.Distinct().Count()} of {RemoteNodes.All.Count} nodes");
                 }
 
-                for (int i = 0; i < 12; i++)
+                for (int i = 0; i < RemoteNodes.All.Count + 6; i++)
                 {
                     Tap(window, PhysicalKey.ArrowUp);
                     if (combo.SelectedItem is not RemoteNode)
@@ -148,7 +156,7 @@ internal static partial class Program
                     }
                 }
 
-                if (headingRows.Count != 3 || headingRows.Any(r => r.IsEnabled || r.Focusable))
+                if (headingRows.Count != RemoteNodes.Grouped().OfType<NodeGroup>().Count() || headingRows.Any(r => r.IsEnabled || r.Focusable))
                 {
                     failed.Add($"{theme}: {headingRows.Count} heading rows, {headingRows.Count(r => r.IsEnabled)} enabled");
                 }

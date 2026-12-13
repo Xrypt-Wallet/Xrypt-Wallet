@@ -104,6 +104,21 @@ made by an expired key, the old ones included, and the plan job refuses a draft.
 that revoked key with the next release notes. Then make a new key, install it with `tools/set-release-key.sh` (which
 refuses a revoked key), and say so in the next release notes and in README.md.
 
+## Before a release: the public node list
+
+`src/Xrypt.App/RemoteNodes.cs` bundles public nodes. Each entry records in `Source` where its address was confirmed and
+the date. Before every release, check each entry again and update the date:
+
+- It still answers `get_info` on its network by its own transport: `http://` and `https://` with `curl`, an `.onion`
+  node through Tor (`curl --socks5-hostname 127.0.0.1:9050`). `https://` entries must still show a certificate a public
+  authority vouches for.
+- The address is still the one its operator publishes on the page or repository named in `Source` (open the page, do not
+  rely on memory), and an `.onion` entry is still listed there by the operator.
+- Remove an entry that fails, and any whose operator no longer lists it. An entry is added only from such a source, never
+  from a search result or a third-party list.
+- The screen checks `CheckNodePresets` and `CheckNodePicker` keep the order (`.onion`, `https://`, then plain http) and
+  the transport of each entry honest.
+
 ## Maturity
 
 A packaged `.exe` looks finished, but packaging changes nothing about the code's maturity.

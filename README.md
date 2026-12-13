@@ -450,6 +450,14 @@ Tools also offers the following.
   height; both after your password), or remove it from the vault (with your password and its name). The last wallet
   cannot be removed. A removed wallet's money stays on the blockchain, reachable only with its seed.
 
+### How the node connection is protected
+
+The public nodes in the pickers are listed by how they are authenticated: `.onion` nodes first (Tor carries them, and the
+address proves which node answers; offered while the route is Tor or a proxy), then `https://` nodes, then, under *Plain
+http (not authenticated)*, the `http://` ones. A Tor exit relay or your network can read and change what a plain `http://`
+node sends, so choosing or typing one shows a closable note saying so. A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in
+Tor and its `https://` node otherwise.
+
 ### Pin a node's certificate
 
 The traffic to an `https://` node is encrypted, but only a certificate check proves who answers. The first time a
@@ -875,7 +883,6 @@ and, for privacy, not the view key either.
 
 - Faster unlocks for old wallets without Remember sync progress (moving the stored restore height past spent history)
 - Reproducible builds
-- Verified `.onion` node presets
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
 - Enhanced Security on Linux and macOS

@@ -462,6 +462,11 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   (`IsPin`, `Of(certificate)`), `TryParse(text)` for a typed or pasted fingerprint (any case, with or without colons
   or white space, after an optional `...=` label), `CanPin(address)` for an `https://` node that is not an `.onion` or
   `.i2p` name, and `Grouped(pin)` for display.
+- `NodeProtections.Of(address, storedPin, skipped, readThisSession)` names how the connection to a node is protected, as a
+  `NodeProtection`: `HttpsPinned` (a stored pin), `HttpsNotChecked` (the user chose not to check), `HttpsReadThisSession`
+  (the certificate read at the start), `HttpPlain`, `Onion`, `I2p` (a name that authenticates the node), `Local` (a node on
+  this computer), or `None` for an invalid address and for an `https://` node nothing has decided yet. A pin wins over a
+  skip, and a skip over a read. `IsPlainHttp(address)` is true for an `http://` node on another computer.
 - `LoopbackListeners.HeldByAnotherAccount(port)` is true when a program of another account on this computer listens on
   that loopback port (IPv4 or IPv6, a loopback address or all addresses). It is also true when the owner of a listener
   on the port cannot be read on two reads in a row (macOS, for one). It is false when nobody does or when only this

@@ -17,7 +17,7 @@ internal static partial class Program
 {
     private const string NodeLocal = "http://127.0.0.1:38081"; // the user's own node: never left by itself
     private const string NodeStart = "http://start.example.org:38081"; // a typed stagenet node on another computer
-    private const string NodeRino = "http://stagenet.community.rino.io:38081"; // stagenet presets
+    private const string NodeSeth = "http://node.sethforprivacy.com:38089"; // stagenet presets
     private const string NodeDevs = "http://node.monerodevs.org:38089";
     private const string NodeTyped = "http://stagenet.example.org:38081";
     private const string NodeTyped2 = "http://other.example.net:38081";
@@ -94,15 +94,15 @@ internal static partial class Program
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, _, _) = NodeWallet();
         vm.OpenManageCommand.Execute(null);
-        nodes[NodeRino] = () => Answer("stagenet");
+        nodes[NodeSeth] = () => Answer("stagenet");
         nodes[NodeTyped] = () => Answer("stagenet");
         nodes[NodeTyped2] = () => Answer("mainnet"); // a typed node that reports another network
         nodes[NodeDevs] = () => Answer("stagenet");
 
         // From the picker a node is tested and added at the end, and the box returns to the node of the wallet.
-        vm.SelectedNodePreset = RemoteNodes.All.First(n => n.Url == NodeRino);
+        vm.SelectedNodePreset = RemoteNodes.All.First(n => n.Url == NodeSeth);
         Run(vm.AddBackupNodeCommand.ExecuteAsync(null));
-        bool picked = secrets.BackupNodes.SequenceEqual([NodeRino]) && !vm.ManageNoticeIsError && vm.NodeAddress == NodeStart
+        bool picked = secrets.BackupNodes.SequenceEqual([NodeSeth]) && !vm.ManageNoticeIsError && vm.NodeAddress == NodeStart
                       && vm.BackupNodes.Count == 1 && vm.ManageNotice.StartsWith("Added as backup 1", StringComparison.Ordinal);
 
         // A typed node whose test fails is not added.
@@ -122,7 +122,7 @@ internal static partial class Program
         vm.NodeAddress = NodeStart + "/";
         Run(vm.AddBackupNodeCommand.ExecuteAsync(null));
         bool ownRefused = secrets.BackupNodes.Count == 1 && vm.ManageNoticeIsError;
-        vm.NodeAddress = NodeRino.ToUpperInvariant();
+        vm.NodeAddress = NodeSeth.ToUpperInvariant();
         Run(vm.AddBackupNodeCommand.ExecuteAsync(null));
         bool twiceRefused = secrets.BackupNodes.Count == 1 && vm.ManageNoticeIsError;
 
@@ -155,11 +155,11 @@ internal static partial class Program
                           && !vm.BackupNodes[0].CanMoveUp && !vm.BackupNodes[^1].CanMoveDown;
 
         Run(vm.MoveBackupNodeUpCommand.ExecuteAsync(vm.BackupNodes[2]));
-        bool movedUp = secrets.BackupNodes.SequenceEqual([NodeRino, NodeDevs, NodeTyped, "http://fourth.example.org:38081"]);
+        bool movedUp = secrets.BackupNodes.SequenceEqual([NodeSeth, NodeDevs, NodeTyped, "http://fourth.example.org:38081"]);
         Run(vm.MoveBackupNodeDownCommand.ExecuteAsync(vm.BackupNodes[0]));
-        bool movedDown = secrets.BackupNodes.SequenceEqual([NodeDevs, NodeRino, NodeTyped, "http://fourth.example.org:38081"]);
+        bool movedDown = secrets.BackupNodes.SequenceEqual([NodeDevs, NodeSeth, NodeTyped, "http://fourth.example.org:38081"]);
         Run(vm.RemoveBackupNodeCommand.ExecuteAsync(vm.BackupNodes[3]));
-        bool removed = secrets.BackupNodes.SequenceEqual([NodeDevs, NodeRino, NodeTyped]) && vm.BackupNodes.Count == 3;
+        bool removed = secrets.BackupNodes.SequenceEqual([NodeDevs, NodeSeth, NodeTyped]) && vm.BackupNodes.Count == 3;
 
         // A stale row, from before the list moved, changes nothing.
         var stale = new BackupNodeRow(1, NodeTyped, false, true);
@@ -167,9 +167,9 @@ internal static partial class Program
         bool staleIgnored = secrets.BackupNodes.Count == 3;
 
         // Use this node on a backup swaps the two, and the list keeps every node.
-        vm.NodeAddress = NodeRino;
+        vm.NodeAddress = NodeSeth;
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
-        bool swapped = secrets.DaemonAddress == NodeRino && secrets.BackupNodes.SequenceEqual([NodeDevs, NodeStart, NodeTyped]);
+        bool swapped = secrets.DaemonAddress == NodeSeth && secrets.BackupNodes.SequenceEqual([NodeDevs, NodeStart, NodeTyped]);
 
         if (!(picked && quietRefused && presetRefused && saidRefused && ownRefused && twiceRefused && reviewRefused && capped && rowsFollow
               && movedUp && movedDown && removed && staleIgnored && swapped))
@@ -185,16 +185,16 @@ internal static partial class Program
     {
         // The first backup does not answer and the second does, so after a minute of silence the wallet moves live to the second.
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-            NodeWallet(NodeRino, NodeDevs);
+            NodeWallet(NodeSeth, NodeDevs);
         nodes[NodeDevs] = () => Answer("stagenet");
         NodeGoesQuiet(vm, advance, 2);
         bool waited = switched.Count == 0 && secrets.DaemonAddress == NodeStart && vm.NodeSwitchNotice.Length == 0;
         NodeGoesQuiet(vm, advance, 1);
         bool moved = switched.SequenceEqual([NodeDevs]) && secrets.DaemonAddress == NodeDevs
-                     && secrets.BackupNodes.SequenceEqual([NodeStart, NodeRino]) // in rotation, the node left behind goes after the others
+                     && secrets.BackupNodes.SequenceEqual([NodeStart, NodeSeth]) // in rotation, the node left behind goes after the others
                      && vm.NodeSwitchNotice.Contains(NodeDevs, StringComparison.Ordinal) && !vm.FailoverDue;
 
-        // The new node answers and nothing more happens; when it goes quiet too, the next in turn follows (the first node, then Rino).
+        // The new node answers and nothing more happens; when it goes quiet too, the next in turn follows (the first node, then SethForPrivacy).
         nodes[NodeDevs] = () => Answer("stagenet");
         vm.RefreshForCheck = vm.AskNodeAsync;
         vm.DaemonHeight = 0;
@@ -205,19 +205,19 @@ internal static partial class Program
         nodes[NodeStart] = () => Answer("stagenet");
         NodeGoesQuiet(vm, advance, 3);
         bool round = switched.SequenceEqual([NodeDevs, NodeStart]) && secrets.DaemonAddress == NodeStart
-                     && secrets.BackupNodes.SequenceEqual([NodeRino, NodeDevs]);
+                     && secrets.BackupNodes.SequenceEqual([NodeSeth, NodeDevs]);
 
         // While Tor is not connected the node is neither asked nor blamed, however long that lasts.
         (WalletViewModel torVm, WalletCredentials torSecrets, Dictionary<string, Func<DaemonProbe>> torNodes, List<string> torSwitched, Func<long> torAdvance) =
-            NodeWallet(NodeRino);
-        torNodes[NodeRino] = () => Answer("stagenet");
+            NodeWallet(NodeSeth);
+        torNodes[NodeSeth] = () => Answer("stagenet");
         torVm.ShowRouteForPreview("Tor", torUp: false);
         NodeGoesQuiet(torVm, torAdvance, 5);
         bool torDownIgnored = torSwitched.Count == 0 && torSecrets.DaemonAddress == NodeStart && !torVm.FailoverDue;
 
         // When no backup answers, the wallet keeps its node, says so and rests before asking again.
         (WalletViewModel lone, WalletCredentials loneSecrets, Dictionary<string, Func<DaemonProbe>> loneNodes, List<string> loneSwitched, Func<long> loneAdvance) =
-            NodeWallet(NodeRino, NodeTyped);
+            NodeWallet(NodeSeth, NodeTyped);
         int asked = 0; // counts the backups asked; the node of the wallet is asked on every turn
         lone.ProbeNodeForCheck = (address, _) =>
         {
@@ -227,7 +227,7 @@ internal static partial class Program
         };
         NodeGoesQuiet(lone, loneAdvance, 3);
         int askedOnce = asked;
-        bool kept = loneSwitched.Count == 0 && loneSecrets.DaemonAddress == NodeStart && loneSecrets.BackupNodes.SequenceEqual([NodeRino, NodeTyped])
+        bool kept = loneSwitched.Count == 0 && loneSecrets.DaemonAddress == NodeStart && loneSecrets.BackupNodes.SequenceEqual([NodeSeth, NodeTyped])
                     && lone.NodeSwitchNotice.Contains("no backup node answered", StringComparison.Ordinal);
         NodeGoesQuiet(lone, loneAdvance, 3); // a minute and a half later it is still resting
         bool rested = asked == askedOnce && !lone.FailoverDue;
@@ -253,8 +253,8 @@ internal static partial class Program
         var held = new List<string>();
         foreach (string what in new[] { "confirm", "send", "relay", "starts while asking" })
         {
-            (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) = NodeWallet(NodeRino);
-            nodes[NodeRino] = what == "starts while asking"
+            (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) = NodeWallet(NodeSeth);
+            nodes[NodeSeth] = what == "starts while asking"
                 ? () =>
                 {
                     vm.Sending = true; // a payment is built while the backup is being asked
@@ -274,7 +274,7 @@ internal static partial class Program
                 Run(vm.FailOverAsync()); // the same when called directly
             }
 
-            if (switched.Count > 0 || secrets.DaemonAddress != NodeStart || !secrets.BackupNodes.SequenceEqual([NodeRino]))
+            if (switched.Count > 0 || secrets.DaemonAddress != NodeStart || !secrets.BackupNodes.SequenceEqual([NodeSeth]))
             {
                 held.Add(what);
             }
@@ -289,9 +289,9 @@ internal static partial class Program
 
         // With unread settings, a backup on another computer is not asked.
         (WalletViewModel review, WalletCredentials reviewSecrets, Dictionary<string, Func<DaemonProbe>> reviewNodes, List<string> reviewSwitched, Func<long> reviewAdvance) =
-            NodeWallet(NodeRino);
+            NodeWallet(NodeSeth);
         int asked = 0;
-        reviewNodes[NodeRino] = () =>
+        reviewNodes[NodeSeth] = () =>
         {
             asked++;
             return Answer("stagenet");
@@ -326,9 +326,9 @@ internal static partial class Program
         static Task<DaemonProbe> TimedOut() => Task.FromException<DaemonProbe>(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
 
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-            NodeWallet(NodeRino, NodeDevs);
+            NodeWallet(NodeSeth, NodeDevs);
         nodes[NodeDevs] = () => Answer("stagenet");
-        vm.ProbeNodeForCheck = (address, _) => address == NodeRino ? TimedOut()
+        vm.ProbeNodeForCheck = (address, _) => address == NodeSeth ? TimedOut()
             : nodes.TryGetValue(address, out Func<DaemonProbe>? answer) ? Task.FromResult(answer())
             : Task.FromException<DaemonProbe>(new InvalidOperationException("Could not reach the node."));
         NodeGoesQuiet(vm, advance, 3);
@@ -351,9 +351,9 @@ internal static partial class Program
     private static void CheckFailedMoves(List<string> failed)
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-            NodeWallet(NodeRino);
+            NodeWallet(NodeSeth);
         int asked = 0;
-        nodes[NodeRino] = () =>
+        nodes[NodeSeth] = () =>
         {
             asked++;
             return Answer("stagenet");
@@ -361,24 +361,24 @@ internal static partial class Program
         vm.SaveForCheck = () => Task.FromResult<string?>("The vault is full.");
         NodeGoesQuiet(vm, advance, 3);
         int askedOnce = asked;
-        bool untouched = switched.Count == 0 && secrets.DaemonAddress == NodeStart && secrets.BackupNodes.SequenceEqual([NodeRino])
+        bool untouched = switched.Count == 0 && secrets.DaemonAddress == NodeStart && secrets.BackupNodes.SequenceEqual([NodeSeth])
                          && vm.NodeSwitchNotice.Contains("could not be saved", StringComparison.Ordinal) && !vm.FailoverDue;
         NodeGoesQuiet(vm, advance, 4); // two minutes later it still rests and the backup is not asked again
         bool rested = asked == askedOnce && switched.Count == 0;
 
         (WalletViewModel refuse, WalletCredentials refuseSecrets, Dictionary<string, Func<DaemonProbe>> refuseNodes, _, Func<long> refuseAdvance) =
-            NodeWallet(NodeRino, NodeDevs);
-        refuseNodes[NodeRino] = () => Answer("stagenet");
+            NodeWallet(NodeSeth, NodeDevs);
+        refuseNodes[NodeSeth] = () => Answer("stagenet");
         refuseNodes[NodeDevs] = () => Answer("stagenet");
         var tried = new List<string>();
         refuse.SetDaemonForCheck = address =>
         {
             tried.Add(address);
-            return address == NodeRino ? Task.FromException(new InvalidOperationException("set_daemon refused")) : Task.CompletedTask;
+            return address == NodeSeth ? Task.FromException(new InvalidOperationException("set_daemon refused")) : Task.CompletedTask;
         };
         NodeGoesQuiet(refuse, refuseAdvance, 3);
-        bool next = tried.SequenceEqual([NodeRino, NodeDevs]) && refuseSecrets.DaemonAddress == NodeDevs
-                    && refuseSecrets.BackupNodes.SequenceEqual([NodeStart, NodeRino]);
+        bool next = tried.SequenceEqual([NodeSeth, NodeDevs]) && refuseSecrets.DaemonAddress == NodeDevs
+                    && refuseSecrets.BackupNodes.SequenceEqual([NodeStart, NodeSeth]);
 
         if (!untouched || !rested || !next)
         {
@@ -392,7 +392,7 @@ internal static partial class Program
     private static void CheckRestartAskedAgain(List<string> failed)
     {
         // Use this node toward a node of another chain, which needs a restart, while a payment opens for review during the save.
-        (WalletViewModel vm, WalletCredentials secrets, _, _, _) = NodeWallet(NodeRino);
+        (WalletViewModel vm, WalletCredentials secrets, _, _, _) = NodeWallet(NodeSeth);
         int restarts = 0;
         vm.RestartForCheck = () =>
         {
@@ -406,14 +406,14 @@ internal static partial class Program
             return Task.FromResult<string?>(null);
         };
         vm.OpenManageCommand.Execute(null);
-        vm.NodeAddress = NodeRino;
+        vm.NodeAddress = NodeSeth;
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
-        bool handHeld = restarts == 0 && secrets.DaemonAddress == NodeStart && secrets.BackupNodes.SequenceEqual([NodeRino]) && vm.ManageNoticeIsError;
+        bool handHeld = restarts == 0 && secrets.DaemonAddress == NodeStart && secrets.BackupNodes.SequenceEqual([NodeSeth]) && vm.ManageNoticeIsError;
         vm.ShowSendConfirm = false;
 
         // The move to a backup, when the node answers again while the move is being saved.
-        (WalletViewModel auto, WalletCredentials autoSecrets, Dictionary<string, Func<DaemonProbe>> autoNodes, _, Func<long> advance) = NodeWallet(NodeRino);
-        autoNodes[NodeRino] = () => Answer("stagenet");
+        (WalletViewModel auto, WalletCredentials autoSecrets, Dictionary<string, Func<DaemonProbe>> autoNodes, _, Func<long> advance) = NodeWallet(NodeSeth);
+        autoNodes[NodeSeth] = () => Answer("stagenet");
         int autoRestarts = 0;
         auto.RestartForCheck = () =>
         {
@@ -423,7 +423,7 @@ internal static partial class Program
         auto.ProbeTestChain = (_, _, _) => Task.FromResult(LocalTestChain.Yes);
         auto.SaveForCheck = () =>
         {
-            if (autoSecrets.DaemonAddress == NodeRino)
+            if (autoSecrets.DaemonAddress == NodeSeth)
             {
                 auto.NoteNodeAnswered(); // the node is back, so the move is no longer wanted
             }
@@ -431,7 +431,7 @@ internal static partial class Program
             return Task.FromResult<string?>(null);
         };
         NodeGoesQuiet(auto, advance, 3);
-        bool autoHeld = autoRestarts == 0 && autoSecrets.DaemonAddress == NodeStart && autoSecrets.BackupNodes.SequenceEqual([NodeRino]);
+        bool autoHeld = autoRestarts == 0 && autoSecrets.DaemonAddress == NodeStart && autoSecrets.BackupNodes.SequenceEqual([NodeSeth]);
 
         if (!handHeld || !autoHeld)
         {
@@ -444,9 +444,9 @@ internal static partial class Program
     private static void CheckBehindBackupsPassedOver(List<string> failed)
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-            NodeWallet(NodeRino, NodeDevs, NodeTyped);
+            NodeWallet(NodeSeth, NodeDevs, NodeTyped);
         vm.Height = 3_000_000;
-        nodes[NodeRino] = () => new DaemonProbe(1_200_000, 3_000_000, false, true) { NetType = "stagenet" }; // still syncing
+        nodes[NodeSeth] = () => new DaemonProbe(1_200_000, 3_000_000, false, true) { NetType = "stagenet" }; // still syncing
         nodes[NodeDevs] = () => new DaemonProbe(2_990_000, 0, false, false) { NetType = "stagenet" }; // reports nothing and is far behind
         nodes[NodeTyped] = () => new DaemonProbe(2_999_995, 0, false, false) { NetType = "stagenet" }; // a few blocks behind, which is acceptable
         NodeGoesQuiet(vm, advance, 3);
@@ -464,12 +464,12 @@ internal static partial class Program
         foreach (string own in new[] { NodeLocal, "http://localhost:38081", "http://[::1]:38081" })
         {
             (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-                NodeWalletOn(own, NodeRino);
-            nodes[NodeRino] = () => Answer("stagenet");
+                NodeWalletOn(own, NodeSeth);
+            nodes[NodeSeth] = () => Answer("stagenet");
             int said = 0;
             vm.PropertyChanged += (_, e) => said += e.PropertyName == nameof(WalletViewModel.NodeSwitchNotice) && vm.NodeSwitchNotice.Length > 0 ? 1 : 0;
             NodeGoesQuiet(vm, advance, 3);
-            bool stayed = switched.Count == 0 && secrets.DaemonAddress == own && secrets.BackupNodes.SequenceEqual([NodeRino]);
+            bool stayed = switched.Count == 0 && secrets.DaemonAddress == own && secrets.BackupNodes.SequenceEqual([NodeSeth]);
             bool named = vm.NodeSwitchNotice.StartsWith("Your own node is not answering", StringComparison.Ordinal)
                          && vm.NodeSwitchNotice.Contains(own, StringComparison.Ordinal);
             int saidOnce = said;
@@ -496,8 +496,8 @@ internal static partial class Program
     private static void CheckNodeJitter(List<string> failed)
     {
         // With a long draw of 75 s there is no move after 62 s and a move after 93 s.
-        (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) = NodeWallet(NodeRino);
-        nodes[NodeRino] = () => Answer("stagenet");
+        (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) = NodeWallet(NodeSeth);
+        nodes[NodeSeth] = () => Answer("stagenet");
         var asked = new List<int>();
         vm.NodeJitter = ms =>
         {
@@ -507,7 +507,7 @@ internal static partial class Program
         NodeGoesQuiet(vm, advance, 3);
         bool waitedLonger = switched.Count == 0;
         NodeGoesQuiet(vm, advance, 1);
-        bool movedLater = switched.SequenceEqual([NodeRino]) && secrets.DaemonAddress == NodeRino;
+        bool movedLater = switched.SequenceEqual([NodeSeth]) && secrets.DaemonAddress == NodeSeth;
 
         // The rest after no backup answered is drawn as well.
         (WalletViewModel lone, _, _, _, Func<long> loneAdvance) = NodeWallet(NodeTyped);
@@ -539,13 +539,13 @@ internal static partial class Program
         foreach (string how in new[] { "route goes down", "Tor not ready" })
         {
             (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-                NodeWallet(NodeRino, NodeDevs);
+                NodeWallet(NodeSeth, NodeDevs);
             vm.ShowRouteForPreview("Tor", torUp: true);
             nodes[NodeDevs] = () => Answer("stagenet");
             int devsAsked = 0;
             vm.ProbeNodeForCheck = (address, _) =>
             {
-                if (address == NodeRino)
+                if (address == NodeSeth)
                 {
                     if (how == "route goes down")
                     {
@@ -580,19 +580,19 @@ internal static partial class Program
     private static void CheckHandPickedNodeStartsAfresh(List<string> failed)
     {
         (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) =
-            NodeWallet(NodeRino);
-        NodeGoesQuiet(vm, advance, 3); // a minute and a half of silence with Rino silent too, so it rests
+            NodeWallet(NodeSeth);
+        NodeGoesQuiet(vm, advance, 3); // a minute and a half of silence with SethForPrivacy silent too, so it rests
         bool restedBefore = !vm.FailoverDue && vm.NodeSwitchNotice.Length > 0;
 
         vm.OpenManageCommand.Execute(null);
         vm.NodeAddress = NodeTyped; // chosen by hand, a node outside the backups
         Run(vm.ApplyNodeCommand.ExecuteAsync(null));
         bool picked = secrets.DaemonAddress == NodeTyped && vm.NodeSwitchNotice.Length == 0;
-        nodes[NodeRino] = () => Answer("stagenet");
+        nodes[NodeSeth] = () => Answer("stagenet");
         NodeGoesQuiet(vm, advance, 1); // the new node misses a single check
         bool notAtOnce = switched.SequenceEqual([NodeTyped]) && !vm.FailoverDue;
         NodeGoesQuiet(vm, advance, 2); // after a minute of its own silence it moves, with no rest carried over
-        bool movedOnItsOwnWindow = switched.SequenceEqual([NodeTyped, NodeRino]) && secrets.DaemonAddress == NodeRino;
+        bool movedOnItsOwnWindow = switched.SequenceEqual([NodeTyped, NodeSeth]) && secrets.DaemonAddress == NodeSeth;
         if (!(restedBefore && picked && notAtOnce && movedOnItsOwnWindow))
         {
             failed.Add($"hand-picked node: rested before={restedBefore}, picked and the old notice gone={picked}, not moved on at once={notAtOnce}, " +
@@ -604,7 +604,7 @@ internal static partial class Program
     /// error, because the row buttons reach the wallet through a null-safe path while the data context of the sheet goes.</summary>
     private static void CheckSettingsRoundTripWithBackups(List<string> failed)
     {
-        (WalletViewModel vm, _, _, _, _) = NodeWallet(NodeRino, NodeDevs);
+        (WalletViewModel vm, _, _, _, _) = NodeWallet(NodeSeth, NodeDevs);
         vm.OpenManageCommand.Execute(null);
         var shell = new MainWindowViewModel(vm);
         var window = new MainWindow { DataContext = shell, Width = 1080, Height = 760 };
@@ -708,7 +708,7 @@ internal static partial class Program
                 AppTheme.Apply(theme);
                 string name = theme.ToLowerInvariant();
                 (WalletViewModel vm, _, Dictionary<string, Func<DaemonProbe>> nodes, _, Func<long> advance) =
-                    NodeWallet(NodeRino, NodeDevs, NodeTyped, "http://fourth.example.org:38081");
+                    NodeWallet(NodeSeth, NodeDevs, NodeTyped, "http://fourth.example.org:38081");
                 vm.OpenManageCommand.Execute(null);
                 Window window = ShowWallet(vm);
                 try
@@ -726,7 +726,7 @@ internal static partial class Program
 
                     // The node goes quiet and the wallet moves on, so the notice shows, closes and shows again for the next move.
                     vm.CloseManageCommand.Execute(null);
-                    nodes[NodeRino] = () => Answer("stagenet");
+                    nodes[NodeSeth] = () => Answer("stagenet");
                     NodeGoesQuiet(vm, advance, 3);
                     Settle();
                     Border notice = Find<Border>(window, "Wallet.NodeSwitched");
@@ -740,7 +740,7 @@ internal static partial class Program
 
                     Settle();
                     bool closed = !notice.IsVisible;
-                    nodes.Remove(NodeRino);
+                    nodes.Remove(NodeSeth);
                     nodes[NodeDevs] = () => Answer("stagenet");
                     NodeGoesQuiet(vm, advance, 3);
                     Settle();

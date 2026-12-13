@@ -46,7 +46,7 @@ public sealed partial class WalletViewModel
         NodeAddress = _secrets.DaemonAddress;
         ResetCertificateLine(); // also when the field already held this address
         SelectedNodePreset = null;
-        NodePresets = IsLocalTestChain ? Array.Empty<object>() : RemoteNodes.Grouped((int)_secrets.Network);
+        NodePresets = IsLocalTestChain ? Array.Empty<object>() : RemoteNodes.Grouped((int)_secrets.Network, RemoteNodes.OnionListedFor(AppServices.Instance.DescribeRoute(null)));
         RebuildBackupRows();
         AccountRenameText = SelectedAccount?.Label ?? string.Empty;
         ShowManage = true;
@@ -106,7 +106,8 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _nodeAddress = string.Empty;
 
     /// <summary>Gets the public nodes for the network of this wallet only (a node on another network cannot serve
-    /// it), under one heading, or none for a wallet on the user's own local test chain.</summary>
+    /// it), under one heading, or none for a wallet on the user's own local test chain. The .onion nodes are listed only
+    /// while the route is Tor or a proxy.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNodePresets))]
     private IReadOnlyList<object> _nodePresets = Array.Empty<object>();

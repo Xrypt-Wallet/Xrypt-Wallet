@@ -84,7 +84,11 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
     private CancellationTokenSource? _chainProbe;
 
-    partial void OnDaemonAddressChanged(string value) => _ = ProbeTestChainAsync(value);
+    partial void OnDaemonAddressChanged(string value)
+    {
+        ShowPlainHttpNote = NodeProtections.IsPlainHttp(value.Trim());
+        _ = ProbeTestChainAsync(value);
+    }
 
     /// <summary>Asks the node which chain it runs, debounced while the address is being
     /// typed.</summary>
@@ -119,8 +123,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
     /// <summary>Gets the public node list (the same list as in Settings); picking one fills node and
     /// network.</summary>
-    public IReadOnlyList<object> PresetNodes { get; } = RemoteNodes.Grouped();
+    [ObservableProperty] private IReadOnlyList<object> _presetNodes = RemoteNodes.Grouped();
     [ObservableProperty] private RemoteNode? _selectedPreset;
+
+    /// <summary>Gets whether the node field holds a plain http:// node on another computer, which gets the closable note
+    /// under it.</summary>
+    [ObservableProperty] private bool _showPlainHttpNote;
 
     partial void OnSelectedPresetChanged(RemoteNode? value)
     {
@@ -140,7 +148,16 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     {
         string port = value switch { 1 => "38081", 2 => "28081", _ => "18081" };
         string current = (DaemonAddress ?? string.Empty).Trim();
-        if (current is "http://127.0.0.1:18081" or "http://127.0.0.1:38081" or "http://127.0.0.1:28081"
+        if (value == 0 && ProtectedDefault(current) is { } offered)
+        {
+            DaemonAddress = _autoNode = offered.Url;
+        }
+        else if (value != 0 && _autoNode is not null && string.Equals(current, _autoNode, StringComparison.Ordinal))
+        {
+            _autoNode = null;
+            DaemonAddress = $"http://127.0.0.1:{port}"; // leaving mainnet: the node offered for it is no node for this network
+        }
+        else if (current is "http://127.0.0.1:18081" or "http://127.0.0.1:38081" or "http://127.0.0.1:28081"
                     or "http://localhost:18081" or "http://localhost:38081" or "http://localhost:28081"
                     or "")
         {
@@ -409,8 +426,36 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         string daemon = AppServices.Instance.DefaultDaemonAddress;
         _networkIndex = AppServices.Instance.DefaultNetworkIndex;
         _daemonAddress = string.IsNullOrWhiteSpace(daemon) ? DefaultLocalDaemon(_networkIndex) : daemon;
+        if (_networkIndex == 0 && ProtectedDefault(_daemonAddress) is { } offered)
+        {
+            _daemonAddress = _autoNode = offered.Url; // a mainnet wallet starts on a node that authenticates itself
+        }
+
+        _presetNodes = RemoteNodes.Grouped(withOnion: Route.RouteMode != 0);
+        _showPlainHttpNote = NodeProtections.IsPlainHttp(_daemonAddress);
+        Route.Changed += OnRouteChanged;
         _ = ProbeTestChainAsync(_daemonAddress);
         MainPassword.Changed += OnMainPasswordChanged;
+    }
+
+    /// <summary>The node this screen put in the field for a mainnet wallet, so it can follow the route and go back when the
+    /// network changes; null when it did not (a node the user typed or picked is never touched).</summary>
+    private string? _autoNode;
+
+    /// <summary>Returns the protected public node a new mainnet wallet is offered in place of the stock address on this
+    /// computer: on the built-in Tor its .onion node, otherwise its https:// node. Null when the field holds a node the user
+    /// chose, or the default node in Settings was changed.</summary>
+    private RemoteNode? ProtectedDefault(string field) =>
+        RemoteNodes.IsStockField(field, AppServices.Instance.Settings.DefaultDaemonAddress) ? RemoteNodes.DefaultFor(0, builtInTor: Route.RouteMode == 1) : null;
+
+    private void OnRouteChanged()
+    {
+        PresetNodes = RemoteNodes.Grouped(withOnion: Route.RouteMode != 0);
+        if (_autoNode is not null && string.Equals((DaemonAddress ?? string.Empty).Trim(), _autoNode, StringComparison.Ordinal)
+            && RemoteNodes.DefaultFor(0, builtInTor: Route.RouteMode == 1) is { } node)
+        {
+            DaemonAddress = _autoNode = node.Url; // the offered node follows the route
+        }
     }
 
     private MoneroNetwork Network => NetworkIndex switch

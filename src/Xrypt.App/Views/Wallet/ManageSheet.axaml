@@ -80,6 +80,13 @@
                             <c:NodeComboBox x:CompileBindings="False" HorizontalAlignment="Stretch" IsVisible="{Binding HasNodePresets}"
                                             AutomationProperties.AutomationId="Manage.PresetNodes" AutomationProperties.Name="Public nodes"
                                             ItemsSource="{Binding NodePresets}" SelectedItem="{Binding SelectedNodePreset}" PlaceholderText="Or choose a public node…"/>
+                            <Border conv:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Manage.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                                    <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.PlainHttpNote.Text"
+                                               Text="{x:Static vm:NodeProtectionView.PlainHttpNote}"/>
+                                </Grid>
+                            </Border>
                             <!-- The certificate of an https:// node in the field: not pinned yet, not checked, read, pinned, or changed since it was pinned or read -->
                             <Border Classes="inset" Padding="14,10" IsVisible="{Binding ShowCertificateLine}" AutomationProperties.AutomationId="Manage.Cert">
                                 <StackPanel Spacing="8">
