@@ -80,6 +80,13 @@
                             <c:NodeComboBox x:CompileBindings="False" HorizontalAlignment="Stretch" IsVisible="{Binding HasNodePresets}"
                                             AutomationProperties.AutomationId="Manage.PresetNodes" AutomationProperties.Name="Public nodes"
                                             ItemsSource="{Binding NodePresets}" SelectedItem="{Binding SelectedNodePreset}" PlaceholderText="Or choose a public node…"/>
+                            <!-- How the connection to the address in the field is protected: the words of the pill beside the route -->
+                            <StackPanel Orientation="Horizontal" IsVisible="{Binding FieldProtection.Visible}">
+                                <Border Classes="pill" Classes.success="{Binding FieldProtection.Good}" Classes.info="{Binding FieldProtection.Info}" Classes.warning="{Binding FieldProtection.Warns}"
+                                        AutomationProperties.AutomationId="Manage.Protection" ToolTip.Tip="{Binding FieldProtection.Explanation}">
+                                    <TextBlock AutomationProperties.AutomationId="Manage.Protection.Text" Text="{Binding FieldProtection.Text}"/>
+                                </Border>
+                            </StackPanel>
                             <Border conv:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Manage.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
                                 <Grid ColumnDefinitions="Auto,*">
                                     <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>

@@ -1059,6 +1059,14 @@ A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in To
 when its node field still holds the address the program put there and the default node in Settings was never changed.
 A wallet saved with a node that is no longer a preset keeps it as an ordinary address.
 
+The wallet header shows, beside the route, how the connection to the node of that wallet is protected: `HTTPS · PINNED`
+(the stored pin, which the backend runs under), `HTTPS · READ THIS SESSION` (not pinned; this session accepts only the
+certificate the node showed at the start), `HTTPS · NOT CHECKED` (you chose to use it without checking), `HTTP · PLAIN`,
+`ONION` (or `I2P`) and `LOCAL`; `HTTPS · NOT CHECKED` and `HTTP · PLAIN` use the warning color. An
+`https://` node whose certificate has not been read or decided yet shows nothing, and nothing is connected to it before
+it is. The pill is worked out from the address and the trust rules below, never from anything the node says, and
+Manage, Name & node shows the same words under the address in its field.
+
 For an `https://` address the program starts
 monero-wallet-rpc with `--daemon-ssl enabled` (and restarts it the same way when a wallet's node is switched), so
 the connection must be TLS and never plain HTTP. Without that, wallet-rpc's default would fall back to plain HTTP if

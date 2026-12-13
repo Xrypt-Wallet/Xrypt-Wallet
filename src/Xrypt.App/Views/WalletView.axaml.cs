@@ -63,6 +63,10 @@ public partial class WalletView : UserControl
         BarActions.SizeChanged += (_, _) => FitSwitcher();
         BarBadges.SizeChanged += (_, _) => FitSwitcher();
 
+        // The node-protection pill explains itself in a flyout on the tooltip surface, and its link opens Manage, Name & node.
+        ((Flyout)ProtectionButton.Flyout!).FlyoutPresenterClasses.Add("helpNote");
+        ProtectionManage.Click += (_, _) => ((Flyout)ProtectionButton.Flyout!).Hide();
+
         // Send now holds again whenever it moves in the window while the review shows: a callout above it closed (the
         // second click of a double-click on its X would otherwise land on Send now), a late notice, a resize or a scroll.
         ConfirmSend.LayoutUpdated += (_, _) => NoteSendNowPlace();
@@ -118,9 +122,32 @@ public partial class WalletView : UserControl
         _sendNowPlace = new Point(x, y);
     }
 
+    /// <summary>The width of the word beside the Manage icon (and the space before it), measured while it shows.</summary>
+    private double _manageLabelWidth;
+
+    /// <summary>The room the wallet name needs before the word beside the Manage icon gives way to it.</summary>
+    private const double SwitcherRoom = 210;
+
     private void FitSwitcher()
     {
-        double left = WalletBar.Bounds.Width - BarActions.Bounds.Width - BarActions.Margin.Left - BarBadges.Bounds.Width - 8;
+        double bar = WalletBar.Bounds.Width;
+        double others = BarActions.Bounds.Width + BarActions.Margin.Left + BarBadges.Bounds.Width + 8;
+        bool shown = ManageLabel.IsVisible;
+        if (shown && ManageLabel.Bounds.Width > 0)
+        {
+            _manageLabelWidth = ManageLabel.Bounds.Width + 7;
+        }
+
+        // A narrow bar with many badges (the node pill beside the route) leaves a long wallet name almost nothing, so Manage
+        // keeps its icon and its tooltip and gives up its word until the bar has room again.
+        double withoutLabel = shown ? others - _manageLabelWidth : others;
+        bool hide = _manageLabelWidth > 0 && bar - (withoutLabel + _manageLabelWidth) < SwitcherRoom;
+        if (hide == shown)
+        {
+            ManageLabel.IsVisible = !hide;
+        }
+
+        double left = bar - (hide ? withoutLabel : withoutLabel + _manageLabelWidth);
         Switcher.MaxWidth = Math.Clamp(left, 120, 360);
     }
 

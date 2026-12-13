@@ -113,6 +113,29 @@
             <Setter Property="Background" Value="{DynamicResource SurfaceAlt}"/>
         </Style>
 
+        <!-- The route and node-protection pills are buttons: a press explains them. They draw as the plain pill. -->
+        <Style Selector="Button.pillButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="CornerRadius" Value="999"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.pillButton /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.pillButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.pillButton:pointerover Border.pill">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.pillButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}"/>
+        </Style>
+
         <!-- Initials avatar (contacts): a translucent tint of the contact hue, set in the row (Controls/HueTint.cs) -->
         <Style Selector="Border.avatar">
             <Setter Property="Width" Value="38"/>
@@ -208,7 +231,7 @@
                                 Command="{Binding OpenManageCommand}" ToolTip.Tip="Name, node, accounts, backup (seed and keys), removal">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <c:Icon Data="{StaticResource IconSettings}" Width="16" Height="16"/>
-                                <TextBlock Text="Manage"/>
+                                <TextBlock x:Name="ManageLabel" Text="Manage"/>
                             </StackPanel>
                         </Button>
                         <!-- Accounts: separate balances within one wallet (shown once there are several) -->
@@ -242,6 +265,27 @@
                                 IsVisible="{Binding RouteIsPublic}" ToolTip.Tip="{Binding RouteTip}">
                             <TextBlock Text="{Binding RouteText}"/>
                         </Border>
+                        <!-- How the connection to the node is protected (pinned https, an .onion address, plain http and the rest); a press
+                             explains it and links to Manage, Name & node -->
+                        <Button x:Name="ProtectionButton" Classes="pillButton" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.NodePill"
+                                AutomationProperties.Name="{Binding NodeProtectionNow.Name}" IsVisible="{Binding NodeProtectionNow.Visible}">
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <StackPanel Spacing="10" MaxWidth="380" AutomationProperties.AutomationId="Wallet.NodePill.Flyout">
+                                        <TextBlock Classes="helpDetail" TextWrapping="Wrap" AutomationProperties.AutomationId="Wallet.NodePill.Explanation"
+                                                   Text="{Binding NodeProtectionNow.Explanation}"/>
+                                        <Button x:Name="ProtectionManage" Classes="link" HorizontalAlignment="Left" Command="{Binding OpenManageCommand}"
+                                                AutomationProperties.AutomationId="Wallet.NodePill.Manage" AutomationProperties.Name="Open Manage, Name and node">
+                                            <TextBlock Text="Open Manage, Name &amp; node"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                            <Border Classes="pill" Classes.success="{Binding NodeProtectionNow.Good}" Classes.info="{Binding NodeProtectionNow.Info}"
+                                    Classes.warning="{Binding NodeProtectionNow.Warns}">
+                                <TextBlock AutomationProperties.AutomationId="Wallet.NodePill.Text" Text="{Binding NodeProtectionNow.Text}"/>
+                            </Border>
+                        </Button>
                         <!-- Network badge, so a mainnet wallet with real money is never mistaken for a test one -->
                         <Border Classes="pill info" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.NetworkBadge" IsVisible="{Binding !IsMainnetWallet}">
                             <TextBlock Text="{Binding NetworkLabel}"/>
