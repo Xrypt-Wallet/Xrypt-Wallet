@@ -157,6 +157,11 @@ public sealed class AppServices
         return proxy.Length > 0 ? proxy : null;
     }
 
+    /// <summary>Returns the route of a check for updates, which the user starts by pressing the button: the same as the
+    /// price rates' (built-in Tor once it is connected, never started for it, or the SOCKS proxy), and null for direct
+    /// when the user chose Direct. Throws, sending nothing, while the route is not ready.</summary>
+    internal Task<string?> GetUpdateRouteAsync(CancellationToken ct) => GetRateProxyAsync(ct);
+
     /// <summary>Works like <see cref="GetNetworkProxyAsync"/> for the traffic of an open wallet (its backend
     /// and the app checks of its node). With built-in Tor each wallet gets a SOCKS port of its own, so the
     /// node cannot tell from Tor circuits which wallets belong together. Each opening takes the next port in

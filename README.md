@@ -189,6 +189,7 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Browser link | A Chrome and Firefox extension that pays `monero:` links and addresses from web pages and gets fresh receive addresses through the program. It holds no key, seed or balance, stores nothing, and every payment is confirmed in Xrypt. |
 | Windows installers | A per-user setup program or `.msi` (no administrator rights) with a Start menu entry and an uninstaller. Neither touches the vault in `%APPDATA%`. The zip works as well. |
 | Price rates | Optional, off by default. The balance in USD, CAD, EUR or GBP beside XMR, from a chosen service (CoinGecko, Coinpaprika or Kraken), asked through the Tor or SOCKS route about every 5 minutes while a wallet is open. |
+| Check for updates | A button in Settings, under About, that asks GitHub once which release of this repository is the latest and says whether yours is it. Nothing checks on its own, and nothing is downloaded. |
 | Themes | Settings, Appearance offers the dark theme (the default), a light theme, a Monero theme in black and orange, Dreamland in twilight purple and blue, Regal in white and gold, Sinister in black and gold, or the system's choice of dark or light. It is the same for every password. |
 | No custom cryptography | All key derivation, signing, proofs and address logic is done by the official `monero-wallet-rpc`. |
 
@@ -584,7 +585,8 @@ your own SOCKS proxy, or you install tor by hand.
 <p align="center"><img src="docs/screenshots/settings-tor-bridges.png" width="60%" alt="Settings with Tor connected through the built-in obfs4 bridges" /></p>
 
 The optional price rates (Settings, Network & privacy, off by default) take the same route, and with the Direct
-route nothing is asked.
+route nothing is asked. *Check for updates* (Settings, under About) asks GitHub only when pressed: over Tor or the
+proxy, or directly when you chose Direct.
 
 <p align="center"><img src="docs/screenshots/settings-tor-connecting.png" width="60%" alt="Settings with the built-in Tor connecting" /></p>
 

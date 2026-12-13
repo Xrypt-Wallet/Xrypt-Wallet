@@ -1006,11 +1006,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>Opens the official repository in the default browser. Only the address fixed in the code is ever opened.</summary>
     [RelayCommand]
-    private void OpenOfficialSource()
+    private void OpenOfficialSource() => OpenOfficial(Xrypt.Engine.OfficialSource.RepositoryUrl);
+
+    /// <summary>Opens <paramref name="url"/> in the default browser when it is one of the official addresses fixed in the
+    /// code, and nothing otherwise.</summary>
+    private void OpenOfficial(string url)
     {
         try
         {
-            string url = Xrypt.Engine.OfficialSource.RepositoryUrl;
             if (!Xrypt.Engine.OfficialSource.IsOfficial(url))
             {
                 return;

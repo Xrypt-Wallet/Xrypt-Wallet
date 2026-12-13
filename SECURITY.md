@@ -19,6 +19,7 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 - [Network and Tor](#network-and-tor)
 - [Nodes](#nodes)
 - [Price rates](#price-rates)
+- [Check for updates](#check-for-updates)
 - [Swapped and lookalike addresses](#swapped-and-lookalike-addresses)
 - [Coin control](#coin-control)
 - [Remember sync progress](#remember-sync-progress)
@@ -1145,7 +1146,7 @@ be checked; their first press reads its certificate. For the node a wallet alrea
 that system check (an `https://` `.onion` node, for example) is not taken as silence: the sync line shows no node
 height, and the wallet is not moved to a backup.
 
-Every TLS connection the program makes itself (node checks, *Check certificate*, price rates, the downloads of
+Every TLS connection the program makes itself (node checks, *Check certificate*, price rates, *Check for updates*, the downloads of
 monero-wallet-rpc and Tor) builds the certificate chain only from what the server sends and the certificates on this
 computer, and checks no revocation online. .NET would otherwise download a missing certificate from an address the
 server's certificate names, outside Tor and the proxy, so whoever answered the connection would learn your IP address.
@@ -1218,6 +1219,19 @@ was chosen. It does not learn the wallet, the balance or any address, and the sa
 shown and asked exactly like a real wallet. The figure is an estimate, is shown for Mainnet wallets only, is
 hidden with the balance, and is never used for a payment. A failed request keeps the last good figure with its
 age, and a figure older than an hour is not shown.
+
+## Check for updates
+
+Nothing checks for updates on its own. Each press of *Check for updates* (Settings, under About) sends one `GET`
+over https to a fixed address, `api.github.com/repos/Xrypt-Wallet/Xrypt-Wallet/releases/latest`, and reads only
+the tag of the release it names (`v1.0.9`). The version is compared with this program's and the answer is shown in
+fixed words. Nothing is downloaded, installed or run, and *Release page* opens the official releases address fixed
+in the program, never an address from the answer. The request takes the route of the price rates (the built-in Tor
+once it is connected, or your SOCKS proxy) and, unlike them, goes directly when you chose Direct, because you
+pressed the button. It uses the same client as the node checks (the system proxy is ignored, no redirect is
+followed), is cut off after 30 seconds and 512 KiB, and sends no header beyond a `User-Agent` of `Xrypt` and the
+`Accept` GitHub asks for. GitHub learns the route's exit address (yours on Direct), that a copy of Xrypt asked,
+and when. To check without the program, open the releases page and compare the newest tag with Settings.
 
 ## Swapped and lookalike addresses
 
