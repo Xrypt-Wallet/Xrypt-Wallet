@@ -758,6 +758,11 @@ internal static partial class Program
             $"Shared count refusal: after a wrong one '{afterWrong}', during a wait '{duringWait}', inside a profile still timed={inProfile}");
     }
 
+    /// <summary>A screen that is none of the program's, for moving a shell off the screen it watches.</summary>
+    private sealed class NothingShown : ViewModelBase
+    {
+    }
+
     /// <summary>OH1-10: the first-vault create screen is cleared after the idle lock time, as a lock would clear it: the
     /// new seed and the passwords being chosen go, and the screen stays.</summary>
     private static void CheckIdleClearsTheCreateScreen()
@@ -780,6 +785,12 @@ internal static partial class Program
             Expect(keptAt4 && clearedAt6,
                 "Idle create screen ok: the first-vault create screen keeps its seed until the idle lock time, then clears it as a lock would.",
                 $"Idle create screen: kept before the idle time={keptAt4}, cleared after it={clearedAt6}");
+
+            // The shell's idle watch runs on a timer and also counts wall time, so left on the create screen it would go
+            // on clearing every secret field of this process (SecretText.ClearAll) each idle period, in the checks
+            // that run after this one. Off the create screen, one more turn stops the timer.
+            shell.Current = new NothingShown();
+            shell.CloseIdleLockedSettings();
         }
         finally
         {
