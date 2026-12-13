@@ -74,6 +74,25 @@ internal sealed class UiaDriver : IAppDriver
 
     public async Task ClickAsync(string id)
     {
+        // A button can be found enabled and then held again before the press lands: Send now holds for a moment each time
+        // it moves or the window comes forward (WalletViewModel.SendNowMoved, WindowActivated), which a press that follows
+        // the pointer being placed on it can trigger. The press is tried again once it is enabled again, a few times.
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await ClickOnceAsync(id);
+                return;
+            }
+            catch (InvalidOperationException ex) when (attempt < 4 && ex.InnerException is ElementNotEnabledException)
+            {
+                _log($"    click {id}: it was held again before the press, trying again ({attempt})");
+            }
+        }
+    }
+
+    private async Task ClickOnceAsync(string id)
+    {
         Hit hit = await WaitForHitAsync(id, DefaultWait, enabled: true);
         PointAt(hit);
         string how = Act(id, () =>
