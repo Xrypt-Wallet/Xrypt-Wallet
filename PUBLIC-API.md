@@ -170,7 +170,64 @@ slot. An absent `nodes` reads as the current node alone. `pins` (node address to
 
 - `PasswordStrength.Evaluate(password)` returns `(StrengthLevel, bitsEstimate)`, discounting repeats, sequences,
   keyboard runs and very common passwords. `MinimumAccepted` is the floor the program enforces.
-- `SeedBackupFile.SuggestedName(now)` names a seed backup file.
+- `SeedBackupFile.SuggestedName(now)` names a plain seed backup (`wallet-backup-<yyyyMMdd>-<6 digits>.txt`) and
+  `SuggestedEncryptedName(now)` an encrypted one (the same, ending in `.enc`); neither says which wallet it is.
+- `SeedBackupText.Format(mnemonic, restoreHeight, network, needsPassphrase, utcNow)` returns the text of a seed backup,
+  and `Parse(utf8)` reads the words, the restore height, the network and whether a seed passphrase is needed back out
+  of it (null when it holds no line of 12, 24 or 25 words).
+
+### Encrypted seed backup
+
+`EncryptedSeedBackup` seals the text of a seed backup under a passphrase, with the vault's own primitives
+(`VaultCipher`: Argon2id and AES-256-GCM, a fresh salt and nonce for every file), so the file is safe to keep in a
+folder that a cloud service syncs.
+
+- `Seal(password, plaintext, network, kdf?)` returns the file. `password` is a `PinnedSecret` made by
+  `PinnedSecret.FromPassword`, and `kdf` is `Argon2Parameters.Default` (256 MiB, 4 passes, 4 lanes) unless a test gives
+  another.
+- `TryOpen(password, file, out network)` returns the plaintext as a `PinnedSecret` that the caller disposes, and the
+  network the header names. It returns null for a wrong passphrase, for any changed byte, and for a file that is not one
+  of these (including one longer than `MaxFileBytes`, 16 KiB, or asking for more than 1 GiB, 16 passes or 16 lanes); the
+  cases are not told apart.
+
+The file is binary, with this layout (all numbers in bytes; the integer is little-endian):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 7 | the format, the ASCII text `XRYPTSB` |
+| 7 | 1 | the version, `1` |
+| 8 | 1 | the network: `0` mainnet, `1` stagenet, `2` testnet |
+| 9 | 1 | the key derivation: `1` is Argon2id, version 1.3 |
+| 10 | 4 | the Argon2 memory in KiB (262144 as written by the program) |
+| 14 | 1 | the Argon2 passes (4) |
+| 15 | 1 | the Argon2 lanes, the degree of parallelism (4) |
+| 16 | 16 | the salt, random for every file |
+| 32 | 12 | the AES-GCM nonce, random for every file |
+| 44 | 16 | the AES-GCM tag |
+| 60 | n | the ciphertext, as long as the plaintext |
+
+The plaintext is the UTF-8 text of the plain seed backup (`SeedBackupText`), whose last line holds the words after the
+line `25-word mnemonic:`. The first 32 bytes are the associated data of the encryption, so a changed byte in the
+network, the cost or the salt fails the tag like a wrong passphrase. The header holds no wallet name, address or word.
+
+To open a file without Xrypt: take the passphrase as typed, in Unicode normalization form C, as UTF-8; derive 32 bytes
+with Argon2id (version 1.3, no secret and no associated data) from it, the salt, and the memory, passes and lanes in the
+header; decrypt with AES-256-GCM under that key, the nonce, the tag and the ciphertext, with bytes 0 to 31 as the
+associated data. For example in Python, with `argon2-cffi` and `cryptography`:
+
+```python
+import sys, unicodedata
+from argon2.low_level import hash_secret_raw, Type
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+data = open(sys.argv[1], "rb").read()
+assert data[:7] == b"XRYPTSB" and data[7] == 1 and data[9] == 1
+password = unicodedata.normalize("NFC", input("Passphrase: ")).encode("utf-8")
+key = hash_secret_raw(password, data[16:32], time_cost=data[14], memory_cost=int.from_bytes(data[10:14], "little"),
+                      parallelism=data[15], hash_len=32, type=Type.ID, version=19)
+# AESGCM takes the tag after the ciphertext
+print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decode("utf-8"))
+```
 
 ## Xrypt.Engine.Memory
 
@@ -211,6 +268,14 @@ slot. An absent `nodes` reads as the current node alone. `pins` (node address to
   Windows a file it creates gets a protected access list that admits only the user, SYSTEM and Administrators, and
   `Tighten` applies the same list to an existing file; `EnsureDirectory` and `TightenTree` do nothing extra there. The
   vault, settings and log writers all go through it.
+- `SyncedFolders.Find(path)` returns the `SyncedFolder` (the service's name and the folder) that holds `path`, or null.
+  It is a best effort over what the computer shows: OneDrive, Dropbox, iCloud Drive, Google Drive, Box, Nextcloud,
+  ownCloud, MEGA, Insync and rclone mounts, read from environment variables, a few small local settings files, the
+  volume labels, the current user's OneDrive registry key (Windows) and `/proc/self/mountinfo` (Linux). Links are resolved
+  before paths are compared, names are compared whole (and without case on Windows and macOS), it uses no network, keeps
+  nothing and never throws, and what it cannot tell is "not synced". `Find(path, environment)` and `Roots(environment)`
+  take an `ISyncEnvironment` (`SyncEnvironment.Local` is the computer's own), so a test answers from fake roots and fake
+  settings files.
 - `InstanceLock.TryTake(dataDirectory, out held)` holds `instance.lock` in the data folder open without sharing (an
   exclusive `flock` on Linux and macOS) for as long as the caller keeps `held`, and returns false when another process
   holds it, in any session. `IsHeld(dataDirectory)` tells whether one does.
