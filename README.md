@@ -339,6 +339,11 @@ caught. To restore, Add a wallet, *From an encrypted backup*: choose the file, t
 network and the scan height are filled in, with the address shown before anything is saved. The file's layout is in
 [PUBLIC-API.md](PUBLIC-API.md), so it can be opened without Xrypt.
 
+<p align="center">
+  <img src="docs/screenshots/backup-synced-folder.png" width="49%" alt="Saving a seed backup into a folder OneDrive syncs asks first" />
+  <img src="docs/screenshots/backup-encrypted.png" width="49%" alt="An encrypted seed backup, sealed under a passphrase typed twice" />
+</p>
+
 ### Import an existing wallet
 
 1. Under Recovery seed, choose *Use a seed I already have* and paste the 25 words.
@@ -462,6 +467,11 @@ pill with the state of the node connection: `HTTPS · PINNED`, `HTTPS · READ TH
 same words under the node address. On a window under 680 px high the balance header is compact: the balance and its
 Spendable and Maturing pills share one line. A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in
 Tor and its `https://` node otherwise.
+
+<p align="center">
+  <img src="docs/screenshots/wallet-node-pill.png" width="49%" alt="The node pill beside the route, open on a plain http node" />
+  <img src="docs/screenshots/wallet-manage-plain-http.png" width="49%" alt="Manage with a plain http node, its pill and the closable note" />
+</p>
 
 ### Pin a node's certificate
 
@@ -697,6 +707,8 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/extension-popup.png" alt="The extension popup" width="300" /><br/>The extension popup, which holds nothing. | <img src="docs/screenshots/wallet-send-confirm-request.png" alt="Confirming a browser request" /><br/>A browser request, sent only after Send now. |
 | <img src="docs/screenshots/wallet-request-held.png" alt="A held request" /><br/>A request held behind Open it while the form is in use. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="The integrity check warning" /><br/>The integrity check reporting a changed browser connection. |
 | <img src="docs/screenshots/settings-enhanced-security.png" alt="Enhanced Security" /><br/>Enhanced Security, off by default, Windows only. | <img src="docs/screenshots/wallet-enhanced-security-light.png" alt="Enhanced Security on in the light theme" /><br/>The green border of Enhanced Security, light theme. |
+| <img src="docs/screenshots/history-export.png" alt="Export CSV" /><br/>Export CSV: which rows, and whether notes and transaction IDs go in. | <img src="docs/screenshots/add-wallet-encrypted-backup.png" alt="Restoring from an encrypted backup" /><br/>Add a wallet from an encrypted seed backup. |
+| <img src="docs/screenshots/settings-update.png" alt="Check for updates" /><br/>Check for updates, only when pressed: a newer release and its page. | <img src="docs/screenshots/wallet-node-pill.png" alt="The node pill" /><br/>How the node connection is protected, beside the route. |
 | <img src="docs/screenshots/settings-price-rates.png" alt="Price rates" /><br/>Price rates, off by default, with what each service learns. | <img src="docs/screenshots/settings-appearance.png" alt="Appearance" /><br/>Dark, Light, Monero, Dreamland, Regal, Sinister, or the system's choice. |
 | <img src="docs/screenshots/unlock-light.png" alt="Unlock in the light theme" /><br/>Unlock in the light theme. | <img src="docs/screenshots/wallet-send-confirm-light.png" alt="Confirm in the light theme" /><br/>A confirmation in the light theme. |
 | <img src="docs/screenshots/wallet-receive-light.png" alt="Receive in the light theme" /><br/>Receive in the light theme. | <img src="docs/screenshots/wallet-history-light.png" alt="History in the light theme" /><br/>History in the light theme. |

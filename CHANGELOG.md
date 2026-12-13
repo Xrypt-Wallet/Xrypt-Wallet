@@ -3,11 +3,64 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
-## Unreleased
+## 1.0.8
+
+Still a beta and unaudited. This release lists the public nodes by how they are authenticated and starts a new
+mainnet wallet on an onion or https node, locks the wallet at a session lock or sleep on Linux and macOS too, adds an
+encrypted seed backup and asks before a backup lands in a folder a cloud service syncs, makes Send and the payment
+review clearer, also to screen readers, and adds a Check for updates button.
+
+### Fixed
+- The node pickers say how each public node is reached: `.onion` nodes first, then `https://` nodes, then the
+  `http://` ones under *Plain http (not authenticated)*. Choosing or typing a plain `http://` node shows a closable
+  note on what anyone carrying the connection (a Tor exit relay, your network) can do. The `.onion` and `https://`
+  nodes that Cake Wallet and SethForPrivacy publish are listed, the `.onion` ones while the route is Tor or a proxy;
+  an `https://` preset is read at first use and offered a pin, like a typed address. A new mainnet wallet whose
+  node field still holds the stock local address starts on the Cake Wallet `.onion` node on the built-in Tor, and on
+  its `https://` node otherwise. Wallets keep the node they have.
+- The two Rino nodes are removed: their addresses no longer exist. A wallet saved with one keeps it as a typed
+  address.
+- Linux and macOS lock the wallet when the session locks or the computer goes to sleep, as Windows did. On Linux
+  Xrypt listens to logind and the screen savers on D-Bus (a screen saver that only blanks counts) and holds a sleep
+  delay lock until the wallet is locked; on macOS it observes the screen-locked and will-sleep notifications.
+  Settings names any part the system does not report, and the idle lock works regardless.
+
+### Added
+- An encrypted seed backup, next to the plain one: the words sealed under a passphrase typed twice, with the
+  vault's Argon2id and AES-256-GCM, so the file can sit in a synced folder. Add a wallet restores it (*From an
+  encrypted backup*), and its layout is in PUBLIC-API.md so it can be opened without the program.
+- Saving a seed backup into a folder kept in sync by OneDrive, Dropbox, iCloud Drive, Google Drive, Box, Nextcloud,
+  ownCloud, MEGA, Insync or an rclone mount asks first, before anything is written: *Choose another folder*, *Save
+  encrypted instead* or *Save here anyway*. Export CSV asks the same about its file. The check reads only local
+  settings and the mount list.
+- The wallet header shows how the node connection is protected, beside the route: `HTTPS · PINNED`,
+  `HTTPS · READ THIS SESSION`, `HTTPS · NOT CHECKED`, `HTTP · PLAIN`, `ONION`, `I2P` or `LOCAL`. Pressing it
+  explains the state and opens Manage, Name & node, which shows the same words.
+- *Check for updates* in Settings, under About: each press asks GitHub once for the latest release of the official
+  repository, over the wallet's route (Tor or the proxy, or direct when you chose Direct), and says whether a newer
+  one is out, with a button to the release page. Nothing checks on its own, and nothing is downloaded.
 
 ### Changed
+- A saved contact shows as a *Saved contact* badge, only for an exact address match, and the words a payment request
+  writes about itself sit in a quote block under who says them ("shop.example says:"), marked as not checked by
+  Xrypt, in Send and in the review. A request whose words name a saved contact but pay another address is called out
+  in the lookalike warning.
+- The payment review is read in full by screen readers, in order, with every value named: the focus lands on its
+  heading, Send now's name carries the amount and the two ends of the address, preparing and sending are announced,
+  and its warnings carry an icon as well as words. Send now still needs a click or a screen reader's activation:
+  no key press sends a payment.
+- On a window under 680 pixels high the balance header is compact, so Receive and Send fit without scrolling.
+- Export CSV asks which rows (the whole account or what the filter shows) and which columns to write; notes are left
+  out unless chosen, and the sheet says the file is plain text.
 - The Browser link is listed on addons.mozilla.org, so Firefox installs it from there, signed by Mozilla and kept up
   to date. Its Firefox id is now held by that listing, and README.md, docs/BROWSER-LINK.md and SECURITY.md say so.
+- `Tmds.DBus.Protocol`, which Avalonia already ships, is a direct reference for the Linux lock.
+
+### Known limitation
+- As in 1.0.7, a node's certificate is trusted at the first meeting, and `http://` nodes are not authenticated (the
+  pickers now say which ones are).
+- On Linux a locker that neither tells logind nor raises a screen saver signal is not seen, and Google Drive folders
+  mirrored outside its own drive are not recognized as synced.
 
 ## 1.0.7
 
