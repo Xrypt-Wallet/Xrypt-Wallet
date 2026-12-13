@@ -87,7 +87,7 @@ address.
 | The real profile must not be found | Optional wipe-on-duress. Unlocking with the duress password, or changing it, overwrites the real profile with random data on that device and shreds the vault copies that Settings, Restore from backup kept. |
 | Guessing at the lock screen | Wrong passwords slow down (Standard, Strict or Off), and an optional auto-destroy removes the vault after 5 to 100 of them. Weakening either takes 24 hours, and the lock screen never says how many tries are left. |
 | A photographed or stolen seed | A new wallet can get a seed passphrase (Monero's seed offset). Its 25 words then open it only together with the passphrase, and alone they open an empty wallet. |
-| A laptop left unlocked | Xrypt locks after the idle time you set and, on Windows, when the session locks or the computer sleeps (on by default). Locking stops every wallet backend and zeroes the vault's key. |
+| A laptop left unlocked | Xrypt locks after the idle time you set and when the session locks or the computer sleeps (on by default, on Windows, Linux and macOS). Locking stops every wallet backend and zeroes the vault's key. |
 | Someone at the lock screen | Settings open only after a password of the vault, and with a wallet open, choosing another monero-wallet-rpc or tor takes that wallet's password, so nobody at the keyboard can hand a seed to a program of their own. |
 | A guessable password | The strength meter refuses common words, sequences, keyboard runs and repeats. |
 
@@ -746,6 +746,7 @@ src/Xrypt.App             Avalonia 12 desktop program (MVVM with CommunityToolki
   Controls/               icons, QR code view, secret text fields
   Browser/                the Browser link's server inside the program
 tests/Xrypt.Engine.Tests  unit tests (vault, deniability, cryptography, parsing, hardening)
+tests/Xrypt.App.Tests     the program's platform code: the lock watch of Linux (a private dbus-daemon) and macOS
 tests/Xrypt.Chain.Tests   real monero-wallet-rpc on a private regtest chain
 tests/Ui.Shared           the end-to-end scenario, shared by the two drivers below
 tests/Xrypt.Ui.Headless   runs it in process on Linux with real input and headless rendering

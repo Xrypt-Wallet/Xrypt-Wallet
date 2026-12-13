@@ -688,18 +688,22 @@ password and by nothing else.
 
 ## Locking
 
-By default the wallet locks when Windows locks the session (Win+L, a screen saver that locks, switching user)
-or goes to sleep, as well as after the idle time set in Settings. A sleeping laptop keeps its memory powered,
-and locking stops the backends and zeroes the vault's key first. A password still being checked on the lock
-screen at that moment opens nothing, and the lock screen asks for it again.
+By default the wallet locks when the system locks the session or goes to sleep, as well as after the idle time set in
+Settings. On Windows a session lock is Win+L, a screen saver that locks or switching user. On Linux it is logind's `Lock`
+signal for the session the program runs in, or a screen saver on the session bus (`org.freedesktop.ScreenSaver` or
+`org.gnome.ScreenSaver`) becoming active, which counts even when the screen saver only blanks the screen and does not lock
+it, because desktops lock in different ways and not every locker sends logind's signal. On macOS it is the
+`com.apple.screenIsLocked` notification. A sleeping laptop keeps its memory powered, and locking stops the backends and
+zeroes the vault's key first. A password still being checked on the lock screen at that moment opens nothing, and the
+lock screen asks for it again.
 
-Windows does not wait for work a handler leaves for later once the computer is told to sleep. On sleep (and
+None of the three systems waits for work a handler leaves for later once the computer is told to sleep. On sleep (and
 hibernation) the program therefore ends every backend process it has running (the open wallets, wallets still
 opening, and the short-lived ones that the add-wallet, create and restore screens start, which can hold a
 seed, even with no vault open), writes the profile to the vault once more so that nothing done just before
-sleep is lost (a subaddress handed out, a label), and zeroes the vault's key, all before it answers Windows.
+sleep is lost (a subaddress handed out, a label), and zeroes the vault's key, all before it answers the system.
 Only then does it shred the session files. The last write gets about a second. If it has not finished by then,
-Windows is answered anyway. The key is zeroed the moment the write ends, and the vault file is replaced whole
+the system is answered anyway. The key is zeroed the moment the write ends, and the vault file is replaced whole
 or not at all, so a change that missed the write is lost rather than half written. On Windows the replacement is
 two renames, and a stop between them leaves the new vault as `wallets.dat.tmp` with no `wallets.dat`; the next start
 puts it in place before anything else. A subaddress handed out in
@@ -708,7 +712,7 @@ that last second could be handed out again after the next unlock, if its record 
 A password being checked or changed does not hold that write up, because its key derivation runs outside the
 vault's lock. The exception is the last step of a password change made with *Remember sync progress* on, which
 seals the kept sync progress again under the new key (up to 128 MiB) while it holds the lock. A sleep that
-comes during that step waits for it, and Windows can be answered before the key is zeroed.
+comes during that step waits for it, and the system can be answered before the key is zeroed.
 
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
@@ -719,13 +723,31 @@ does not wait, and the backends are ended first. The sync progress that *Remembe
 not saved for such a lock, and those wallets scan again from their restore height at the next unlock. A session
 lock (Win+L) keeps the computer running, so it takes the full lock, sync progress included.
 
-Sleep is detected in two ways, the window's power message and a suspend and resume registration with Windows
+On Windows sleep is detected in two ways, the window's power message and a suspend and resume registration with Windows
 (a computer in Modern Standby may not send the first). Whether every kind of Modern Standby hardware delivers
 either one has not been measured, and the idle lock still applies if neither arrives. If Windows refuses a
 registration, the program tries once more, then says so with a notice and in Settings, naming which one is
 missing (the session lock or the sleep). The setting still works for the other one, and it is unavailable only
-when Windows refuses both. It can be turned off in Settings, Security. On other systems only the idle time
-applies.
+when Windows refuses both. It can be turned off in Settings, Security.
+
+On Linux the program talks to D-Bus itself, over its own connections to the system bus (logind) and the session bus (the
+screen savers), and no other process is started. It takes a delay inhibitor lock from logind at start
+(`Inhibit("sleep", "Xrypt", "Lock the wallet before sleep", "delay")`), which makes logind wait after its
+`PrepareForSleep(true)` signal until the lock is released, up to its `InhibitDelayMaxSec` (5 seconds by default). The
+program releases the inhibitor lock only after the wallet is locked, and takes it again when the computer wakes. It waits
+for its own work for 4 seconds at most, so a stuck lock never holds the computer awake past what logind allows. A signal
+on the session bus is accepted from the screen saver services only (by name), and anything that can send one only makes the
+wallet lock, which is the safe direction. Where there is no system bus, no logind, or no session bus (a container, a
+minimal desktop), the program says so with a notice and in Settings, naming which part does not work (the session lock, the
+sleep, or the sleep delay lock), and the idle lock still applies. A session started by a service or a cron job is in no
+login session, so logind's `Lock` is not followed there, and the screen saver watch and the sleep watch still are.
+
+On macOS the program asks the Objective-C runtime for the two notification centers directly, with no package. The
+screen-locked notification comes from the distributed notification center. Sleep comes from the workspace notification
+center before the system sleeps, and the system waits for the handler to return, so the handler finishes the same
+work as above first. The observers are added on the main thread and last as long as the program does. If the runtime
+refuses an observer, the program says which part does not work, as on the other systems. Only the idle time applies on
+a system the program has no such part for.
 
 ## Downloads and releases
 
