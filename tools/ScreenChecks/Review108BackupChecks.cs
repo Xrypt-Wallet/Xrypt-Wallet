@@ -25,6 +25,12 @@ internal static partial class Program
     private static void CheckReview108Backup(string outDir)
     {
         EncryptedSeedBackup.ParametersForTesting.Value = CheapBackupKdf; // the sheets seal at the cheapest cost the vault allows
+
+        // Shells made by earlier checks (a create screen, Settings opened with no profile) keep an idle watch on a timer
+        // that counts wall time, and its idle close empties every secret field of the process (SecretText.ClearAll), the
+        // passphrases typed here included. With the idle lock off no watch closes anything; it is set back after.
+        int idleBefore = AppServices.Instance.Settings.AutoLockMinutes;
+        AppServices.Instance.Settings.AutoLockMinutes = 0;
         try
         {
             CheckSyncedFolderQuestion(outDir);
@@ -35,6 +41,7 @@ internal static partial class Program
         }
         finally
         {
+            AppServices.Instance.Settings.AutoLockMinutes = idleBefore;
             EncryptedSeedBackup.ParametersForTesting.Value = null;
             AppTheme.Apply(AppTheme.Dark);
         }
