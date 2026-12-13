@@ -62,9 +62,9 @@ public sealed partial class RecipientRow : ObservableObject
         RefreshWarnings();
     }
 
-    /// <summary>Gets the contact the typed address belongs to ("Contact: Carol"), as below the address of the first
+    /// <summary>Gets the name of the saved contact the typed address belongs to, as below the address of the first
     /// recipient; empty when it belongs to nobody.</summary>
-    public string RecipientName => Profile.ContactNameFor(Address) is { } name ? "Contact: " + name : string.Empty;
+    public string ContactName => Profile.ContactNameFor(Address) ?? string.Empty;
 
     /// <summary>Gets the address the row holds, for the line with its first and last characters; empty while it is not
     /// an address.</summary>
@@ -83,7 +83,7 @@ public sealed partial class RecipientRow : ObservableObject
     /// knows.</summary>
     internal void RefreshWarnings()
     {
-        OnPropertyChanged(nameof(RecipientName));
+        OnPropertyChanged(nameof(ContactName));
         OnPropertyChanged(nameof(CheckedAddress));
         OnPropertyChanged(nameof(Comparisons));
         OnPropertyChanged(nameof(HasComparison));
@@ -122,8 +122,22 @@ public sealed partial class RecipientRow : ObservableObject
     }
 }
 
-/// <summary>One line of the send confirmation: who receives how much.</summary>
-public sealed record ConfirmLine(string Who, string Address, string Amount);
+/// <summary>One line of the send confirmation: who receives how much. <paramref name="IsContact"/> is set when
+/// <paramref name="Who"/> is the name of a saved contact (shown as a badge, never as plain text a request could imitate);
+/// <paramref name="Number"/> is the recipient number when there are several.</summary>
+public sealed record ConfirmLine(string Who, string Address, string Amount, bool IsContact = false, int Number = 0)
+{
+    /// <summary>Gets the saved contact's name, or nothing when the recipient is not a saved contact.</summary>
+    public string ContactName => IsContact ? Who : string.Empty;
+
+    private string Label => Number > 0 ? $"Recipient {Number}" : "Recipient";
+
+    /// <summary>Gets what a screen reader says for the address: in full, in groups of four.</summary>
+    public string SpokenAddress => $"{Label} address: {ReviewText.InGroupsOfFour(Address)}";
+
+    /// <summary>Gets what a screen reader says for the amount of this recipient.</summary>
+    public string SpokenAmount => $"{Label} amount: {Amount}";
+}
 
 /// <summary>An address that starts and ends like a known one, placed next to it so the differing characters are
 /// visible.</summary> <param name="Heading">Which recipient it is when a payment has several ("Recipient 2"); empty for
@@ -138,7 +152,7 @@ public sealed partial class WalletViewModel
     // ------------------------------------------------------------------ the form
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SendRecipientName))]
+    [NotifyPropertyChangedFor(nameof(SendContactName))]
     [NotifyPropertyChangedFor(nameof(SendAddressLookalike))]
     [NotifyPropertyChangedFor(nameof(SendAddressChecked))]
     private string _sendAddress = string.Empty;
@@ -161,6 +175,51 @@ public sealed partial class WalletViewModel
     /// paid.</summary>
     [ObservableProperty] private string _paymentRequestNote = string.Empty;
     [ObservableProperty] private bool _paymentRequestIsProblem;
+
+    /// <summary>Gets the note without the request's own words: only what Xrypt itself says (where the request came from, the
+    /// sentence to confirm the address, a wrong network). The form shows it as a notice and the words apart from it.</summary>
+    [ObservableProperty] private string _paymentRequestLead = string.Empty;
+
+    /// <summary>Gets the words a request wrote about itself (its name and description), cleaned and without quotation marks;
+    /// empty when it wrote none. The form shows them only in a muted quote block that names who says them.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PaymentRequestQuote))]
+    [NotifyPropertyChangedFor(nameof(PrimaryAddressMention))]
+    [NotifyPropertyChangedFor(nameof(PrimaryAddressWarned))]
+    private string _paymentRequestWords = string.Empty;
+
+    /// <summary>Gets who says the words, as the quote block opens: "shop.example says:".</summary>
+    [ObservableProperty] private string _paymentRequestSays = string.Empty;
+
+    /// <summary>Gets the words of the request between quotation marks, for the quote block.</summary>
+    public string PaymentRequestQuote => PaymentRequestWords.Length > 0 ? "“" + PaymentRequestWords + "”" : string.Empty;
+
+    /// <summary>Sets the note of a request that is shown: what Xrypt says first, the request's own words apart from it, and
+    /// the problem a wrong network is, last. The whole note keeps its old shape (the words as a quoted line between), for
+    /// whatever reads it as one text.</summary>
+    private void SetPaymentRequest(string head, string says, string words, string? wrongNetwork)
+    {
+        PaymentRequestLead = wrongNetwork is null ? head : head + "\n" + wrongNetwork;
+        PaymentRequestSays = says;
+        PaymentRequestWords = words;
+        PaymentRequestNote = head + (words.Length > 0 ? "\nThe request says: “" + words + "”" : string.Empty)
+                                  + (wrongNetwork is null ? string.Empty : "\n" + wrongNetwork);
+        PaymentRequestIsProblem = wrongNetwork is not null;
+    }
+
+    /// <summary>Takes the note of a request away, with its words and who said them.</summary>
+    private void ClearPaymentRequestNote()
+    {
+        PaymentRequestNote = string.Empty;
+        PaymentRequestLead = string.Empty;
+        PaymentRequestSays = string.Empty;
+        PaymentRequestWords = string.Empty;
+        PaymentRequestIsProblem = false;
+    }
+
+    /// <summary>Gets who the quote block names as the speaker (the host of the page, "A monero: link"), kept with the
+    /// source of the request.</summary>
+    private string _paymentRequestSpeaker = string.Empty;
 
     /// <summary>The address the shown payment request refers to; the note goes when the address
     /// changes.</summary>
@@ -222,6 +281,7 @@ public sealed partial class WalletViewModel
 
         ClearSendForm();
         _paymentRequestSource = payment.Source;
+        _paymentRequestSpeaker = payment.Speaker;
         _applyingOutsideRequest = true;
         try
         {
@@ -236,6 +296,7 @@ public sealed partial class WalletViewModel
         if (replacing && PaymentRequestNote.Length > 0)
         {
             PaymentRequestNote += " It took the place of an earlier request.";
+            PaymentRequestLead += " It took the place of an earlier request.";
         }
 
         HoldReview();
@@ -403,6 +464,30 @@ public sealed partial class WalletViewModel
     /// theirs on their own rows (the combined warning above serves the checks and the confirmation snapshot).</summary>
     public string PrimaryAddressLookalike => LookalikeWarning(SendAddress);
 
+    /// <summary>Gets the sentence added to that warning when the words of the request in the form name a saved contact whose
+    /// address the request does not pay: "This request mentions Alice, but the address is not the one saved for Alice." Empty
+    /// when the form holds no request, or the words name nobody saved, or only the contact the address belongs to.</summary>
+    public string PrimaryAddressMention => RequestMention(PaymentRequestWords, SendAddress);
+
+    /// <summary>Gets whether the warning below the first recipient shows: a lookalike, or a request naming a contact it does
+    /// not pay.</summary>
+    public bool PrimaryAddressWarned => PrimaryAddressLookalike.Length > 0 || PrimaryAddressMention.Length > 0;
+
+    /// <summary>Returns the mention warning for words and the address they ask to pay (see <see cref="PrimaryAddressMention"/>).</summary>
+    private string RequestMention(string words, string? address)
+    {
+        if (words.Length == 0 || MoneroAddress.AddressIn(address) is not { } paid)
+        {
+            return string.Empty;
+        }
+
+        string? own = _profile.ContactNameFor(paid);
+        IEnumerable<string> others = _profile.Contacts.Select(c => c.Name)
+            .Where(n => !string.Equals(n, own, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        return ReviewText.MentionWarning(ReviewText.NamesMentioned(words, others));
+    }
+
     /// <summary>Follows a recipient that was added or removed: the warning follows its address and stops following a
     /// removed row.</summary>
     private void OnExtraRecipientsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -508,6 +593,8 @@ public sealed partial class WalletViewModel
         if (e.PropertyName == nameof(SendAddressLookalike))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PrimaryAddressLookalike)));
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PrimaryAddressMention)));
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PrimaryAddressWarned)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(SendLookalikeComparisons)));
             foreach (RecipientRow row in ExtraRecipients)
             {
@@ -517,6 +604,7 @@ public sealed partial class WalletViewModel
         else if (e.PropertyName == nameof(ConfirmLookalike))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ConfirmLookalikeComparisons)));
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ConfirmHasWarning)));
         }
     }
 
@@ -653,8 +741,9 @@ public sealed partial class WalletViewModel
         }
     }
 
-    /// <summary>Returns the contact the typed address belongs to, if any.</summary>
-    public string SendRecipientName => _profile.ContactNameFor(SendAddress) is { } name ? "Contact: " + name : string.Empty;
+    /// <summary>Gets the name of the saved contact whose address the form holds, exactly; empty when it is nobody's. The
+    /// form shows it only as the "Saved contact" badge, which nothing a request says can reach.</summary>
+    public string SendContactName => _profile.ContactNameFor(SendAddress) ?? string.Empty;
 
     partial void OnSelectedSendContactChanged(ContactRow? value)
     {
@@ -710,7 +799,7 @@ public sealed partial class WalletViewModel
     /// <summary>Redraws the names shown for addresses after the address book changed.</summary>
     internal void OnContactNamesChanged()
     {
-        OnPropertyChanged(nameof(SendRecipientName));
+        OnPropertyChanged(nameof(SendContactName));
         OnPropertyChanged(nameof(SendAddressLookalike));
         RebuildHistoryRows(); // destinations show contact names
     }
@@ -749,12 +838,13 @@ public sealed partial class WalletViewModel
             if (!_applyingOutsideRequest)
             {
                 _paymentRequestSource = string.Empty; // typed or pasted here
+                _paymentRequestSpeaker = string.Empty;
             }
 
             MoneroPaymentRequest? request = MoneroUri.TryParse(value, out string? problem);
             if (request is null)
             {
-                PaymentRequestNote = problem ?? "That payment link is not usable.";
+                SetPaymentRequest(problem ?? "That payment link is not usable.", string.Empty, string.Empty, null);
                 PaymentRequestIsProblem = true;
                 _paymentRequestAddress = string.Empty; // no address yet, so whatever is typed next removes the note
                 return;
@@ -767,18 +857,17 @@ public sealed partial class WalletViewModel
                 SendAmountText = XmrAmount.Format(amount);
             }
 
-            // A request shows where it came from (outside, or a link pasted here) first, then its text, quoted, on a
-            // line of its own, so its words never read as the app speaking.
-            string words = string.Join(": ", new[] { request.RecipientName, request.Description }.Where(w => w.Length > 0));
-            string note = (_paymentRequestSource.Length > 0 ? $"Opened from {_paymentRequestSource}." : "A pasted payment link.")
-                          + " Confirm the address with the page or person asking before you pay."
-                          + (words.Length > 0 ? "\nThe request says: “" + InsideQuotes(words) + "”" : string.Empty);
+            // A request shows where it came from (outside, or a link pasted here) first. Its own words never read as the
+            // app speaking: they are kept apart, quoted, under the name of who says them.
+            string words = InsideQuotes(string.Join(": ", new[] { request.RecipientName, request.Description }.Where(w => w.Length > 0)));
+            string head = (_paymentRequestSource.Length > 0 ? $"Opened from {_paymentRequestSource}." : "A pasted payment link.")
+                          + " Confirm the address with the page or person asking before you pay.";
+            string says = (_paymentRequestSpeaker.Length > 0 ? _paymentRequestSpeaker : "A pasted link") + " says:";
 
             // A link for another network cannot be paid from this wallet, so say so now rather than
             // at Review.
             string? wrongNetwork = MoneroAddress.Problem(request.Address, _secrets.Network);
-            PaymentRequestNote = wrongNetwork is null ? note : note + "\n" + wrongNetwork; // its own line, after the text of the request
-            PaymentRequestIsProblem = wrongNetwork is not null;
+            SetPaymentRequest(head, says, words, wrongNetwork); // the problem is its own line, after the words of the request
             return;
         }
 
@@ -791,10 +880,10 @@ public sealed partial class WalletViewModel
         string typed = value.Trim();
         if (PaymentRequestNote.Length > 0 && (typed.Length == 0 || typed != _paymentRequestAddress))
         {
-            PaymentRequestNote = string.Empty; // the request was for another address
-            PaymentRequestIsProblem = false;
+            ClearPaymentRequestNote(); // the request was for another address
             _paymentRequestAddress = string.Empty;
             _paymentRequestSource = string.Empty;
+            _paymentRequestSpeaker = string.Empty;
         }
     }
 
@@ -903,12 +992,31 @@ public sealed partial class WalletViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReview))]
     [NotifyPropertyChangedFor(nameof(CoinChoicesEditable))]
+    [NotifyPropertyChangedFor(nameof(SendAnnouncement))]
     private bool _sending;
 
     /// <summary>Gets whether a confirmed payment is being sealed and broadcast. A lock waits for it (see
     /// ProfileViewModel), so its outcome is known and written to the vault before the session closes. It is not set
     /// while a payment is being prepared.</summary>
-    internal bool Relaying { get; private set; }
+    internal bool Relaying
+    {
+        get => _relaying;
+        private set
+        {
+            if (_relaying != value)
+            {
+                _relaying = value;
+                OnPropertyChanged(nameof(SendAnnouncement));
+            }
+        }
+    }
+
+    private bool _relaying;
+
+    /// <summary>Gets what a screen reader is told, politely, while a payment is being prepared or broadcast; empty
+    /// otherwise. How it ended (sent, not sent, may have left) is told by the outcome on the Send tab, which is a live
+    /// region of its own.</summary>
+    public string SendAnnouncement => Relaying ? "Sending the payment." : Sending ? "Preparing the payment for review." : string.Empty;
 
     /// <summary>Simulates a broadcast in progress without a backend (for the checks).</summary>
     internal void RelayingForCheck(bool value) => Relaying = value;
@@ -937,6 +1045,7 @@ public sealed partial class WalletViewModel
     [NotifyPropertyChangedFor(nameof(ConfirmAmountPad))]
     [NotifyPropertyChangedFor(nameof(ConfirmFeePad))]
     [NotifyPropertyChangedFor(nameof(ConfirmTotalPad))]
+    [NotifyPropertyChangedFor(nameof(ConfirmSendName))]
     private string _confirmAmountText = string.Empty;
 
     [ObservableProperty]
@@ -977,15 +1086,71 @@ public sealed partial class WalletViewModel
     /// <summary>Gets the captured destination the prepared transaction actually pays (single
     /// recipient). The overlay binds to this value, not to the live SendAddress field, so nothing
     /// typed under the overlay can make the display differ from what Confirm broadcasts.</summary>
-    [ObservableProperty] private string _confirmSendAddress = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConfirmSendName))]
+    [NotifyPropertyChangedFor(nameof(ConfirmRecipientSpoken))]
+    private string _confirmSendAddress = string.Empty;
 
-    /// <summary>Gets the contact name of the single recipient, when it is a contact.</summary>
+    /// <summary>Gets what a screen reader says for the recipient address of a payment to one: in full, in groups of four.</summary>
+    public string ConfirmRecipientSpoken => "Recipient address: " + ReviewText.InGroupsOfFour(ConfirmSendAddress);
+
+    /// <summary>Gets the accessible name of Send now: the amount and the first and last six characters of the address.</summary>
+    public string ConfirmSendName => ReviewText.SendNowName(ConfirmAmountText, ConfirmSendAddress, ConfirmHasSeveral ? ConfirmLines.Count : 1);
+
+    /// <summary>Gets the name of the saved contact the single recipient is, exactly; empty when it is nobody saved.</summary>
     [ObservableProperty] private string _confirmRecipientName = string.Empty;
+
+    /// <summary>Gets where the request this payment answers says it came from ("your browser (shop.example)"); empty when
+    /// the payment does not answer one that came from outside.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConfirmRequestFromName))] private string _confirmRequestFrom = string.Empty;
+
+    /// <summary>Gets the words that request wrote about itself, as they were when the payment was prepared.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConfirmRequestQuote))]
+    [NotifyPropertyChangedFor(nameof(ConfirmRequestQuoteName))]
+    private string _confirmRequestWords = string.Empty;
+
+    /// <summary>Gets who says them ("shop.example says:").</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConfirmRequestQuoteName))] private string _confirmRequestSays = string.Empty;
+
+    /// <summary>Gets the sentence naming a saved contact the request mentions but does not pay; empty when there is none.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConfirmHasWarning))] private string _confirmRequestMention = string.Empty;
+
+    /// <summary>Gets whether the red notice about the address shows: a lookalike, or a request naming a contact it does not pay.</summary>
+    public bool ConfirmHasWarning => ConfirmLookalike.Length > 0 || ConfirmRequestMention.Length > 0;
+
+    public string ConfirmRequestQuote => ConfirmRequestWords.Length > 0 ? "\u201C" + ConfirmRequestWords + "\u201D" : string.Empty;
+
+    public string ConfirmRequestFromName => $"Request from {ConfirmRequestFrom}. Xrypt cannot confirm the sender, so check the address.";
+
+    public string ConfirmRequestQuoteName => $"{ConfirmRequestSays} {ConfirmRequestQuote}. Not checked by Xrypt.";
+
+    /// <summary>Captures, as the payment is prepared, what the request this payment answers said: where it came from, its own
+    /// words and the contacts it names without paying them. Nothing is captured for a payment to any other address.</summary>
+    internal (string From, string Says, string Words, string Mention) CaptureRequest(IEnumerable<string> addresses)
+    {
+        if (_paymentRequestAddress.Length == 0 || !addresses.Contains(_paymentRequestAddress, StringComparer.Ordinal))
+        {
+            return (string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+
+        return (_paymentRequestSource, PaymentRequestSays, PaymentRequestWords, RequestMention(PaymentRequestWords, _paymentRequestAddress));
+    }
+
+    internal void ApplyCapturedRequest((string From, string Says, string Words, string Mention) request)
+    {
+        ConfirmRequestFrom = request.From;
+        ConfirmRequestSays = request.Says;
+        ConfirmRequestWords = request.Words;
+        ConfirmRequestMention = request.Mention;
+    }
+
+    private void ClearConfirmRequest() => ApplyCapturedRequest((string.Empty, string.Empty, string.Empty, string.Empty));
 
     /// <summary>Gets the captured recipients of a transaction that pays several.</summary>
     public ObservableCollection<ConfirmLine> ConfirmLines { get; } = new();
 
-    [ObservableProperty] private bool _confirmHasSeveral;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConfirmSendName))] private bool _confirmHasSeveral;
 
     /// <summary>Gets a warning set when the prepared fee is unusually high relative to the amount,
     /// so a habituated user cannot click through a fee spike without notice.</summary>
@@ -1127,6 +1292,7 @@ public sealed partial class WalletViewModel
         uint account = AccountIndex;
         string from = FromText();
         string requestSource = RequestSourceFor(destinations.Select(d => d.address));
+        var request = CaptureRequest(destinations.Select(d => d.address).ToList());
         Sending = true;
         try
         {
@@ -1166,14 +1332,17 @@ public sealed partial class WalletViewModel
             _preparedDestinations = destinations.Select(d => new SentDestination { Address = d.address, Amount = MoneroRpcClient.XmrToAtomic(d.xmr) }).ToList();
             _preparedAmount = total;
             ConfirmLines.Clear();
-            foreach ((string address, decimal xmr) in destinations)
+            for (int i = 0; i < destinations.Count; i++)
             {
-                ConfirmLines.Add(new ConfirmLine(Who(address), address, $"{XmrAmount.Format(xmr)} XMR"));
+                (string address, decimal xmr) = destinations[i];
+                ConfirmLines.Add(new ConfirmLine(Who(address), address, $"{XmrAmount.Format(xmr)} XMR",
+                    IsContact: _profile.ContactNameFor(address) is not null, Number: destinations.Count > 1 ? i + 1 : 0));
             }
 
             ConfirmHasSeveral = destinations.Count > 1;
             ConfirmFromText = from;
             ConfirmRequestSource = requestSource;
+            ApplyCapturedRequest(request);
             ConfirmSendAddress = destinations.Count == 1 ? destinations[0].address : string.Empty;
             ConfirmRecipientName = destinations.Count == 1 ? _profile.ContactNameFor(destinations[0].address) ?? string.Empty : string.Empty;
             ConfirmLookalike = LookalikeWarningFor(destinations.Select(d => d.address).ToList());
@@ -1273,6 +1442,7 @@ public sealed partial class WalletViewModel
         uint account = AccountIndex;
         string from = FromText();
         string requestSource = RequestSourceFor(new[] { destination });
+        var request = CaptureRequest([destination]);
         Sending = true;
         try
         {
@@ -1308,6 +1478,7 @@ public sealed partial class WalletViewModel
             _preparedDestinations = [new SentDestination { Address = destination }];
             ConfirmFromText = from;
             ConfirmRequestSource = requestSource;
+            ApplyCapturedRequest(request);
             ConfirmSendAddress = destination;
             ConfirmRecipientName = _profile.ContactNameFor(destination) ?? string.Empty;
             ConfirmLookalike = LookalikeWarning(destination);
@@ -1318,7 +1489,7 @@ public sealed partial class WalletViewModel
             decimal fee = MoneroRpcClient.AtomicToXmr((ulong)sweep.FeeList.Sum(f => (decimal)f));
             _preparedAmount = amount;
             ConfirmLines.Clear();
-            ConfirmLines.Add(new ConfirmLine(Who(destination), destination, $"{XmrAmount.Format(amount)} XMR"));
+            ConfirmLines.Add(new ConfirmLine(Who(destination), destination, $"{XmrAmount.Format(amount)} XMR", IsContact: _profile.ContactNameFor(destination) is not null));
 
             string txNote = sweep.TxMetadataList.Count > 1 ? $" in {sweep.TxMetadataList.Count} transactions" : "";
             SendSummary = chosen.Length > 0
@@ -1435,7 +1606,7 @@ public sealed partial class WalletViewModel
         ConfirmLines.Clear();
         foreach (SentDestination d in to)
         {
-            ConfirmLines.Add(new ConfirmLine(Who(d.Address), d.Address, $"{XmrAmount.Format(d.Amount)} XMR"));
+            ConfirmLines.Add(new ConfirmLine(Who(d.Address), d.Address, $"{XmrAmount.Format(d.Amount)} XMR", IsContact: _profile.ContactNameFor(d.Address) is not null));
         }
 
         ShowSendConfirm = true;
@@ -1454,6 +1625,7 @@ public sealed partial class WalletViewModel
         ConfirmSendAddress = string.Empty;
         ConfirmRecipientName = string.Empty;
         ConfirmLookalike = string.Empty;
+        ClearConfirmRequest();
         ConfirmLines.Clear();
         SendFeeWarning = string.Empty;
         ClearConfirmCoins();
@@ -1566,6 +1738,7 @@ public sealed partial class WalletViewModel
             ConfirmSendAddress = string.Empty;
             ConfirmRecipientName = string.Empty;
             ConfirmLookalike = string.Empty;
+            ClearConfirmRequest();
             ConfirmLines.Clear();
             ClearConfirmCoins();
             _preparedAmount = 0m;
@@ -1648,9 +1821,9 @@ public sealed partial class WalletViewModel
         SendAmountText = string.Empty;
         _payee = null;
         SelectedSendContact = null;
-        PaymentRequestNote = string.Empty;
-        PaymentRequestIsProblem = false;
+        ClearPaymentRequestNote();
         _paymentRequestSource = string.Empty;
+        _paymentRequestSpeaker = string.Empty;
         _paymentRequestAddress = string.Empty;
         _outsideAmountText = string.Empty;
         foreach (RecipientRow row in ExtraRecipients)
@@ -1747,6 +1920,7 @@ public sealed partial class WalletViewModel
             ConfirmSendAddress = string.Empty;
             ConfirmRecipientName = string.Empty;
             ConfirmLookalike = string.Empty;
+            ClearConfirmRequest();
             ConfirmLines.Clear();
             ClearConfirmCoins();
             _preparedAmount = 0m;

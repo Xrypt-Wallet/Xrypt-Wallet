@@ -214,7 +214,7 @@ internal static partial class Program
             RecipientRow row = vm.ExtraRecipients[0];
             ContactRow carol = vm.Profile.Contacts.First(c => c.Name == "Mira");
 
-            TextBlock? Named() => window.GetVisualDescendants().OfType<TextBlock>()
+            ContactBadge? Named() => window.GetVisualDescendants().OfType<ContactBadge>()
                 .FirstOrDefault(t => Avalonia.Automation.AutomationProperties.GetAutomationId(t) == "Send.ExtraRecipientName");
             Border? Callout() => window.GetVisualDescendants().OfType<Border>()
                 .FirstOrDefault(b => Avalonia.Automation.AutomationProperties.GetAutomationId(b) == "Send.ExtraLookalike");
@@ -223,7 +223,7 @@ internal static partial class Program
 
             row.Address = carol.Address;
             Settle();
-            bool named = Named() is { IsEffectivelyVisible: true, Text: "Contact: Mira" } && Callout() is not { IsEffectivelyVisible: true };
+            bool named = Named() is { IsEffectivelyVisible: true, ContactName: "Mira" } && Callout() is not { IsEffectivelyVisible: true };
             AddressText ends = Find<AddressText>(window, "Send.ExtraRecipientEnds");
             bool endsShown = ends.IsEffectivelyVisible && ends.Inlines!.Text == carol.Address[..6] + Ellipsis + carol.Address[^6..];
 
@@ -295,7 +295,10 @@ internal static partial class Program
                         bool marked = MarkedIndices(text, r => r.FontWeight == FontWeight.Bold).SetEquals(EndsOf(address));
                         bool inks = text.Inlines!.OfType<Run>().Where(r => r.FontWeight == FontWeight.Bold).All(r => ColorOf(r.Foreground) == ion);
                         bool whole = text.Inlines!.Text == address;
-                        bool announced = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(text).GetName() == address;
+                        // read in full, in groups of four, after what it is ("Recipient address: " or "Recipient 2 address: ")
+                        string spoken = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(text).GetName();
+                        bool announced = spoken.StartsWith("Recipient", StringComparison.Ordinal) && spoken.EndsWith(": " + Xrypt.Engine.Money.ReviewText.InGroupsOfFour(address), StringComparison.Ordinal)
+                                         && spoken.Replace(" ", string.Empty).EndsWith(address, StringComparison.Ordinal);
                         if (!marked || !inks || !whole || !announced)
                         {
                             wrong.Add($"{theme}{(several ? " (several)" : string.Empty)}: marked={marked}, inks={inks}, whole={whole}, announced={announced}");

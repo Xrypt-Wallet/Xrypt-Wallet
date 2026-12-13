@@ -470,9 +470,14 @@
                 <StackPanel Spacing="16">
                     <!-- What leaves the wallet, first and large (the exact total, fee included) -->
                     <StackPanel Spacing="4" HorizontalAlignment="Center">
-                        <TextBlock Text="You are sending" Classes="muted" FontSize="13" HorizontalAlignment="Center"/>
-                        <TextBlock Text="{Binding SendTotalText}" FontSize="34" FontWeight="Light" LetterSpacing="-0.6"
-                                   HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                        <!-- The heading of the sheet: the focus lands here when the review opens (never on Send now), so a screen reader
+                             starts at the top, and Tab goes on in reading order. -->
+                        <c:NamedTextBlock x:Name="ConfirmHeading" Text="You are sending" Classes="muted" FontSize="13" HorizontalAlignment="Center"
+                                          Focusable="True" IsTabStop="False" AutomationProperties.AutomationId="SendConfirm.Heading"
+                                          AutomationProperties.Name="Review payment" AutomationProperties.HeadingLevel="1"/>
+                        <c:NamedTextBlock AutomationProperties.AutomationId="SendConfirm.BigTotal" Text="{Binding SendTotalText}" FontSize="34" FontWeight="Light" LetterSpacing="-0.6"
+                                          AutomationProperties.Name="{Binding SendTotalText, StringFormat='Total to pay: {0}'}"
+                                          HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock AutomationProperties.AutomationId="SendConfirm.From" Text="{Binding ConfirmFromText}" Classes="caption" FontWeight="SemiBold"
                                    HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock AutomationProperties.AutomationId="SendConfirm.Summary" Text="{Binding SendSummary}" Classes="caption"
@@ -484,13 +489,14 @@
                         <StackPanel Spacing="5">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock Text="RECIPIENT" Classes="eyebrow"/>
-                                <Border Classes="pill info" Padding="7,0" IsVisible="{Binding ConfirmRecipientName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                    <TextBlock AutomationProperties.AutomationId="SendConfirm.RecipientName" Text="{Binding ConfirmRecipientName}" FontSize="10.5"/>
-                                </Border>
+                                <!-- An exact match with the address book, as in the form -->
+                                <c:ContactBadge AutomationProperties.AutomationId="SendConfirm.RecipientName" VerticalAlignment="Center"
+                                                ContactName="{Binding ConfirmRecipientName}" IsVisible="{Binding ConfirmRecipientName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                             </StackPanel>
-                            <!-- The first and last six characters stand apart; the text is the whole address, for copying -->
+                            <!-- The first and last six characters stand apart; the text is the whole address, for copying. A screen reader
+                                 reads it in full, in groups of four. -->
                             <c:AddressText Classes="mono" FontSize="12.5" LineHeight="19" AutomationProperties.AutomationId="SendConfirm.Recipient" Address="{Binding ConfirmSendAddress}" TextWrapping="Wrap"
-                                           EndBrush="{DynamicResource IonBrush}"/>
+                                           AutomationProperties.Name="{Binding ConfirmRecipientSpoken}" EndBrush="{DynamicResource IonBrush}"/>
                         </StackPanel>
                     </Border>
                     <Border Classes="inset" Padding="14,12" IsVisible="{Binding ConfirmHasSeveral}">
@@ -501,11 +507,13 @@
                                     <DataTemplate x:DataType="vm:ConfirmLine">
                                         <Grid ColumnDefinitions="*,12,Auto" Margin="0,3">
                                             <StackPanel Grid.Column="0" Spacing="1">
-                                                <TextBlock Text="{Binding Who}" FontWeight="SemiBold" FontSize="13"/>
+                                                <c:ContactBadge ContactName="{Binding ContactName}" IsVisible="{Binding IsContact}" Margin="0,0,0,2"/>
+                                                <TextBlock Text="{Binding Who}" FontWeight="SemiBold" FontSize="13" IsVisible="{Binding !IsContact}"/>
                                                 <c:AddressText Classes="mono" FontSize="11" Address="{Binding Address}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"
-                                                               EndBrush="{DynamicResource IonBrush}"/>
+                                                               AutomationProperties.Name="{Binding SpokenAddress}" EndBrush="{DynamicResource IonBrush}"/>
                                             </StackPanel>
-                                            <TextBlock Grid.Column="2" Classes="mono" FontSize="13" Text="{Binding Amount}" VerticalAlignment="Top"/>
+                                            <c:NamedTextBlock Grid.Column="2" Classes="mono" FontSize="13" Text="{Binding Amount}" VerticalAlignment="Top"
+                                                              AutomationProperties.Name="{Binding SpokenAmount}"/>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -536,11 +544,11 @@
                     <Border Classes="inset" Padding="16,14">
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Amount" Classes="muted"/>
+                                <TextBlock Text="Amount" Classes="muted" AutomationProperties.AccessibilityView="Raw"/>
                                 <!-- The space a shorter amount gives up goes between its figure and its unit, so the
                                      decimal points and the "XMR" line up. It is read out as the amount itself. -->
                                 <c:NamedTextBlock Grid.Column="1" Classes="mono" FontSize="14" HorizontalAlignment="Right" AutomationProperties.AutomationId="SendConfirm.Amount"
-                                                  AutomationProperties.Name="{Binding ConfirmAmountText}">
+                                                  AutomationProperties.Name="{Binding ConfirmAmountText, StringFormat='Amount: {0}'}">
                                     <c:NamedTextBlock.Text>
                                         <MultiBinding Converter="{x:Static c:AlignedAmount.Instance}">
                                             <Binding Path="ConfirmAmountText"/>
@@ -550,9 +558,9 @@
                                 </c:NamedTextBlock>
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Network fee" Classes="muted"/>
+                                <TextBlock Text="Network fee" Classes="muted" AutomationProperties.AccessibilityView="Raw"/>
                                 <c:NamedTextBlock Grid.Column="1" Classes="mono" FontSize="14" HorizontalAlignment="Right" AutomationProperties.AutomationId="SendConfirm.Fee"
-                                                  AutomationProperties.Name="{Binding SendFeeText}">
+                                                  AutomationProperties.Name="{Binding SendFeeText, StringFormat='Network fee: {0}'}">
                                     <c:NamedTextBlock.Text>
                                         <MultiBinding Converter="{x:Static c:AlignedAmount.Instance}">
                                             <Binding Path="SendFeeText"/>
@@ -563,9 +571,9 @@
                             </Grid>
                             <Rectangle Fill="{DynamicResource BorderSubtle}" Height="1"/>
                             <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Total" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="Total" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
                                 <c:NamedTextBlock Grid.Column="1" Classes="mono" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Right" AutomationProperties.AutomationId="SendConfirm.Total"
-                                                  AutomationProperties.Name="{Binding SendTotalText}">
+                                                  AutomationProperties.Name="{Binding SendTotalText, StringFormat='Total: {0}'}">
                                     <c:NamedTextBlock.Text>
                                         <MultiBinding Converter="{x:Static c:AlignedAmount.Instance}">
                                             <Binding Path="SendTotalText"/>
@@ -582,13 +590,35 @@
                     <Border app:CloseButtons.Enabled="True" Classes="callout" Padding="12,9" IsVisible="{Binding ConfirmRequestSource, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                         <Grid ColumnDefinitions="Auto,*">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"/>
-                            <TextBlock Grid.Column="1" AutomationProperties.AutomationId="SendConfirm.RequestSource" Text="{Binding ConfirmRequestSource}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            <c:NamedTextBlock Grid.Column="1" AutomationProperties.AutomationId="SendConfirm.RequestSource" Text="{Binding ConfirmRequestSource}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                              AutomationProperties.Name="{Binding ConfirmRequestFromName}"/>
                         </Grid>
                     </Border>
 
-                    <Border app:CloseButtons.Enabled="True" Classes="callout danger" IsVisible="{Binding ConfirmLookalike, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <!-- What the request wrote about itself, set apart under who says it and said to be unchecked (the same block as in the form) -->
+                    <Border app:CloseButtons.Enabled="True" Classes="callout" Padding="12,9" AutomationProperties.AutomationId="SendConfirm.RequestWordsCallout"
+                            IsVisible="{Binding ConfirmRequestWords, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <Border Classes="requestQuote" AutomationProperties.AutomationId="SendConfirm.RequestQuote">
+                            <StackPanel Spacing="2">
+                                <TextBlock Classes="quoteHead" AutomationProperties.AutomationId="SendConfirm.RequestSays" Text="{Binding ConfirmRequestSays}"/>
+                                <TextBlock Classes="quoteWords" AutomationProperties.AutomationId="SendConfirm.RequestWords" Text="{Binding ConfirmRequestQuote}"/>
+                                <TextBlock Classes="quoteTail" Text="Not checked by Xrypt"/>
+                            </StackPanel>
+                        </Border>
+                    </Border>
+
+                    <Border app:CloseButtons.Enabled="True" Classes="callout danger" AutomationProperties.AutomationId="SendConfirm.WarningCallout" IsVisible="{Binding ConfirmHasWarning}">
                         <StackPanel Spacing="10">
-                            <TextBlock Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="SendConfirm.Lookalike" Text="{Binding ConfirmLookalike}" TextWrapping="Wrap"/>
+                            <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding ConfirmRequestMention, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"
+                                        Foreground="{DynamicResource TextOnDanger}"/>
+                                <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="SendConfirm.RequestMention" Text="{Binding ConfirmRequestMention}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding ConfirmLookalike, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"
+                                        Foreground="{DynamicResource TextOnDanger}"/>
+                                <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="SendConfirm.Lookalike" Text="{Binding ConfirmLookalike}" TextWrapping="Wrap"/>
+                            </Grid>
                             <!-- Each recipient that resembles a known address, next to it, with the differing characters highlighted -->
                             <ItemsControl ItemsSource="{Binding ConfirmLookalikeComparisons}">
                                 <ItemsControl.ItemTemplate>
@@ -601,7 +631,11 @@
                     </Border>
 
                     <Border app:CloseButtons.Enabled="True" Classes="callout danger" IsVisible="{Binding SendFeeWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                        <TextBlock Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="SendConfirm.FeeWarning" Text="{Binding SendFeeWarning}"/>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"
+                                    Foreground="{DynamicResource TextOnDanger}"/>
+                            <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="SendConfirm.FeeWarning" Text="{Binding SendFeeWarning}"/>
+                        </Grid>
                     </Border>
 
                     <!-- Coins that arrived at addresses with different labels, and who could link them (closable; returns with the next review) -->
@@ -629,8 +663,8 @@
                         <!-- Sending needs a click (mouse, touchpad, touchscreen or pen). The button never takes
                              keyboard focus, so no key press, typed or faked, can send a payment. -->
                         <Button x:Name="ConfirmSend" Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                MinHeight="42" AutomationProperties.AutomationId="SendConfirm.Send" AutomationProperties.Name="Send now"
-                                AutomationProperties.HelpText="Needs a click. No key press can send a payment, on purpose."
+                                MinHeight="42" AutomationProperties.AutomationId="SendConfirm.Send" AutomationProperties.Name="{Binding ConfirmSendName}"
+                                AutomationProperties.HelpText="Needs a click or your screen reader's activate command. No key press can send a payment, on purpose."
                                 Command="{Binding ConfirmSendCommand}"
                                 IsEnabled="{Binding !ConfirmHeld}" Focusable="False" IsTabStop="False">
                             <TextBlock Text="Send now"/>

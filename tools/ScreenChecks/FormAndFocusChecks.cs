@@ -450,9 +450,9 @@ internal static partial class Program
         {
             vm.ShowSendConfirm = true; // opened with the wallet on screen, the way Review opens it
             Settle();
-            if (!FindIn<Button>(window, "SendConfirm.Cancel")!.IsFocused)
+            if (FindIn<Control>(window, "SendConfirm.Heading") is not { IsFocused: true })
             {
-                failed.Add("the review opened without the focus on Cancel");
+                failed.Add($"the review opened without the focus on its heading (on {(Focused(window) as Control)?.GetType().Name ?? "nothing"})");
             }
 
             Visual confirm = window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "ConfirmSheet");
@@ -542,7 +542,7 @@ internal static partial class Program
         }
 
         Expect(failed.Count == 0,
-            "Sheet focus ok: Tab cycles inside the send review and Manage without reaching Send now, Manage takes the focus, and Tab reaches Show password while a click leaves the typing in the box.",
+            "Sheet focus ok: the send review takes the focus on its heading and Tab cycles inside it and Manage without reaching Send now, Manage takes the focus, and Tab reaches Show password while a click leaves the typing in the box.",
             "Sheet focus: " + string.Join("; ", failed));
     }
 

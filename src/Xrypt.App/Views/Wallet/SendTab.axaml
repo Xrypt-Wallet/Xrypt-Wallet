@@ -50,19 +50,27 @@
                                       ItemsSource="{Binding Profile.Contacts}" SelectedItem="{Binding SelectedSendContact}"
                                       ItemTemplate="{StaticResource ContactChoice}"/>
                         </Grid>
-                        <!-- Whose it is, and the characters a glance checks: the six first and six last -->
+                        <!-- Whose it is, and the characters a glance checks: the six first and six last. "Saved contact" is the badge
+                             of an exact match with the address book; it is the only accent-styled badge, and no request can show in it. -->
                         <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding SendAddressChecked, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                            <TextBlock Classes="caption" AutomationProperties.AutomationId="Send.RecipientName" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"
-                                       Text="{Binding SendRecipientName}" IsVisible="{Binding SendRecipientName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                            <c:ContactBadge AutomationProperties.AutomationId="Send.RecipientName" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            ContactName="{Binding SendContactName}" IsVisible="{Binding SendContactName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                             <c:AddressText Grid.Column="1" Classes="mono" FontSize="12" Shorten="True" VerticalAlignment="Center" AutomationProperties.AutomationId="Send.AddressEnds"
                                            ToolTip.Tip="The six first and six last characters of the address" Address="{Binding SendAddressChecked}"
                                            EndBrush="{DynamicResource IonBrush}" SameBrush="{DynamicResource TextTertiary}"/>
                         </Grid>
-                        <!-- Starts and ends like an address you know, but is a different one -->
+                        <!-- Starts and ends like an address you know, but is a different one; or a request names a saved contact
+                             whose address it does not pay -->
                         <Border app:CloseButtons.Enabled="True" Classes="callout danger" Padding="12,9" AutomationProperties.AutomationId="Send.LookalikeCallout"
-                                IsVisible="{Binding PrimaryAddressLookalike, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                IsVisible="{Binding PrimaryAddressWarned}">
                             <StackPanel Spacing="10">
-                                <Grid ColumnDefinitions="Auto,*">
+                                <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding PrimaryAddressMention, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                    <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"
+                                            Foreground="{DynamicResource TextOnDanger}"/>
+                                    <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Send.RequestMention" Text="{Binding PrimaryAddressMention}" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextOnDanger}"/>
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding PrimaryAddressLookalike, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                     <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"
                                             Foreground="{DynamicResource TextOnDanger}"/>
                                     <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Send.Lookalike" Text="{Binding PrimaryAddressLookalike}" TextWrapping="Wrap"
@@ -80,10 +88,21 @@
                         </Border>
                         <Border app:CloseButtons.Enabled="True" Classes="callout" Padding="12,9" IsVisible="{Binding PaymentRequestNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                 Classes.warning="{Binding PaymentRequestIsProblem}">
-                            <Grid ColumnDefinitions="Auto,*">
-                                <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"/>
-                                <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Send.PaymentRequest" Text="{Binding PaymentRequestNote}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                            </Grid>
+                            <StackPanel Spacing="9">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <c:Icon Grid.Column="0" Data="{StaticResource IconLink}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"/>
+                                    <TextBlock Grid.Column="1" AutomationProperties.AutomationId="Send.PaymentRequest" Text="{Binding PaymentRequestLead}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                </Grid>
+                                <!-- The request's own words, apart from what Xrypt says: under who says them, muted, and said to be unchecked -->
+                                <Border Classes="requestQuote" Margin="24,0,0,0" AutomationProperties.AutomationId="Send.RequestQuote"
+                                        IsVisible="{Binding PaymentRequestWords, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Classes="quoteHead" AutomationProperties.AutomationId="Send.RequestSays" Text="{Binding PaymentRequestSays}"/>
+                                        <TextBlock Classes="quoteWords" AutomationProperties.AutomationId="Send.RequestWords" Text="{Binding PaymentRequestQuote}"/>
+                                        <TextBlock Classes="quoteTail" Text="Not checked by Xrypt"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                     <Grid ColumnDefinitions="*,12,Auto,12,Auto">
@@ -142,8 +161,8 @@
                                                       SelectedItem="{Binding Contact}" ItemTemplate="{StaticResource ContactChoice}"/>
                                         </Grid>
                                         <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding CheckedAddress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                            <TextBlock Classes="caption" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center" AutomationProperties.AutomationId="Send.ExtraRecipientName"
-                                                       Text="{Binding RecipientName}" IsVisible="{Binding RecipientName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                            <c:ContactBadge VerticalAlignment="Center" HorizontalAlignment="Left" AutomationProperties.AutomationId="Send.ExtraRecipientName"
+                                                            ContactName="{Binding ContactName}" IsVisible="{Binding ContactName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                             <c:AddressText Grid.Column="1" Classes="mono" FontSize="12" Shorten="True" VerticalAlignment="Center" AutomationProperties.AutomationId="Send.ExtraRecipientEnds"
                                                            ToolTip.Tip="The six first and six last characters of the address" Address="{Binding CheckedAddress}"
                                                            EndBrush="{DynamicResource IonBrush}" SameBrush="{DynamicResource TextTertiary}"/>
@@ -246,13 +265,19 @@
                         </StackPanel>
                     </Border>
 
-                    <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="44"
-                            AutomationProperties.AutomationId="Send.Review" AutomationProperties.Name="Review and send" Command="{Binding ReviewSendCommand}" IsEnabled="{Binding CanReview}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <c:Icon Data="{StaticResource IconSend}" Width="16" Height="16"/>
-                            <TextBlock Text="Review &amp; send"/>
-                        </StackPanel>
-                    </Button>
+                    <Grid>
+                        <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="44"
+                                AutomationProperties.AutomationId="Send.Review" AutomationProperties.Name="Review and send" Command="{Binding ReviewSendCommand}" IsEnabled="{Binding CanReview}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:Icon Data="{StaticResource IconSend}" Width="16" Height="16"/>
+                                <TextBlock Text="Review &amp; send"/>
+                            </StackPanel>
+                        </Button>
+                        <!-- What a screen reader is told, politely, while a payment is prepared or sent. It lies over the button and draws
+                             nothing; how the send ended is told by the outcome below, which is a live region of its own. -->
+                        <TextBlock Opacity="0" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="Send.Announcement" AutomationProperties.LiveSetting="Polite" Text="{Binding SendAnnouncement}"/>
+                    </Grid>
                     <ProgressBar IsIndeterminate="True" IsVisible="{Binding Sending}" Height="3"/>
                     <c:HelpNote InfoId="Send.Review.Info" Title="Review and send" Summary="You see the exact fee and total before anything is sent."
                                 Detail="The transaction is built and signed first, so you see the exact fee and total before it is broadcast."/>

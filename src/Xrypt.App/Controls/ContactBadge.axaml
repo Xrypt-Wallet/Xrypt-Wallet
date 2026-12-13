@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Controls.ContactBadge">
+    <!-- The "Saved contact" badge: the contact icon, those words and the name, in the accent style. It is drawn only for an
+         exact address match, and only from the address book of the vault: nothing a payment request says can be shown in it. -->
+    <Border Classes="pill accent" HorizontalAlignment="Left">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+            <c:Icon Data="{StaticResource IconContacts}" Width="12" Height="12" VerticalAlignment="Center"/>
+            <c:NamedTextBlock x:Name="Words" VerticalAlignment="Center"/>
+        </StackPanel>
+    </Border>
+</UserControl>

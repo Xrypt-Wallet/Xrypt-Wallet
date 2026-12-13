@@ -488,7 +488,7 @@ internal static partial class Program
                 }
 
                 string name = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(Find<TextBlock>(window, "SendConfirm.Amount")).GetName();
-                if (name != "0.25 XMR")
+                if (name != "Amount: 0.25 XMR")
                 {
                     failed.Add($"{theme}: the amount reads as '{name}'");
                 }

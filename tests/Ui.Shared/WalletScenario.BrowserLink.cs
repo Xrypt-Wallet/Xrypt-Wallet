@@ -106,8 +106,11 @@ public sealed partial class WalletScenario
         string amount = await _app.ReadTextAsync("Send.Amount");
         Check(amount == "0.75", "the request's amount: " + amount);
         string note = await _app.ReadTextAsync("Send.PaymentRequest");
-        Check(note.Contains("E2E order", StringComparison.Ordinal) && note.Contains("your browser (shop.example)", StringComparison.Ordinal),
-            "the request says what it is and where it came from: " + note);
+        string words = await _app.ReadTextAsync("Send.RequestWords");
+        string says = await _app.ReadTextAsync("Send.RequestSays");
+        Check(words.Contains("E2E order", StringComparison.Ordinal) && note.Contains("your browser (shop.example)", StringComparison.Ordinal)
+              && says == "shop.example says:",
+            $"the request says what it is and where it came from: {note} | {says} {words}");
     }
 
     /// <summary>Changes the amount of the request in the form, which makes the form the user's. The next request does not

@@ -21,6 +21,15 @@ public sealed record OutsidePayment(string Uri, CompanionCaller Via, string Orig
         : CompanionProtocol.IsInsecureOrigin(Origin)
             ? "your browser (" + Origin + ", not encrypted)"
             : "your browser" + (CompanionProtocol.HostOf(Origin) is { Length: > 0 } host ? " (" + host + ")" : string.Empty);
+
+    /// <summary>Gets who the request's own words are attributed to, as the quote block names them ("shop.example"): the page
+    /// the Browser link reports, or the link itself. The page is a claim of the browser extension, not something Xrypt
+    /// checked, which the block says after the words.</summary>
+    public string Speaker => Via == CompanionCaller.Link
+        ? "A monero: link"
+        : CompanionProtocol.IsInsecureOrigin(Origin)
+            ? Origin + " (not encrypted)"
+            : CompanionProtocol.HostOf(Origin) is { Length: > 0 } host ? host : "Your browser";
 }
 
 /// <summary>The outcome of a payment request from outside.</summary>

@@ -988,6 +988,10 @@
         <Style Selector="Border.pill.danger"><Setter Property="Background" Value="{DynamicResource DangerSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeDanger}" /></Style>
         <Style Selector="Border.pill.danger TextBlock"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
         <Style Selector="Border.pill.danger c|Icon"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
+        <!-- The "Saved contact" badge (ContactBadge) is the only thing drawn like this. Nothing a request says is put in it. -->
+        <Style Selector="Border.pill.accent"><Setter Property="Background" Value="{DynamicResource SurfaceSolid}" /><Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Style>
+        <Style Selector="Border.pill.accent TextBlock"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}" /></Style>
+        <Style Selector="Border.pill.accent c|Icon"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}" /></Style>
 
         <!-- Callouts (inline notices) -->
         <Style Selector="Border.callout">
@@ -1013,6 +1017,23 @@
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="LineHeight" Value="18" />
             <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <!-- What a request says about itself: set apart under who says it, muted, with a plain rule beside it. It is never
+             drawn in the accent of the Saved contact badge or in a status color. -->
+        <Style Selector="Border.requestQuote">
+            <Setter Property="BorderBrush" Value="{DynamicResource TextTertiary}" />
+            <Setter Property="BorderThickness" Value="2,0,0,0" />
+            <Setter Property="Padding" Value="10,2,0,2" />
+        </Style>
+        <Style Selector="Border.requestQuote TextBlock.quoteWords">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="FontStyle" Value="Italic" />
+        </Style>
+        <Style Selector="Border.requestQuote TextBlock.quoteHead, Border.requestQuote TextBlock.quoteTail">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="LineHeight" Value="16" />
         </Style>
 
         <!-- Outcome card (the result of a send): the badge and title take the outcome color -->

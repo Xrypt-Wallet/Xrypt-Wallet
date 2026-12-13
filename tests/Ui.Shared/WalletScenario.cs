@@ -294,12 +294,13 @@ public sealed partial class WalletScenario
 
         await _app.ClickAsync("Send.Review");
         await WaitOrFailAsync("SendConfirm.Send", "Send.Result", Seconds(180)); // builds and signs without broadcasting
-        Check(await _app.ReadTextAsync("SendConfirm.Recipient") == DecoyAddress, "the confirmation shows a different recipient");
-        Check(await _app.ReadTextAsync("SendConfirm.Amount") == "12.5 XMR", "the confirmation shows a different amount");
+        Check(ValueOf(await _app.ReadTextAsync("SendConfirm.Recipient"), address: true) == DecoyAddress, "the confirmation shows a different recipient");
+        Check(ValueOf(await _app.ReadTextAsync("SendConfirm.Amount")) == "12.5 XMR", "the confirmation shows a different amount");
         decimal fee = Xmr(await _app.ReadTextAsync("SendConfirm.Fee"));
         Check(fee > 0m && fee < 0.1m, $"implausible fee {fee}");
         decimal total = Xmr(await _app.ReadTextAsync("SendConfirm.Total"));
         Check(total == SendAmount + fee, $"total {total} is not amount + fee");
+        await CheckReviewIsReadableAsync(DecoyAddress, "12.5 XMR");
         await ShotAsync("send-confirm");
 
         await _app.ClickAsync("SendConfirm.Send");
@@ -488,7 +489,7 @@ public sealed partial class WalletScenario
         await _app.ClickAsync("Contacts.Pay");
         await EventuallyAsync(() => _app.ReadTextAsync("Send.Address"), a => a == DecoyAddress, Seconds(20), "the contact's address in the send form");
         string who = await _app.ReadTextAsync("Send.RecipientName");
-        Check(who == "Contact: " + ContactName, $"the send form names the recipient \"{who}\"");
+        Check(who == "Saved contact: " + ContactName, $"the send form names the recipient \"{who}\"");
         await _app.TypeAsync("Send.Amount", ContactAmount.ToString(CultureInfo.InvariantCulture));
         await _app.ClickAsync("Send.AddRecipient");
         await _app.TypeAsync("Send.RecipientAddress", SecondAddress);
@@ -498,10 +499,11 @@ public sealed partial class WalletScenario
         await _app.ClickAsync("Send.Review");
         await WaitOrFailAsync("SendConfirm.Send", "Send.Result", Seconds(180));
         IReadOnlyList<string> lines = await _app.ReadTextsAsync("SendConfirm.Recipients");
-        Check(lines.Contains(ContactName) && lines.Contains(DecoyAddress) && lines.Contains("1.5 XMR")
-              && lines.Contains(SecondWalletName + " (your wallet)") && lines.Contains(SecondAddress) && lines.Contains("2.25 XMR"),
+        bool Lists(string text) => lines.Any(l => ValueOf(l) == text || ValueOf(l, address: true) == text);
+        Check(Lists(ContactName) && Lists(DecoyAddress) && Lists("1.5 XMR")
+              && Lists(SecondWalletName + " (your wallet)") && Lists(SecondAddress) && Lists("2.25 XMR"),
             "the confirmation lists " + string.Join(" | ", lines));
-        Check(await _app.ReadTextAsync("SendConfirm.Amount") == "3.75 XMR", "the confirmation shows a different amount");
+        Check(ValueOf(await _app.ReadTextAsync("SendConfirm.Amount")) == "3.75 XMR", "the confirmation shows a different amount");
         decimal fee = Xmr(await _app.ReadTextAsync("SendConfirm.Fee"));
         Check(fee > 0m && fee < 0.1m, $"implausible fee {fee}");
         Check(Xmr(await _app.ReadTextAsync("SendConfirm.Total")) == ContactAmount + SecondAmount + fee, "the total is not the amounts + fee");
@@ -671,6 +673,54 @@ public sealed partial class WalletScenario
         Xmr(await _app.ReadTextAsync(await _app.IsVisibleAsync("Wallet.Spendable") ? "Wallet.Spendable" : "Wallet.Balance"));
 
     /// <summary>Parses "Spendable 351.75 XMR" or "1406.2" into the number. Masked amounts do not parse.</summary>
+    /// <summary>Walks the send review as a screen reader does (1.0.8, U3). Every value is named for what it is, and they come in
+    /// reading order: the total, the recipient (the address in full, in groups of four), then the amount, the network fee and the
+    /// total; Send now is named by the amount and the first and last six characters of the address. On Windows this is read
+    /// through UI Automation from the real program, so a screen reader hears the same.</summary>
+    private async Task CheckReviewIsReadableAsync(string address, string amount)
+    {
+        IReadOnlyList<string> texts = await _app.ReadTextsAsync("SendConfirm");
+        string[] order = ["Total to pay: ", "RECIPIENT", "Recipient address: ", "Amount: " + amount, "Network fee: ", "Total: "];
+        int at = -1;
+        foreach (string want in order)
+        {
+            int found = -1;
+            for (int i = at + 1; i < texts.Count && found < 0; i++)
+            {
+                if (texts[i].StartsWith(want, StringComparison.Ordinal))
+                {
+                    found = i;
+                }
+            }
+
+            Check(found >= 0, $"the review does not name \"{want}\" after the item above it: " + string.Join(" | ", texts));
+            if (found < 0)
+            {
+                return;
+            }
+
+            at = found;
+        }
+
+        string recipient = await _app.ReadTextAsync("SendConfirm.Recipient");
+        Check(recipient.StartsWith("Recipient address: ", StringComparison.Ordinal) && ValueOf(recipient, address: true) == address,
+            "the recipient is not read in full, in groups: " + recipient);
+        string send = await _app.ReadTextAsync("SendConfirm.Send");
+        Check(send.StartsWith("Send now", StringComparison.Ordinal) && send.Contains(amount, StringComparison.Ordinal)
+              && send.Contains(address[..6], StringComparison.Ordinal) && send.Contains(address[^6..], StringComparison.Ordinal),
+            "Send now does not say the amount and the ends of the address: " + send);
+    }
+
+    /// <summary>Returns the value of an item of the send review read from its accessible name, which says what it is first
+    /// ("Amount: 12.5 XMR" gives "12.5 XMR"). An address is read in groups of four, so with <paramref name="address"/> the
+    /// spaces go too.</summary>
+    private static string ValueOf(string spoken, bool address = false)
+    {
+        int at = spoken.IndexOf(": ", StringComparison.Ordinal);
+        string value = at < 0 ? spoken : spoken[(at + 2)..];
+        return address ? value.Replace(" ", string.Empty, StringComparison.Ordinal) : value;
+    }
+
     private static decimal Xmr(string text)
     {
         Match m = Number().Match(text);

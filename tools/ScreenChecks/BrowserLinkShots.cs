@@ -46,6 +46,7 @@ internal static partial class Program
         vm.ConfirmSendAddress = SampleAddress('5', 21);
         vm.ConfirmFromText = "From Daily";
         vm.ConfirmRequestSource = "Arrived from outside Xrypt: your browser (shop.example). Xrypt cannot confirm the sender, so check the address.";
+        vm.ApplyCapturedRequest(vm.CaptureRequest([vm.SendAddress.Trim()])); // the request's own words, as Review captures them
         vm.SendSummary = "Default priority · built and signed, not broadcast yet";
         vm.ConfirmAmountText = "1.5 XMR";
         vm.SendFeeText = "0.00003066 XMR";

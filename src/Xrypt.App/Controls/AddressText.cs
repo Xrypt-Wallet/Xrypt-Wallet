@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -176,8 +177,10 @@ public sealed class AddressText : SelectableTextBlock
 
     private sealed class AddressTextPeer(AddressText owner) : TextBlockAutomationPeer(owner)
     {
-        // The plain address. A shortened block is announced as displayed, so the full address is not read twice.
+        // The plain address, or the name the screen gives it (the review reads "Recipient address:" and the address in groups of
+        // four). A shortened block is announced as displayed, so the full address is not read twice.
         protected override string? GetNameCore() =>
-            string.IsNullOrEmpty(owner.Address) ? base.GetNameCore() : owner.Shorten ? owner.Inlines?.Text : owner.Address;
+            AutomationProperties.GetName(owner) is { Length: > 0 } given ? given
+            : string.IsNullOrEmpty(owner.Address) ? base.GetNameCore() : owner.Shorten ? owner.Inlines?.Text : owner.Address;
     }
 }

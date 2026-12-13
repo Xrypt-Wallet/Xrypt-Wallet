@@ -156,7 +156,7 @@ internal static partial class Program
 
         ComboBox picker = Find<ComboBox>(window, "Send.Contact");
         bool here = everyday.SendAddress == moved && ReferenceEquals(everyday.SelectedSendContact, carol)
-            && ReferenceEquals(picker.SelectedItem, carol) && everyday.SendRecipientName == "Contact: Zoe";
+            && ReferenceEquals(picker.SelectedItem, carol) && everyday.SendContactName == "Zoe";
         bool there = savings.SendAddress == moved && extra.Address == moved;
         bool sorted = ReferenceEquals(profile.Contacts[^1], carol);
 

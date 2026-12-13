@@ -356,11 +356,12 @@ public partial class WalletView : UserControl
                 _ = Motion.FadeInAsync(ConfirmScrim, 180);
                 _ = Motion.RiseInAsync(ConfirmSheet, distance: 16, milliseconds: 300);
 
-                // Keyboard focus moves to the review (to Cancel, the only button a key may press)
-                // instead of staying on the form behind the scrim. Where it was is noted, and it goes back there when
-                // the review closes (never to Send now, which takes no focus).
+                // Keyboard focus moves to the heading of the review instead of staying on the form behind the scrim, so a
+                // screen reader starts at the top and reads on in order (Tab then reaches the address, the notices and
+                // Cancel). Where it was is noted, and it goes back there when the review closes (never to Send now, which
+                // takes no focus).
                 _reviewFocus.Opening(ConfirmScrim);
-                Dispatcher.UIThread.Post(() => ConfirmCancel.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
+                Dispatcher.UIThread.Post(() => ConfirmHeading.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
                 break;
             case nameof(WalletViewModel.ShowSendConfirm):
                 _reviewFocus.Closed(ConfirmScrim);
