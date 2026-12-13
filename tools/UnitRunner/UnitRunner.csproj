@@ -21,6 +21,9 @@
     <!-- Recursive so tests in subfolders are picked up too; obj/bin hold generated files. -->
     <Compile Include="..\..\tests\Xrypt.Engine.Tests\**\*.cs"
              Exclude="..\..\tests\Xrypt.Engine.Tests\obj\**;..\..\tests\Xrypt.Engine.Tests\bin\**" />
+    <!-- The desktop program's platform tests (the lock watch of Linux and macOS) run here too. -->
+    <Compile Include="..\..\tests\Xrypt.App.Tests\**\*.cs"
+             Exclude="..\..\tests\Xrypt.App.Tests\obj\**;..\..\tests\Xrypt.App.Tests\bin\**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +33,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xrypt.Engine\Xrypt.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Xrypt.App\Xrypt.App.csproj" />
   </ItemGroup>
 
 </Project>

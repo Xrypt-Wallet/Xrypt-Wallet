@@ -29,11 +29,19 @@ jobs:
         # takes ends cancelled and turns the run red. The release gate names these jobs too (release.yml).
         os: [ubuntu-24.04, windows-2025, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    # On Linux the lock watch test starts a private dbus-daemon; a missing one fails the test there instead of skipping it.
+    env:
+      XRYPT_REQUIRE_DBUS: ${{ matrix.os == 'ubuntu-24.04' && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json # the exact SDK, so the runtime packs it brings are fixed too
+      - name: dbus-daemon, for the Linux lock watch test (a private bus; the runner has one already, this makes it certain)
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-daemon
       - run: dotnet restore Xrypt.sln
       - name: Build (warnings are errors)
         run: dotnet build Xrypt.sln -c Release --no-restore
@@ -42,6 +50,8 @@ jobs:
       - name: Unit tests (xUnit)
         env: { XRYPT_REAL_TOR: "${{ matrix.os != 'macos-15-intel' && '1' || '' }}" } # Linux and Windows also install the real Tor bundle and start its lyrebird (RealTorBridgeLaunchTests)
         run: dotnet test tests/Xrypt.Engine.Tests -c Release --no-build
+      - name: Unit tests (xUnit, the program's platform code: the lock watch of Linux and macOS; skipped where it cannot run)
+        run: dotnet test tests/Xrypt.App.Tests -c Release --no-build
       - name: Location tests that need root (a folder owned by another account)
         if: matrix.os == 'ubuntu-24.04'
         run: sudo -E env "PATH=$PATH" dotnet run -c Release --no-build --project tools/UnitRunner -- ReleaseVerifierAncestorTests

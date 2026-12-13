@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests of the desktop program's own platform code that need no window: the lock watch of Linux (a fake bus, and a
+    private dbus-daemon with a fake logind and screen saver) and of macOS (the Objective-C runtime, run on macOS only).
+    tools/UnitRunner compiles these sources in too, so the reflection runner runs them as well.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Xrypt.App\Xrypt.App.csproj" />
+  </ItemGroup>
+
+</Project>
