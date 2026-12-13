@@ -70,7 +70,14 @@
 
                         <!-- ===== Node ===== -->
                         <StackPanel Spacing="7">
-                            <TextBlock Text="NODE" Classes="eyebrow"/>
+                            <!-- The heading carries the words of the pill beside the route: how the connection to the address in the field is protected -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="NODE" Classes="eyebrow" VerticalAlignment="Center"/>
+                                <Border Grid.Column="1" Classes="pill" Padding="8,1" Classes.success="{Binding FieldProtection.Good}" Classes.info="{Binding FieldProtection.Info}" Classes.warning="{Binding FieldProtection.Warns}"
+                                        IsVisible="{Binding FieldProtection.Visible}" AutomationProperties.AutomationId="Manage.Protection" ToolTip.Tip="{Binding FieldProtection.Explanation}">
+                                    <TextBlock AutomationProperties.AutomationId="Manage.Protection.Text" Text="{Binding FieldProtection.Text}"/>
+                                </Border>
+                            </Grid>
                             <Grid ColumnDefinitions="*,8,Auto,8,Auto">
                                 <TextBox Classes="mono" FontSize="12.5" PlaceholderText="http://host:port" AutomationProperties.AutomationId="Manage.Node"
                                          AutomationProperties.Name="The node of this wallet" Text="{Binding NodeAddress}"/>
@@ -80,14 +87,7 @@
                             <c:NodeComboBox x:CompileBindings="False" HorizontalAlignment="Stretch" IsVisible="{Binding HasNodePresets}"
                                             AutomationProperties.AutomationId="Manage.PresetNodes" AutomationProperties.Name="Public nodes"
                                             ItemsSource="{Binding NodePresets}" SelectedItem="{Binding SelectedNodePreset}" PlaceholderText="Or choose a public node…"/>
-                            <!-- How the connection to the address in the field is protected: the words of the pill beside the route -->
-                            <StackPanel Orientation="Horizontal" IsVisible="{Binding FieldProtection.Visible}">
-                                <Border Classes="pill" Classes.success="{Binding FieldProtection.Good}" Classes.info="{Binding FieldProtection.Info}" Classes.warning="{Binding FieldProtection.Warns}"
-                                        AutomationProperties.AutomationId="Manage.Protection" ToolTip.Tip="{Binding FieldProtection.Explanation}">
-                                    <TextBlock AutomationProperties.AutomationId="Manage.Protection.Text" Text="{Binding FieldProtection.Text}"/>
-                                </Border>
-                            </StackPanel>
-                            <Border conv:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Manage.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
+                            <Border conv:CloseButtons.Enabled="True" Classes="callout warning" Padding="12,5" AutomationProperties.AutomationId="Manage.PlainHttpNote" IsVisible="{Binding ShowPlainHttpNote}">
                                 <Grid ColumnDefinitions="Auto,*">
                                     <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
                                     <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.PlainHttpNote.Text"
