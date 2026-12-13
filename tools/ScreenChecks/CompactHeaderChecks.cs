@@ -61,6 +61,7 @@ internal static partial class Program
 
                         // Nothing overlaps and nothing leaves the card.
                         Control Named(string name) => window.GetVisualDescendants().OfType<Control>().First(c => c.Name == name);
+                        Control Caption() => window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("balanceCaption"));
                         var parts = new List<(string Name, Rect Box)>();
                         foreach (string name in new[] { "Switcher", "BarActions", "BarBadges", "BalanceBlock", "BalanceBadges", "SyncLine" })
                         {
@@ -122,12 +123,12 @@ internal static partial class Program
                                 failed.Add($"{what}: the pills {b2} are not beside the balance {b1}");
                             }
 
-                            if (Named("BalanceCaption").IsEffectivelyVisible)
+                            if (Caption().IsEffectivelyVisible)
                             {
                                 failed.Add($"{what}: the balance label still shows");
                             }
                         }
-                        else if (!Named("BalanceCaption").IsEffectivelyVisible)
+                        else if (!Caption().IsEffectivelyVisible)
                         {
                             failed.Add($"{what}: the balance label is gone from the normal header");
                         }

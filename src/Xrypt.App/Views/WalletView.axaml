@@ -160,7 +160,7 @@
             <Setter Property="MaxWidth" Value="420"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-        <Style Selector="Grid#WalletRoot.compact TextBlock#BalanceCaption">
+        <Style Selector="Grid#WalletRoot.compact TextBlock.balanceCaption">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
         <Style Selector="Grid#WalletRoot.compact ProgressBar">
@@ -349,7 +349,7 @@
                      and below it the value in a currency (Settings > Network & privacy > Price rates) -->
                 <Grid x:Name="BalanceArea" ColumnDefinitions="*,Auto,Auto,*" RowDefinitions="Auto,Auto">
                 <StackPanel x:Name="BalanceBlock" Spacing="4" HorizontalAlignment="Center">
-                    <TextBlock x:Name="BalanceCaption" Text="{Binding BalanceLabel}" Classes="eyebrow" HorizontalAlignment="Center"/>
+                    <TextBlock Text="{Binding BalanceLabel}" Classes="eyebrow balanceCaption" HorizontalAlignment="Center"/>
                     <StackPanel x:Name="AmountRow" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <!-- NamedTextBlock, because a plain TextBlock built from Runs has no accessible name in Avalonia -->
                         <!-- The balance: light whole numerals, a smaller fraction in bright blue, and its last eight decimals dimmed -->
