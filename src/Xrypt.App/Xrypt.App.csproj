@@ -45,6 +45,9 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="QRCoder" Version="1.8.0" />
+    <!-- The D-Bus transport of the Linux lock watch (Platform/DBusLockBus.cs). Avalonia.FreeDesktop already brings
+         this package, so the version is the one in the graph; it is listed in THIRD-PARTY-NOTICES.md. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
     <!-- QRCoder 1.8 needs these two for its GDI+ bitmap renderers, which the app never uses (QrCodeView reads
          only the module matrix). Their assets are excluded from the build, so they are neither shipped nor
          listed in THIRD-PARTY-NOTICES.md. The versions stay the ones QRCoder requests. -->
@@ -62,6 +65,9 @@
     <InternalsVisibleTo Include="ScreenChecks" />
     <!-- The in-process end-to-end test keeps its profile in a throwaway folder (AppServices.TestProfile). -->
     <InternalsVisibleTo Include="Xrypt.Ui.Headless" />
+    <!-- The lock watch tests (tests/Xrypt.App.Tests), also compiled into the reflection runner. -->
+    <InternalsVisibleTo Include="Xrypt.App.Tests" />
+    <InternalsVisibleTo Include="UnitRunner" />
   </ItemGroup>
 
 </Project>

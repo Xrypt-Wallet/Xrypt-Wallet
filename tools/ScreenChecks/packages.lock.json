@@ -258,6 +258,7 @@
           "Microsoft.Win32.SystemEvents": "[6.0.0, )",
           "QRCoder": "[1.8.0, )",
           "System.Drawing.Common": "[6.0.0, )",
+          "Tmds.DBus.Protocol": "[0.94.1, )",
           "Xrypt.Engine": "[1.0.0, )"
         }
       },
