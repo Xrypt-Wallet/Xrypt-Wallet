@@ -466,7 +466,8 @@ pill with the state of the node connection: `HTTPS · PINNED`, `HTTPS · READ TH
 `HTTP · PLAIN`, `ONION`, `I2P` or `LOCAL`. Press it for a short explanation and a link to Manage, Name & node, which shows the
 same words under the node address. On a window under 680 px high the balance header is compact: the balance and its
 Spendable and Maturing pills share one line. A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in
-Tor and its `https://` node otherwise.
+Tor and its `https://` node otherwise. A wallet added beside a mainnet wallet starts on that wallet's node instead,
+and a default node set in Settings is kept.
 
 <p align="center">
   <img src="docs/screenshots/wallet-node-pill.png" width="49%" alt="The node pill beside the route, open on a plain http node" />

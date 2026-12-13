@@ -15,9 +15,10 @@ review clearer, also to screen readers, and adds a Check for updates button.
   `http://` ones under *Plain http (not authenticated)*. Choosing or typing a plain `http://` node shows a closable
   note on what anyone carrying the connection (a Tor exit relay, your network) can do. The `.onion` and `https://`
   nodes that Cake Wallet and SethForPrivacy publish are listed, the `.onion` ones while the route is Tor or a proxy;
-  an `https://` preset is read at first use and offered a pin, like a typed address. A new mainnet wallet whose
-  node field still holds the stock local address starts on the Cake Wallet `.onion` node on the built-in Tor, and on
-  its `https://` node otherwise. Wallets keep the node they have.
+  an `https://` preset is read at first use and offered a pin, like a typed address. A new mainnet wallet starts on
+  the Cake Wallet `.onion` node on the built-in Tor, and on its `https://` node otherwise, unless it starts from a
+  node you chose: the node of the wallet on screen, or a default node set in Settings. Wallets keep the node they
+  have.
 - The two Rino nodes are removed: their addresses no longer exist. A wallet saved with one keeps it as a typed
   address.
 - Linux and macOS lock the wallet when the session locks or the computer goes to sleep, as Windows did. On Linux

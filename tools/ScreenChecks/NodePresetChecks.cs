@@ -25,7 +25,7 @@ internal static partial class Program
         CheckRemovedPresetStillWorks(failed);
         CheckNewWalletDefaults(failed);
         Expect(failed.Count == 0,
-            "Node presets ok: every preset's transport matches its address and carries its source and date; the .onion and https nodes come first and every http node sits under Plain http (not authenticated); the .onion nodes are left out on Direct; a wallet saved with a removed preset (Rino) works as one with a typed address; a new mainnet wallet starts on the Cake Wallet .onion node on the built-in Tor and on its https node on Direct.",
+            "Node presets ok: every preset's transport matches its address and carries its source and date; the .onion and https nodes come first and every http node sits under Plain http (not authenticated); the .onion nodes are left out on Direct; a wallet saved with a removed preset (Rino) works as one with a typed address; a new mainnet wallet starts on the Cake Wallet .onion node on the built-in Tor and on its https node on Direct, and one added beside a mainnet wallet keeps that wallet's node.",
             "Node presets: " + string.Join("; ", failed));
     }
 
@@ -296,11 +296,22 @@ internal static partial class Program
             add.NetworkIndex = 1;
             bool addReturns = add.DaemonAddress == "http://127.0.0.1:38081";
 
-            if (!create || !returns || !keepsTyped || !stagenetLocal || !keepsSettings || !torList || directList || !followsRoute || !addOnion || !addHttps || !addReturns)
+            // Beside a mainnet wallet on the user's own node at the stock port, a new wallet keeps that node, also after a
+            // trip to another network: the node of the wallet on screen is one the user chose (the Windows end-to-end test
+            // of 1.0.8 caught it being replaced by the offered node).
+            var ownNode = new WalletCredentials { Name = "Own node", Network = MoneroNetwork.Mainnet, DaemonAddress = "http://127.0.0.1:18081", Kind = WalletKind.ViewOnly, Address = SampleAddress('4', 62) };
+            WalletViewModel ownHost = ProfileViewModel.ForPreview(new WalletProfile { Wallets = { ownNode }, ActiveWalletId = ownNode.Id }).Start();
+            var beside = new AddWalletViewModel(ownHost.Profile);
+            bool keepsOwn = beside.DaemonAddress == "http://127.0.0.1:18081";
+            beside.NetworkIndex = 1;
+            beside.NetworkIndex = 0;
+            keepsOwn &= beside.DaemonAddress == "http://127.0.0.1:18081";
+
+            if (!create || !returns || !keepsTyped || !stagenetLocal || !keepsSettings || !torList || directList || !followsRoute || !addOnion || !addHttps || !addReturns || !keepsOwn)
             {
                 failed.Add($"new wallet defaults: Tor '{tor0}', Direct '{direct0}', back to stagenet={returns}, typed node kept={keepsTyped}, stagenet local={stagenetLocal}, " +
                            $"Settings default kept={keepsSettings}, list with onion on Tor={torList} on Direct={directList}, follows the route={followsRoute}, " +
-                           $"Add wallet onion={addOnion} https={addHttps} returns={addReturns}");
+                           $"Add wallet onion={addOnion} https={addHttps} returns={addReturns}, own mainnet node kept beside its wallet={keepsOwn} ('{beside.DaemonAddress}')");
             }
         }
         finally

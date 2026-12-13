@@ -38,7 +38,12 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         _name = $"Wallet {profile.Profile.Wallets.Count + 1}";
         _networkIndex = (int)(current?.Network ?? MoneroNetwork.Stagenet);
         _daemonAddress = current?.DaemonAddress ?? AppServices.Instance.DefaultDaemonAddress;
-        if (_networkIndex == 0 && ProtectedDefault(_daemonAddress) is { } offered)
+
+        // The node of the wallet on screen is one the user chose (their own node on 127.0.0.1:18081 looks like the stock
+        // address but is not), so a new wallet keeps it, and gets it back when the network returns to Mainnet. Only a field
+        // this screen fills itself is offered the protected public node.
+        _inheritedMainnetNode = current is { Network: MoneroNetwork.Mainnet } ? current.DaemonAddress : null;
+        if (current is null && _networkIndex == 0 && ProtectedDefault(_daemonAddress) is { } offered)
         {
             _daemonAddress = _autoNode = offered.Url; // a mainnet wallet starts on a node that authenticates itself
         }
@@ -51,6 +56,10 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     /// <summary>The node this screen put in the field for a mainnet wallet, so it can go back when the network changes; null
     /// when it did not (a node the user typed or picked is never touched).</summary>
     private string? _autoNode;
+
+    /// <summary>The node of the mainnet wallet on screen when the screen opened, which a new mainnet wallet keeps; null when
+    /// that wallet is on another network.</summary>
+    private readonly string? _inheritedMainnetNode;
 
     /// <summary>Returns the protected public node a new mainnet wallet is offered in place of the stock address on this
     /// computer: on the built-in Tor its .onion node, otherwise its https:// node. Null when the field holds a node the user
@@ -208,7 +217,11 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         WipeSeed();
         string port = value switch { 1 => "38081", 2 => "28081", _ => "18081" };
         string current = (DaemonAddress ?? string.Empty).Trim();
-        if (value == 0 && ProtectedDefault(current) is { } offered)
+        if (value == 0 && _inheritedMainnetNode is { } inherited && current is "http://127.0.0.1:18081" or "http://127.0.0.1:38081" or "http://127.0.0.1:28081" or "")
+        {
+            DaemonAddress = inherited; // back on Mainnet: the node of the wallet on screen, as when the screen opened
+        }
+        else if (value == 0 && ProtectedDefault(current) is { } offered)
         {
             DaemonAddress = _autoNode = offered.Url;
         }
