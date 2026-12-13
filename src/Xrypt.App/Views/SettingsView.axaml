@@ -433,11 +433,11 @@
                                     <!-- In these rows the switch comes first, so Tab reaches it before the "i" of its note -->
                                     <Grid ColumnDefinitions="*,Auto" AutomationProperties.AutomationId="Settings.SystemLockPanel">
                                         <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center"
-                                                      AutomationProperties.AutomationId="Settings.LockWhenSystemLocks" AutomationProperties.Name="Lock when Windows locks or goes to sleep"
+                                                      AutomationProperties.AutomationId="Settings.LockWhenSystemLocks" AutomationProperties.Name="Lock when the system locks or goes to sleep"
                                                       IsChecked="{Binding LockWhenSystemLocksShown}" IsEnabled="{x:Static vm:SettingsViewModel.SystemLockSupported}"/>
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
-                                            <TextBlock Text="Lock when Windows locks or goes to sleep" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.LockWhenSystemLocks.Info" Title="Lock when Windows locks or goes to sleep"
+                                            <TextBlock Text="Lock when the system locks or goes to sleep" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <c:HelpNote InfoId="Settings.LockWhenSystemLocks.Info" Title="Lock when the system locks or goes to sleep"
                                                         Summary="Your keys leave memory when the computer locks or sleeps."
                                                         Detail="Starts on. Locking stops the wallet backends and removes the vault key from memory, so a computer that is locked or asleep does not hold your keys."/>
                                             <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Settings.SystemLockProblem"

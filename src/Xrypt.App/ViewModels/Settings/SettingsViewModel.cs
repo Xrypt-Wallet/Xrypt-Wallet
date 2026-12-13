@@ -21,14 +21,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// vault; off by default).</summary>
     [ObservableProperty] private bool _keepSyncProgress;
 
-    /// <summary>Gets or sets whether the wallet locks when Windows locks the session or goes to
-    /// sleep (Windows only).</summary>
+    /// <summary>Gets or sets whether the wallet locks when the system locks the session or goes to
+    /// sleep (Windows, Linux and macOS).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LockWhenSystemLocksShown))]
     private bool _lockWhenSystemLocks;
 
-    /// <summary>Gets or sets the switch as shown: on only where the setting can work, so a system that never reports a
-    /// lock or a sleep (Linux, macOS) does not show a disabled switch in the on position. The saved setting itself is
+    /// <summary>Gets or sets the switch as shown: on only where the setting can work, so a system that reports neither a
+    /// lock nor a sleep does not show a disabled switch in the on position. The saved setting itself is
     /// left as it is.</summary>
     public bool LockWhenSystemLocksShown
     {
@@ -42,18 +42,19 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Gets whether the switch works: unless Windows refused both registrations, it still locks for the one
-    /// that works.</summary>
-    public static bool SystemLockSupported => OperatingSystem.IsWindows() && !ScreenLockMonitor.NothingWorks;
+    /// <summary>Gets whether the switch works: unless the system refused both registrations (or this is a system the
+    /// program has no part for), it still locks for the one that works.</summary>
+    public static bool SystemLockSupported => ScreenLockMonitor.Available && !ScreenLockMonitor.NothingWorks;
 
-    /// <summary>Gets what Windows refused (to report session locks, sleep, or both), or an empty string; shown below
-    /// the setting.</summary>
-    public static bool SystemLockFailed => ScreenLockMonitor.Failed || !OperatingSystem.IsWindows();
+    /// <summary>Gets whether something does not work (the system refused to report session locks, sleep, or both);
+    /// <see cref="SystemLockProblem"/> shows below the setting then.</summary>
+    public static bool SystemLockFailed => ScreenLockMonitor.Failed || !ScreenLockMonitor.Available;
 
-    public static string SystemLockProblem => !OperatingSystem.IsWindows() ? NotWindowsLockText : ScreenLockMonitor.Problem ?? string.Empty;
+    /// <summary>Gets what the system refused, or on a system with no part for it, that only the idle time applies.</summary>
+    public static string SystemLockProblem => !ScreenLockMonitor.Available ? NoSystemLockText : ScreenLockMonitor.Problem ?? string.Empty;
 
-    /// <summary>Shown below the setting on systems other than Windows, where nothing reports a lock or a sleep.</summary>
-    internal const string NotWindowsLockText = "Windows only. On this system Xrypt locks only after the idle time set above.";
+    /// <summary>Shown below the setting on a system the program has no lock watch for.</summary>
+    internal const string NoSystemLockText = "This system does not report when it locks or sleeps. Xrypt locks only after the idle time set above.";
 
     /// <summary>Gets or sets the appearance: 0 dark (the default), 1 light, 2 as set in the operating
     /// system, 3 Monero (black and orange).</summary>

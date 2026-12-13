@@ -34,8 +34,8 @@ public sealed class AppSettings
     /// <summary>Gets or sets the idle lock in minutes without input; 0 means never.</summary>
     public int AutoLockMinutes { get; set; } = 10;
 
-    /// <summary>Gets or sets whether the wallet locks when Windows locks the session or goes to sleep (on by default,
-    /// Windows only).</summary>
+    /// <summary>Gets or sets whether the wallet locks when the system locks the session or goes to sleep (on by default,
+    /// on Windows, Linux and macOS).</summary>
     public bool LockWhenSystemLocks { get; set; } = true;
 
     /// <summary>Gets or sets whether balances on the wallet screen are hidden until

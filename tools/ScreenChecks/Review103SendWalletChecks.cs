@@ -39,7 +39,7 @@ internal static partial class Program
         CheckRemoveCountsWhatGoes();
         CheckShownPasswordDragSelectionIsCollapsed();
         CheckShownPasswordMaskedAfterMenu();
-        CheckSystemLockRowOffWindows();
+        CheckSystemLockRow();
         CheckSharedCountRefusalHasNoWait();
         CheckIdleClearsTheCreateScreen();
         CheckSmallFractionKeepsTheLockTime();
@@ -682,30 +682,65 @@ internal static partial class Program
         }
     }
 
-    /// <summary>OH1-05: off Windows, where nothing reports a lock or a sleep, the "Lock when Windows locks" switch shows
-    /// off (the saved setting is left alone) with a caption that says only the idle time applies. On Windows it shows
-    /// the setting.</summary>
-    private static void CheckSystemLockRowOffWindows()
+    /// <summary>OH1-05 and 1.0.8 M2: the "Lock when the system locks or goes to sleep" switch works on Windows, Linux and macOS.
+    /// It shows the saved setting with no caption when every part works. When the system would report only one of the two
+    /// events, the caption names what is missing and the switch stays usable; when it would report neither, the switch shows
+    /// off and disabled with the caption, and the saved setting is left alone. The messages are forced here, because no
+    /// monitor is attached in a check.</summary>
+    private static void CheckSystemLockRow()
     {
-        var vm = new SettingsViewModel { Section = SettingsSection.Security, LockWhenSystemLocks = true };
-        var window = new MainWindow { DataContext = new MainWindowViewModel(vm), Width = 1080, Height = 760 };
-        window.Show();
+        // The wording of each system, as the monitor of the system produces it.
+        static string? Wording(bool session, bool sleep) =>
+            OperatingSystem.IsWindows() ? ScreenLockMonitor.Describe(session, sleep)
+            : OperatingSystem.IsMacOS() ? MacLockMonitor.Describe(session, sleep)
+            : LinuxLockMonitor.Describe(session, sleep, delay: true);
+
+        (bool? shown, bool enabled, bool caption, string text, bool kept) Row(bool session, bool sleep)
+        {
+            ScreenLockMonitor.Report(session, sleep, Wording(session, sleep));
+            var vm = new SettingsViewModel { Section = SettingsSection.Security, LockWhenSystemLocks = true };
+            var window = new MainWindow { DataContext = new MainWindowViewModel(vm), Width = 1080, Height = 760 };
+            window.Show();
+            try
+            {
+                Settle();
+                ToggleSwitch? toggle = FindIn<ToggleSwitch>(window, "Settings.LockWhenSystemLocks");
+                bool captionShown = OnScreen(window, "Settings.SystemLockProblem");
+                string captionText = FindIn<TextBlock>(window, "Settings.SystemLockProblem")?.Text ?? string.Empty;
+                bool? isChecked = toggle?.IsChecked;
+                bool isEnabled = toggle?.IsEnabled ?? false;
+                vm.LockWhenSystemLocksShown = false; // a click on the switch: it reaches the setting only where the switch works
+                bool followed = SettingsViewModel.SystemLockSupported ? !vm.LockWhenSystemLocks : vm.LockWhenSystemLocks;
+                return (isChecked, isEnabled, captionShown, captionText, followed);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         try
         {
-            Settle();
-            bool windows = OperatingSystem.IsWindows();
-            ToggleSwitch? toggle = FindIn<ToggleSwitch>(window, "Settings.LockWhenSystemLocks");
-            bool shownRight = toggle is not null && toggle.IsChecked == (windows && SettingsViewModel.SystemLockSupported);
-            bool caption = windows || (OnScreen(window, "Settings.SystemLockProblem") && SettingsViewModel.SystemLockProblem == SettingsViewModel.NotWindowsLockText);
-            vm.LockWhenSystemLocksShown = false;
-            bool settingKept = windows || vm.LockWhenSystemLocks;
-            Expect(shownRight && caption && settingKept,
-                "System lock row ok: off Windows the switch shows off with a caption that only the idle time applies, and the saved setting is left alone.",
-                $"System lock row: switch shown right={shownRight} ({toggle?.IsChecked}), caption={caption}, setting kept={settingKept}");
+            var all = Row(session: true, sleep: true);
+            var noSession = Row(session: false, sleep: true);
+            var noSleep = Row(session: true, sleep: false);
+            var neither = Row(session: false, sleep: false);
+
+            bool working = all.shown == true && all.enabled && !all.caption && all.kept;
+            bool oneMissing = noSession.shown == true && noSession.enabled && noSession.caption && noSession.text == Wording(false, true)
+                              && noSleep.shown == true && noSleep.enabled && noSleep.caption && noSleep.text == Wording(true, false);
+            bool bothMissing = neither.shown == false && !neither.enabled && neither.caption && neither.text == Wording(false, false) && neither.kept;
+            string[] words = [Wording(false, true)!, Wording(true, false)!, Wording(false, false)!, LinuxLockMonitor.Describe(true, true, delay: false)!, MacLockMonitor.Describe(false, true)!, MacLockMonitor.Describe(true, false)!];
+            bool plain = words.All(w => !w.Contains('\u2014') && w.Contains("idle lock still works", StringComparison.Ordinal) && w.EndsWith('.'))
+                         && noSession.text != noSleep.text && noSleep.text != neither.text;
+            Expect(working && oneMissing && bothMissing && plain,
+                "System lock row ok: the switch shows the saved setting on every system, a missing session lock or sleep is named in a caption with the switch still usable, and with neither reported it is off and disabled with the saved setting kept.",
+                $"System lock row: working={working} (shown {all.shown}, enabled {all.enabled}, caption {all.caption}), one missing={oneMissing} ({noSession.text} / {noSleep.text}), " +
+                $"both missing={bothMissing} (shown {neither.shown}, enabled {neither.enabled}, caption {neither.caption}, kept {neither.kept}), wording={plain}");
         }
         finally
         {
-            window.Close();
+            ScreenLockMonitor.Report(session: true, sleep: true, problem: null);
         }
     }
 

@@ -346,7 +346,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Locks now, as Ctrl+L would, because Windows locked the session. The computer keeps running, so
+    /// <summary>Locks now, as Ctrl+L would, because the system locked the session. The computer keeps running, so
     /// the lock takes as long as it needs (backends stopped, files shredded, sync progress kept when
     /// enabled).</summary>
     public void LockForSystem()
@@ -355,11 +355,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         LeaveUnlockUnderWay();
         if (_profile is { } profile)
         {
-            _ = LockLoggedAsync(profile, "Windows locked");
+            _ = LockLoggedAsync(profile, "the system locked");
         }
     }
 
-    /// <summary>Handles Windows going to sleep or hibernation, which does not wait for anything the handler
+    /// <summary>Handles the system going to sleep or hibernation, which does not wait for anything the handler
     /// defers: the backends are ended and the vault key is zeroed here, before this returns, and the rest of the
     /// lock (shredding their files) follows. Call it on the UI thread.</summary>
     public void LockForSleep()
@@ -416,7 +416,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            Log.Error("Locking when Windows locked did not finish cleanly", ex);
+            Log.Error("Locking when the system locked did not finish cleanly", ex);
         }
     }
 
@@ -1613,7 +1613,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         _profile?.Active?.WindowActivated();
     }
 
-    /// <summary>Reports at start that Windows refused to report locks and sleep, so "Lock when Windows locks or
+    /// <summary>Reports that the system would not report locks and sleep, so "Lock when the system locks or
     /// goes to sleep" cannot work here (Settings shows it as unavailable).</summary>
     internal void SystemLockUnavailable(string problem) => ShowNotice(problem, warning: true, offersSettings: true);
 

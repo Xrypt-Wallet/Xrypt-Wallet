@@ -118,7 +118,9 @@ public partial class WalletApp : Application
                 mainVm.EnhancedSecurityOffFromCommandLine();
             }
 
-            // Windows locking or going to sleep also locks the wallet (Settings, on by default).
+            // The system locking the session or going to sleep also locks the wallet (Settings, on by default). Linux
+            // finishes starting after the window opened and reports a problem through ProblemFound.
+            ScreenLockMonitor.ProblemFound += problem => mainVm.SystemLockUnavailable(problem);
             window.Opened += (_, _) =>
             {
                 if (ScreenLockMonitor.Attach(window) is { } problem)
@@ -137,7 +139,7 @@ public partial class WalletApp : Application
             {
                 if (AppServices.Instance.Settings.LockWhenSystemLocks)
                 {
-                    mainVm.LockForSleep(); // completed before Windows is answered, because it waits for nothing more
+                    mainVm.LockForSleep(); // completed before the system is answered, because none of them waits for more
                 }
             };
 

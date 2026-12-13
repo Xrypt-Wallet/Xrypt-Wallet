@@ -1,173 +1,159 @@
-using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Xrypt.Engine.Logging;
 
 namespace Xrypt.App;
 
-/// <summary>Locks the wallet when Windows locks the session (Win+L, a locking screen saver, a user
-/// switch) or is about to sleep or hibernate, while the "Lock when Windows locks or goes to sleep"
-/// setting is on (the default). The backends stop and the session key is zeroed, so a locked or
-/// sleeping computer keeps the keys in memory no longer than .NET does. It does nothing outside
-/// Windows.
+/// <summary>Locks the wallet when the system locks the session (Win+L, a locking screen saver, a user switch) or is
+/// about to sleep or hibernate, while the "Lock when the system locks or goes to sleep" setting is on (the default).
+/// The backends stop and the session key is zeroed, so a locked or sleeping computer keeps the keys in memory no
+/// longer than .NET does.
 ///
-/// Sleep arrives through two channels, because a computer in Modern Standby may not send the window
-/// the classic message: the window power message and a suspend and resume registration, which Windows
-/// calls on a thread of its own. Either channel runs <see cref="SystemSleeping"/> to completion before
-/// answering, because Windows does not wait for work a handler defers.</summary>
-internal static class ScreenLockMonitor
+/// One surface for the three systems, and one part each: <c>ScreenLockMonitor.Windows.cs</c> (window messages and the
+/// suspend registration), <see cref="LinuxLockMonitor"/> (logind and the screen savers on D-Bus) and
+/// <see cref="MacLockMonitor"/> (the notification centers of Foundation and AppKit). Every part ends a sleep the same
+/// way: <see cref="SystemSleeping"/> runs to completion before the part answers the system, because none of the three
+/// waits for work a handler defers.</summary>
+internal static partial class ScreenLockMonitor
 {
-    // Held in static fields, because the window keeps only the delegate passed to its hook list and Windows
-    // keeps only a pointer.
-    private static readonly Win32Properties.CustomWndProcHookCallback Hook = OnWindowMessage;
-    private static readonly PowerCallback PowerHook = OnPowerEvent;
-    private static IntPtr _powerRegistration;
-
-    /// <summary>Raised on the UI thread when Windows locks the session while the computer keeps
-    /// running.</summary>
+    /// <summary>Raised on the UI thread when the system locks the session while the computer keeps running.</summary>
     public static event Action? SystemLocking;
 
-    /// <summary>Raised on the UI thread when Windows is about to sleep or hibernate. A handler must complete the
+    /// <summary>Raised on the UI thread when the system is about to sleep or hibernate. A handler must complete the
     /// urgent work (backends stopped, key zeroed) before it returns, because the computer sleeps right
     /// after.</summary>
     public static event Action? SystemSleeping;
 
-    /// <summary>Gets a message for the user about what does not work, or null. Windows may refuse to report
-    /// session locks, sleep, or both; the idle lock works regardless.</summary>
+    /// <summary>Raised on the UI thread when a part that finishes starting after <see cref="Attach"/> returned (Linux,
+    /// which talks to D-Bus) found something that does not work. The message is the same as <see cref="Problem"/>.</summary>
+    public static event Action<string>? ProblemFound;
+
+    /// <summary>Gets a message for the user about what does not work, or null. The system may refuse to report session
+    /// locks, sleep, or both; the idle lock works regardless.</summary>
     public static string? Problem { get; private set; }
 
-    /// <summary>Gets whether part of the setting does not work on this computer because Windows refused one or both
-    /// registrations.</summary>
+    /// <summary>Gets whether part of the setting does not work on this computer.</summary>
     public static bool Failed => Problem is not null;
+
+    /// <summary>Gets whether the program has a part for this operating system at all.</summary>
+    public static bool Available => OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
 
     private static bool _sessionWorks = true, _sleepWorks = true;
 
-    /// <summary>Gets whether Windows refused both registrations, in which case the setting does nothing. With one
-    /// registration working the setting still applies to that event and remains usable (<see cref="Problem"/> names
-    /// the missing one).</summary>
+    /// <summary>Gets whether neither the session lock nor the sleep can be reported, in which case the setting does
+    /// nothing. With one of them working the setting still applies to that event and remains usable
+    /// (<see cref="Problem"/> names the missing one).</summary>
     public static bool NothingWorks => !_sessionWorks && !_sleepWorks;
 
-    /// <summary>Starts listening once the window has a handle. Returns what does not work, or null.</summary>
+    /// <summary>Starts listening once the window has a handle (on the UI thread, which is the main thread on macOS).
+    /// Returns what does not work when that is already known, or null. Linux finishes later and then raises
+    /// <see cref="ProblemFound"/>.</summary>
     public static string? Attach(Window window)
     {
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
+            return AttachWindows(window);
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            AttachLinux();
             return null;
         }
 
-        Win32Properties.AddWndProcHookCallback(window, Hook);
-        bool session = Twice(() => window.TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero
-            && WTSRegisterSessionNotification(hwnd, NotifyForThisSession));
-        bool sleep = Twice(RegisterPower);
-        Apply(session, sleep);
-        if (Problem is not null)
+        if (OperatingSystem.IsMacOS())
         {
-            Log.Warn("Windows does not report session locks or sleep (session " + (session ? "ok" : "no") + ", sleep " + (sleep ? "ok" : "no") + ").");
+            return AttachMac();
         }
 
-        return Problem;
+        return null;
     }
 
-    /// <summary>Records which registrations Windows accepted (internal so a check can set each result).</summary>
-    internal static void Apply(bool session, bool sleep)
+    /// <summary>Records which of the two events the system will report and what to tell the user (internal so a check
+    /// can set each result).</summary>
+    internal static void Report(bool session, bool sleep, string? problem)
     {
         (_sessionWorks, _sleepWorks) = (session, sleep);
-        Problem = Describe(session, sleep);
+        Problem = problem;
     }
 
-    /// <summary>Returns the message for the user when a registration was refused, or null when both
-    /// succeeded.</summary>
-    internal static string? Describe(bool session, bool sleep) =>
-        (session, sleep) switch
-        {
-            (true, true) => null,
-            (false, true) => Refused("the session locks", still: "the computer sleeps"),
-            (true, false) => Refused("the computer sleeps", still: "the session locks"),
-            _ => "Windows refused the requests to report when the session locks or the computer sleeps, so Xrypt cannot lock at those moments. The idle lock still works, with its time set in Settings.",
-        };
+    // Linux: the watch lives for the whole program.
+    private static LinuxLockMonitor? _linux;
 
-    private static string Refused(string what, string still) =>
-        $"Windows refused the request to report when {what}, so Xrypt cannot lock at that moment. It still locks when {still}, and the idle lock still works, with its time set in Settings.";
+    private static void AttachLinux()
+    {
+        var monitor = new LinuxLockMonitor(new DBusLockBus(), OnUiThread, () => SystemLocking?.Invoke(), () => SystemSleeping?.Invoke(), LinuxLockMonitor.SleepWait);
+        _linux = monitor;
+        _ = Task.Run(() => StartLinuxAsync(monitor)); // off the UI thread, so the bus library keeps no UI context
+    }
 
-    /// <summary>A failed registration is retried once, because the window handle can arrive slightly late.</summary>
-    internal static bool Twice(Func<bool> register)
+    private static async Task StartLinuxAsync(LinuxLockMonitor monitor)
     {
         try
         {
-            return register() || register();
+            LinuxLockStatus status = await monitor.StartAsync().ConfigureAwait(false);
+            string? problem = status.Problem;
+            Report(status.Session, status.Sleep, problem);
+            if (problem is not null)
+            {
+                Log.Warn("Linux does not report all session locks or sleep (session " + (status.Session ? "ok" : "no") + ", sleep " + (status.Sleep ? "ok" : "no") + ", sleep delay lock " + (status.Delay ? "ok" : "no") + ").");
+                Dispatcher.UIThread.Post(() => ProblemFound?.Invoke(problem));
+            }
         }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or SEHException)
+        catch (Exception ex)
         {
-            return false;
+            // StartAsync does not throw; this keeps a bug in it from ending the program.
+            Log.Warn("Starting the lock watch failed: " + ex.GetType().Name);
         }
     }
 
-    private static bool RegisterPower()
+    private static string? AttachMac()
     {
-        if (_powerRegistration != IntPtr.Zero)
+        MacInstall result = MacLockMonitor.Install(
+            () => RunOnUiThreadAndWait(() => SystemLocking?.Invoke(), MacLockMonitor.SleepWait),
+            () => RunOnUiThreadAndWait(() => SystemSleeping?.Invoke(), MacLockMonitor.SleepWait),
+            requireMainThread: true);
+        string? problem = MacLockMonitor.Describe(result.Session, result.Sleep);
+        Report(result.Session, result.Sleep, problem);
+        if (problem is not null)
         {
-            return true;
+            Log.Warn("macOS does not report session locks or sleep (session " + (result.Session ? "ok" : "no") + ", sleep " + (result.Sleep ? "ok" : "no") + ").");
         }
 
-        var parameters = new DeviceNotifySubscribeParameters { Callback = Marshal.GetFunctionPointerForDelegate(PowerHook), Context = IntPtr.Zero };
-        return PowerRegisterSuspendResumeNotification(DeviceNotifyCallback, ref parameters, out _powerRegistration) == 0 && _powerRegistration != IntPtr.Zero;
+        return problem;
     }
 
-    internal static IntPtr OnWindowMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    /// <summary>Runs <paramref name="work"/> on the UI thread: at once when already there, otherwise queued ahead of
+    /// ordinary work.</summary>
+    private static Task OnUiThread(Action work)
     {
-        if (msg == WM_WTSSESSION_CHANGE && wParam == WTS_SESSION_LOCK)
-        {
-            SystemLocking?.Invoke();
-        }
-        else if (msg == WM_POWERBROADCAST && wParam == PBT_APMSUSPEND)
-        {
-            SystemSleeping?.Invoke(); // runs on the UI thread and completes before the message is answered
-        }
-
-        return IntPtr.Zero;
-    }
-
-    /// <summary>Handles the Windows suspend and resume notice, which arrives on its own thread. The work is
-    /// posted to the UI thread and awaited for slightly less than the time Windows allows a handler.</summary>
-    private static uint OnPowerEvent(IntPtr context, uint type, IntPtr setting)
-    {
-        if (type == PowerSuspend)
+        if (Dispatcher.UIThread.CheckAccess())
         {
             try
             {
-                Dispatcher.UIThread.InvokeAsync(() => SystemSleeping?.Invoke(), DispatcherPriority.Send).GetTask().Wait(TimeSpan.FromMilliseconds(1500));
+                work();
+                return Task.CompletedTask;
             }
             catch (Exception ex)
             {
-                Log.Warn("Locking before sleep did not finish: " + ex.GetType().Name);
+                return Task.FromException(ex);
             }
         }
 
-        return 0;
+        return Dispatcher.UIThread.InvokeAsync(work, DispatcherPriority.Send).GetTask();
     }
 
-    private const uint WM_WTSSESSION_CHANGE = 0x02B1;
-    private const uint WM_POWERBROADCAST = 0x0218;
-    private static readonly IntPtr WTS_SESSION_LOCK = 0x7;
-    internal static readonly IntPtr PBT_APMSUSPEND = 0x4;
-    private const uint PowerSuspend = 0x4;
-    private const uint NotifyForThisSession = 0;
-    private const uint DeviceNotifyCallback = 2;
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate uint PowerCallback(IntPtr context, uint type, IntPtr setting);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DeviceNotifySubscribeParameters
+    /// <summary>Runs <paramref name="work"/> on the UI thread and returns when it has finished, or after
+    /// <paramref name="wait"/> at most.</summary>
+    private static void RunOnUiThreadAndWait(Action work, TimeSpan wait)
     {
-        public IntPtr Callback;
-        public IntPtr Context;
+        try
+        {
+            OnUiThread(work).Wait(wait);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Locking at a system event did not finish: " + ex.GetType().Name);
+        }
     }
-
-    [DllImport("wtsapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool WTSRegisterSessionNotification(IntPtr hWnd, uint dwFlags);
-
-    [DllImport("powrprof.dll")]
-    private static extern uint PowerRegisterSuspendResumeNotification(uint flags, ref DeviceNotifySubscribeParameters recipient, out IntPtr registrationHandle);
 }
