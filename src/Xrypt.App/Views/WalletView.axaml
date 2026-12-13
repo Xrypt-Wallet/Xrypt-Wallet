@@ -136,6 +136,40 @@
             <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}"/>
         </Style>
 
+        <!-- The compact header, for a window under 680 px high (WalletView.axaml.cs sets the class, the paddings and the amount
+             sizes): the balance and its Spendable and Maturing pills share one line, the label is left out (the balance keeps
+             its accessible name), and the sync bar and the rows around it tighten. Above that height nothing here applies. -->
+        <Style Selector="Grid#BalanceArea > StackPanel#BalanceBlock">
+            <Setter Property="Grid.ColumnSpan" Value="4"/>
+        </Style>
+        <Style Selector="Grid#BalanceArea > WrapPanel#BalanceBadges">
+            <Setter Property="Grid.Row" Value="1"/>
+            <Setter Property="Grid.ColumnSpan" Value="4"/>
+            <Setter Property="Margin" Value="0,8,0,0"/>
+        </Style>
+        <Style Selector="Grid#WalletRoot.compact Grid#BalanceArea > StackPanel#BalanceBlock">
+            <Setter Property="Grid.Column" Value="1"/>
+            <Setter Property="Grid.ColumnSpan" Value="1"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Grid#WalletRoot.compact Grid#BalanceArea > WrapPanel#BalanceBadges">
+            <Setter Property="Grid.Row" Value="0"/>
+            <Setter Property="Grid.Column" Value="2"/>
+            <Setter Property="Grid.ColumnSpan" Value="1"/>
+            <Setter Property="Margin" Value="14,0,0,0"/>
+            <Setter Property="MaxWidth" Value="420"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Grid#WalletRoot.compact TextBlock#BalanceCaption">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="Grid#WalletRoot.compact ProgressBar">
+            <Setter Property="MinHeight" Value="2"/>
+        </Style>
+        <Style Selector="Grid#WalletRoot.compact ComboBox.switcher">
+            <Setter Property="MinHeight" Value="36"/>
+        </Style>
+
         <!-- Initials avatar (contacts): a translucent tint of the contact hue, set in the row (Controls/HueTint.cs) -->
         <Style Selector="Border.avatar">
             <Setter Property="Width" Value="38"/>
@@ -175,11 +209,11 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid Margin="28,14,28,22" RowDefinitions="Auto,Auto,*">
+    <Grid x:Name="WalletRoot" Margin="28,14,28,22" RowDefinitions="Auto,Auto,*">
 
         <!-- ================= Wallet bar, balance, node sync ================= -->
-        <Border Grid.Row="0" Classes="card" app:Entrance.Rise="0" Padding="20,12,22,18">
-            <StackPanel Spacing="12">
+        <Border x:Name="HeaderCard" Grid.Row="0" Classes="card" app:Entrance.Rise="0" Padding="20,12,22,18">
+            <StackPanel x:Name="HeaderStack" Spacing="12">
                 <!-- Wallet switcher, add, manage · network · refresh, lock -->
                 <Grid x:Name="WalletBar" ColumnDefinitions="Auto,Auto,*,Auto">
                     <ComboBox Grid.Column="0" Classes="switcher" x:Name="Switcher" MinWidth="120" MaxWidth="360"
@@ -313,8 +347,9 @@
 
                 <!-- The balance block sits in the middle of the card and holds only the label, the amount with its eye,
                      and below it the value in a currency (Settings > Network & privacy > Price rates) -->
+                <Grid x:Name="BalanceArea" ColumnDefinitions="*,Auto,Auto,*" RowDefinitions="Auto,Auto">
                 <StackPanel x:Name="BalanceBlock" Spacing="4" HorizontalAlignment="Center">
-                    <TextBlock Text="{Binding BalanceLabel}" Classes="eyebrow" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="BalanceCaption" Text="{Binding BalanceLabel}" Classes="eyebrow" HorizontalAlignment="Center"/>
                     <StackPanel x:Name="AmountRow" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <!-- NamedTextBlock, because a plain TextBlock built from Runs has no accessible name in Avalonia -->
                         <!-- The balance: light whole numerals, a smaller fraction in bright blue, and its last eight decimals dimmed -->
@@ -343,7 +378,7 @@
 
                 <!-- Spendable, Maturing and Frozen, only when they differ from the balance, in their own row below the
                      block -->
-                <WrapPanel x:Name="BalanceBadges" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,-4,0,0">
+                <WrapPanel x:Name="BalanceBadges" Orientation="Horizontal" HorizontalAlignment="Center">
                     <WrapPanel.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.Or}">
                             <Binding Path="HasLocked"/>
@@ -367,9 +402,10 @@
                         </StackPanel>
                     </Border>
                 </WrapPanel>
+                </Grid>
 
                 <!-- Node sync tracker -->
-                <StackPanel Spacing="8">
+                <StackPanel x:Name="SyncStack" Spacing="8">
                     <!-- The sync line is centered; the label stays at the right edge and the bar spans the full width -->
                     <Grid ColumnDefinitions="*,Auto,*">
                         <StackPanel Grid.Column="1" x:Name="SyncLine" Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="640">

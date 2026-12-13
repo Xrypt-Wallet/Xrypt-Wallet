@@ -457,8 +457,9 @@ address proves which node answers; offered while the route is Tor or a proxy), t
 http (not authenticated)*, the `http://` ones. A Tor exit relay or your network can read and change what a plain `http://`
 node sends, so choosing or typing one shows a closable note saying so. Beside the route, the wallet header has a second
 pill with the state of the node connection: `HTTPS · PINNED`, `HTTPS · READ THIS SESSION`, `HTTPS · NOT CHECKED`,
-`HTTP · PLAIN`, `ONION` or `LOCAL`. Press it for a short explanation and a link to Manage, Name & node, which shows the
-same words under the node address. A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in
+`HTTP · PLAIN`, `ONION`, `I2P` or `LOCAL`. Press it for a short explanation and a link to Manage, Name & node, which shows the
+same words under the node address. On a window under 680 px high the balance header is compact: the balance and its
+Spendable and Maturing pills share one line. A new mainnet wallet is offered the Cake Wallet `.onion` node on the built-in
 Tor and its `https://` node otherwise.
 
 ### Pin a node's certificate

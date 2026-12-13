@@ -303,6 +303,7 @@ internal static partial class Program
         CheckNodePresets();
         CheckPlainHttpNoteScreens();
         CheckNodeProtection(outDir);
+        CheckCompactHeader(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

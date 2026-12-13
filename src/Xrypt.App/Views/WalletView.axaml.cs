@@ -67,6 +67,9 @@ public partial class WalletView : UserControl
         ((Flyout)ProtectionButton.Flyout!).FlyoutPresenterClasses.Add("helpNote");
         ProtectionManage.Click += (_, _) => ((Flyout)ProtectionButton.Flyout!).Hide();
 
+        // Below a window height the header takes the compact layout (see UpdateCompact).
+        SizeChanged += (_, _) => UpdateCompact();
+
         // Send now holds again whenever it moves in the window while the review shows: a callout above it closed (the
         // second click of a double-click on its X would otherwise land on Send now), a late notice, a resize or a scroll.
         ConfirmSend.LayoutUpdated += (_, _) => NoteSendNowPlace();
@@ -120,6 +123,48 @@ public partial class WalletView : UserControl
         }
 
         _sendNowPlace = new Point(x, y);
+    }
+
+    /// <summary>The window height under which the header is compact: the balance and its Spendable and Maturing pills share
+    /// one line, the balance label is left out, and the rows around the header tighten. A window of this height or taller
+    /// keeps the header as it was.</summary>
+    internal const double CompactBelowHeight = 680;
+
+    private bool? _compact;
+
+    /// <summary>Returns whether a window <paramref name="height"/> high gets the compact header.</summary>
+    internal static bool IsCompactHeight(double height) => height < CompactBelowHeight;
+
+    /// <summary>Switches the header between its two layouts by the height of the window. The values stand where the layout
+    /// has no style of its own (a local value in the markup would beat one).</summary>
+    private void UpdateCompact()
+    {
+        bool compact = TopLevel.GetTopLevel(this) is { } top && IsCompactHeight(top.ClientSize.Height);
+        if (_compact == compact)
+        {
+            return;
+        }
+
+        _compact = compact;
+        if (compact)
+        {
+            WalletRoot.Classes.Add("compact");
+        }
+        else
+        {
+            WalletRoot.Classes.Remove("compact");
+        }
+
+        WalletRoot.Margin = compact ? new Thickness(28, 8, 28, 12) : new Thickness(28, 14, 28, 22);
+        HeaderCard.Padding = compact ? new Thickness(20, 8, 22, 10) : new Thickness(20, 12, 22, 18);
+        HeaderStack.Spacing = compact ? 6 : 12;
+        SyncStack.Spacing = compact ? 4 : 8;
+        Tabs.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(0, 16, 0, 0);
+        BalanceText.FontSize = compact ? 32 : 46;
+        if (BalanceText.Inlines is { Count: >= 3 } parts)
+        {
+            parts[1].FontSize = parts[2].FontSize = compact ? 20 : 27;
+        }
     }
 
     /// <summary>The width of the word beside the Manage icon (and the space before it), measured while it shows.</summary>
@@ -328,6 +373,7 @@ public partial class WalletView : UserControl
         // box).
         _shortcutHost = TopLevel.GetTopLevel(this);
         _shortcutHost?.AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
+        UpdateCompact();
         if (_vm is null && DataContext is WalletViewModel vm)
         {
             _vm = vm;
