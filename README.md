@@ -499,7 +499,8 @@ showed at the start); nothing is pinned again by itself. A pin proves who the no
 - **History.** One line per transaction (status, date, labels, incoming, outgoing and the account's running
   balance). Filter by received, sent or pending, search labels, notes, transaction ids and amounts, and click a
   transaction for its details: confirmations, which of your addresses received it, where it went, the fee, and a
-  private note sealed in the vault. Export CSV includes the notes.
+  private note sealed in the vault. Export CSV asks which rows (the whole account, or what the filter shows) and which
+  columns to write, and leaves the notes out unless you choose them.
 
 ### Change a password
 

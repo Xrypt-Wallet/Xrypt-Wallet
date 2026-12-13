@@ -150,7 +150,9 @@ public partial class WalletView : UserControl
                 return;
             }
 
-            System.Windows.Input.ICommand? close = open.ShowSendConfirm ? open.CancelSendCommand
+            System.Windows.Input.ICommand? close = open.HistorySync.Question is { } question ? question.ChooseAnotherCommand
+                : open.ExportSheet is { } exportSheet ? exportSheet.CloseCommand
+                : open.ShowSendConfirm ? open.CancelSendCommand
                 : open.ShowManage ? open.CloseManageCommand
                 : null;
             if (close is not null ? close.CanExecute(null) : CancelEditorWithFocus(open))
@@ -281,6 +283,7 @@ public partial class WalletView : UserControl
         base.OnDetachedFromVisualTree(e);
         _shortcutHost?.RemoveHandler(KeyDownEvent, OnShortcutKeyDown);
         _shortcutHost = null;
+        _vm?.HistorySync.Dismiss(); // a question about the export's folder still open ends, and writes nothing
         Unsubscribe();
         _vm = null;
         _toastSequence++; // a running toast ends now, not seconds later on a view that is gone
@@ -384,7 +387,7 @@ public partial class WalletView : UserControl
 
     private void OnCopyRequested(string text, string what) => _ = CopyToClipboardAsync(text, what);
 
-    private void OnExportHistoryRequested() => _ = ExportHistoryAsync();
+    private void OnExportHistoryRequested(HistoryCsvOptions options) => _ = ExportHistoryAsync(options);
 
     /// <summary>Shows brief feedback at the bottom of the window, on whichever tab is
     /// open.</summary>
@@ -446,8 +449,9 @@ public partial class WalletView : UserControl
     /// and drops its wallet, so an export whose dialog outlived that writes nothing.</summary>
     internal bool ShowsWallet(WalletViewModel vm) => _vm is not null && ReferenceEquals(_vm, vm);
 
-    /// <summary>Saves the history as CSV through the platform save dialog.</summary>
-    private async Task ExportHistoryAsync()
+    /// <summary>Saves the history as CSV, with the rows and columns chosen in the export sheet, through the platform save
+    /// dialog. A folder that a cloud service syncs is asked about before the file is written.</summary>
+    private async Task ExportHistoryAsync(HistoryCsvOptions options)
     {
         if (DataContext is not WalletViewModel vm)
         {
@@ -461,25 +465,42 @@ public partial class WalletView : UserControl
                 return;
             }
 
-            IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            IStorageFile? file;
+            while (true)
             {
-                Title = "Export the transaction history",
-                SuggestedFileName = $"xrypt-history-{DateTime.Now:yyyyMMdd}.csv",
-                DefaultExtension = "csv",
-                FileTypeChoices = new[] { new FilePickerFileType("CSV") { Patterns = new[] { "*.csv" } } },
-            });
+                file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Export the transaction history",
+                    SuggestedFileName = $"xrypt-history-{DateTime.Now:yyyyMMdd}.csv",
+                    DefaultExtension = "csv",
+                    FileTypeChoices = new[] { new FilePickerFileType("CSV") { Patterns = new[] { "*.csv" } } },
+                });
 
-            if (file is null)
-            {
-                return; // canceled by the user
+                if (file is null)
+                {
+                    return; // canceled by the user
+                }
+
+                if (!ShowsWallet(vm))
+                {
+                    return; // the vault locked, or another screen replaced the wallet, while the dialog was open
+                }
+
+                SyncChoice choice = file.TryGetLocalPath() is { } path
+                    ? await PickedFile.AskIfSyncedAsync(path, folder => vm.HistorySync.AskAsync(folder, isSeedBackup: false))
+                    : SyncChoice.SaveHere;
+                if (!ShowsWallet(vm))
+                {
+                    return; // the question was open while the wallet left the screen
+                }
+
+                if (choice == SyncChoice.SaveHere)
+                {
+                    break;
+                }
             }
 
-            if (!ShowsWallet(vm))
-            {
-                return; // the vault locked, or another screen replaced the wallet, while the dialog was open
-            }
-
-            await PickedFile.WriteTextAsync(file, vm.BuildHistoryCsv());
+            await PickedFile.WriteTextAsync(file, vm.BuildHistoryCsv(options));
             ShowToast("The history is exported.");
         }
         catch (Exception ex)

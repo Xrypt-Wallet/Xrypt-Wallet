@@ -5,6 +5,7 @@
              xmlns:conv="clr-namespace:Xrypt.App"
              xmlns:c="clr-namespace:Xrypt.App.Controls"
              xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
+             xmlns:v="clr-namespace:Xrypt.App.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1080" d:DesignHeight="714"
@@ -687,6 +688,10 @@
                 <w:ManageSheet x:Name="ManageSheet" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </ScrollViewer>
         </Border>
+
+        <!-- ===== Export CSV: which rows and columns, then the question about a synced folder for the file ===== -->
+        <v:HistoryExportSheet Grid.Row="0" Grid.RowSpan="3" Margin="-28,-14,-28,-22" DataContext="{Binding ExportSheet}"/>
+        <v:SyncedFolderSheet Grid.Row="0" Grid.RowSpan="3" Margin="-28,-14,-28,-22" DataContext="{Binding HistorySync}"/>
 
         <!-- ===== Idle lock countdown, so the wallet never disappears while being read. It comes after the two sheets, so it
              shows and takes clicks over them too, and over a sheet it sits at the top (styles: Border.lockCountdown). ===== -->

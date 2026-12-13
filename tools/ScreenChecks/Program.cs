@@ -299,6 +299,7 @@ internal static partial class Program
         CheckReview106();
         CheckReview108(outDir);
         CheckReview108Backup(outDir);
+        CheckReview108Export(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

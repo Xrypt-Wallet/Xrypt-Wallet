@@ -322,7 +322,7 @@
                     </TextBox.InnerLeftContent>
                 </TextBox>
                 <Button Grid.Column="6" Classes="ghost" VerticalAlignment="Center" AutomationProperties.AutomationId="History.Export" AutomationProperties.Name="Export CSV"
-                        Command="{Binding ExportHistoryCommand}" ToolTip.Tip="Save the transactions of this account (with your notes) as a CSV file">
+                        Command="{Binding ExportHistoryCommand}" ToolTip.Tip="Save the transactions of this account as a CSV file: you choose the rows and columns first">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <c:Icon Data="{StaticResource IconDownload}" Width="16" Height="16"/>
                         <TextBlock Text="Export CSV"/>

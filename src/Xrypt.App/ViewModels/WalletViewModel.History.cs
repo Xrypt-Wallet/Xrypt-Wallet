@@ -295,31 +295,75 @@ public sealed partial class WalletViewModel
         await FetchTxKeyAsync();
     }
 
-    /// <summary>Raised by Export CSV; the view shows the save dialog and writes <see
-    /// cref="BuildHistoryCsv"/>.</summary>
-    public event Action? ExportHistoryRequested;
+    /// <summary>Raised when the export sheet is confirmed; the view shows the save dialog and writes <see
+    /// cref="BuildHistoryCsv"/> with the choices made.</summary>
+    public event Action<HistoryCsvOptions>? ExportHistoryRequested;
 
+    /// <summary>Gets the sheet that asks which rows and columns to export while it is open, or null.</summary>
+    [ObservableProperty] private HistoryExportSheetViewModel? _exportSheet;
+
+    /// <summary>Gets the place of the question about a synced folder for the exported file.</summary>
+    public SyncPrompt HistorySync { get; } = new();
+
+    /// <summary>Opens the export sheet: which rows, which columns, and what the file will be.</summary>
     [RelayCommand]
-    private void ExportHistory() => ExportHistoryRequested?.Invoke();
-
-    /// <summary>Returns the history as CSV for spreadsheets, notes included. Every row of the
-    /// account is written, whatever the filter shows.</summary>
-    public string BuildHistoryCsv()
+    private void ExportHistory()
     {
+        var sheet = new HistoryExportSheetViewModel(_entries.Count, History.Count);
+        sheet.Confirmed += options =>
+        {
+            ExportSheet = null;
+            ExportHistoryRequested?.Invoke(options);
+        };
+        sheet.Closed += () =>
+        {
+            if (ReferenceEquals(ExportSheet, sheet))
+            {
+                ExportSheet = null;
+            }
+        };
+        ExportSheet = sheet;
+    }
+
+    /// <summary>Returns the history as CSV for spreadsheets: the rows and columns <paramref name="options"/> choose, the
+    /// whole account with transaction IDs and without notes when none are given.</summary>
+    public string BuildHistoryCsv(HistoryCsvOptions? options = null)
+    {
+        HistoryCsvOptions o = options ?? HistoryCsvOptions.Default;
         var sb = new StringBuilder();
-        sb.AppendLine("date,type,amount_xmr,fee_xmr,height,txid,note");
-        foreach (TransferEntry t in _entries)
+        sb.Append("date,type,amount_xmr,fee_xmr,height");
+        if (o.TransactionIds)
+        {
+            sb.Append(",txid");
+        }
+
+        if (o.Notes)
+        {
+            sb.Append(",note");
+        }
+
+        sb.AppendLine();
+        IEnumerable<TransferEntry> rows = o.OnlyShown ? History.Select(r => r.Entry) : _entries;
+        foreach (TransferEntry t in rows)
         {
             // Transaction ID, type and date never contain commas or quotes (hex, fixed words, fixed
             // format); a note may.
-            string note = _secrets.TxNotes.GetValueOrDefault(t.TxId) ?? string.Empty;
             sb.Append(t.Date).Append(',')
               .Append(t.Type).Append(',')
               .Append(MoneroRpcClient.AtomicToXmr(t.Amount).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
               .Append(MoneroRpcClient.AtomicToXmr(t.Fee).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
-              .Append(t.Height).Append(',')
-              .Append(t.TxId).Append(',')
-              .Append(CsvField(note)).AppendLine();
+              .Append(t.Height);
+            if (o.TransactionIds)
+            {
+                sb.Append(',').Append(t.TxId);
+            }
+
+            if (o.Notes)
+            {
+                sb.Append(',').Append(CsvField(_secrets.TxNotes.GetValueOrDefault(t.TxId) ?? string.Empty));
+            }
+
+            sb.AppendLine();
         }
 
         return sb.ToString();

@@ -591,7 +591,8 @@ export whose wallet left the screen meanwhile.
 folder that a cloud service keeps in sync, and if it does it asks a closable question that names the service:
 *Choose another folder* (which Esc and the close button answer too), *Save encrypted instead* (a seed backup only) or
 *Save here anyway*. Nothing is written until one is answered, and a screen that is left, a lock or a sleep while the
-question is open answers *Choose another folder*. The detection is a best effort and uses no network and keeps nothing: it reads the OneDrive
+question is open answers *Choose another folder*. The history export asks the same, with a lighter text and without
+the encrypted choice. The detection is a best effort and uses no network and keeps nothing: it reads the OneDrive
 variables and the accounts under `HKCU\Software\Microsoft\OneDrive\Accounts`, Dropbox's `info.json`, `iCloudDrive`,
 Box's folder and the mounted volume labeled "Google Drive" (Windows); `~/Library/Mobile Documents`,
 `~/Library/CloudStorage/*` and, when iCloud keeps them, Desktop and Documents (macOS); Dropbox's `info.json`, the
@@ -1392,7 +1393,7 @@ offline by anyone with a copy of the vault. Use a long passphrase with high entr
 weakest passwords (common words, sequences, keyboard runs, repeats), but its estimator is a heuristic, not a full
 dictionary model (`zxcvbn` would be better).
 
-**What you export or share.** History CSV exports include transaction notes in plain text. A payment proof (a
+**What you export or share.** History CSV exports are plain text and list every payment; the sheet before the export asks which rows and columns to write, and leaves the notes out unless they are chosen, and a transaction ID in the file lets anyone holding it find the payment on the chain. A payment proof (a
 transaction key) proves one payment and nothing else. A reserve proof tells whoever checks it how much was proven
 (at least the amount given, or everything the wallet holds when no amount was given), and also which transactions
 paid the proven coins and their key images, so the checker can recognize the transaction that later spends them. A signed message proves
