@@ -178,13 +178,6 @@ internal static class MacLockMonitor
         }
     }
 
-    /// <summary>Posts the screen-locked notification to the distributed center, as the system does (for the tests).</summary>
-    internal static void PostScreenLocked()
-    {
-        IntPtr center = Msg(Cls("NSDistributedNotificationCenter"), Sel("defaultCenter"));
-        MsgPostDistributed(center, Sel("postNotificationName:object:userInfo:deliverImmediately:"), NSString(ScreenIsLockedName), IntPtr.Zero, IntPtr.Zero, 1);
-    }
-
     /// <summary>Posts the will-sleep notification to the workspace center, as the system does (for the tests). The
     /// center delivers it before this returns.</summary>
     internal static void PostWillSleep()
@@ -192,10 +185,6 @@ internal static class MacLockMonitor
         IntPtr center = Msg(Msg(Cls("NSWorkspace"), Sel("sharedWorkspace")), Sel("notificationCenter"));
         MsgPostLocal(center, Sel("postNotificationName:object:"), NSString(WillSleepName), IntPtr.Zero);
     }
-
-    /// <summary>Runs the run loop of the calling thread for a short time, so a distributed notification posted to
-    /// this process is delivered (for the tests, which have no main run loop).</summary>
-    internal static void PumpRunLoop(double seconds) => CFRunLoopRunInMode(NSString("kCFRunLoopDefaultMode"), seconds, 0);
 
     private static readonly Dictionary<string, IntPtr> Strings = [];
 
@@ -221,7 +210,6 @@ internal static class MacLockMonitor
 
     private const string ObjC = "/usr/lib/libobjc.dylib";
     private const string LibSystem = "/usr/lib/libSystem.dylib";
-    private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
 
     [DllImport(ObjC)]
     private static extern IntPtr objc_getClass([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
@@ -253,17 +241,10 @@ internal static class MacLockMonitor
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern void MsgAddLocal(IntPtr receiver, IntPtr selector, IntPtr observer, IntPtr observerSelector, IntPtr name, IntPtr sender);
 
-    // postNotificationName:object:userInfo:deliverImmediately: (BOOL is one byte)
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
-    private static extern void MsgPostDistributed(IntPtr receiver, IntPtr selector, IntPtr name, IntPtr sender, IntPtr userInfo, byte deliverImmediately);
-
     // postNotificationName:object:
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern void MsgPostLocal(IntPtr receiver, IntPtr selector, IntPtr name, IntPtr sender);
 
     [DllImport(LibSystem)]
     private static extern int pthread_main_np();
-
-    [DllImport(CoreFoundation)]
-    private static extern int CFRunLoopRunInMode(IntPtr mode, double seconds, byte returnAfterSourceHandled);
 }
