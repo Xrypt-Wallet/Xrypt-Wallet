@@ -578,9 +578,6 @@ public sealed partial class WalletViewModel
             ? shown
             : null;
 
-    /// <summary>The first sentence of the offer.</summary>
-    internal const string NodeCertOfferText = "The certificate of this wallet's node is not pinned. This session accepts only the one it shows now:";
-
     public string NodeCertOfferFingerprint => _sessionCertificate is { } shown ? InTwoRows(shown.Fingerprint) : string.Empty;
 
     /// <summary>Gets the advice under the fingerprint; a secure wallet keeps nothing, so its pin is set in the stored

@@ -276,7 +276,7 @@ internal static partial class Program
         try
         {
             Border offer = Find<Border>(window, "Wallet.NodeCertOffer");
-            bool shown = offer.IsEffectivelyVisible && Find<TextBlock>(window, "Wallet.NodeCertOffer.Text").Text == WalletViewModel.NodeCertOfferText
+            bool shown = offer.IsEffectivelyVisible && Find<TextBlock>(window, "Wallet.NodeCertOffer.Text").Text == "Unpinned certificate for this session"
                          && Find<TextBlock>(window, "Wallet.NodeCertOffer.Fingerprint").Text == WalletViewModel.InTwoRows(TofuShownPin)
                          && Find<TextBlock>(window, "Wallet.NodeCertOffer.Advice").Text == "Compare it with the one your node's operator gives. Pin it to keep it for every session."
                          && Find<Button>(window, "Wallet.NodeCertOffer.Pin").IsEffectivelyVisible && Find<Button>(window, "Wallet.NodeCertOffer.Skip").IsEffectivelyVisible;
