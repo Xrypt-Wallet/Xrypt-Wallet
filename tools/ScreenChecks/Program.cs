@@ -886,7 +886,7 @@ internal static partial class Program
         };
         AppServices.Instance.Tor.ShowForPreview(state, pct, detail, state == TorState.Ready ? "127.0.0.1:61442" : "");
         var vm = new SettingsViewModel { NetworkMode = 1, Section = SettingsSection.Network };
-        vm.TorBinaryHint = @"Empty means: C:\ProgramData\Xrypt\tor\v15.0.24\tor.exe";
+        vm.TorBinaryHint = @"Detected Tor path: C:\ProgramData\Xrypt\tor\v15.0.24\tor.exe";
         if (state == TorState.Ready)
         {
             vm.TorTestOk = true;

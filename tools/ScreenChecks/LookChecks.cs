@@ -621,7 +621,6 @@ internal static partial class Program
             {
                 Measure(w, "header label (secondary on a pane)", TextSaying(w, "BALANCE"), 4.5);
                 Measure(w, "sync line (secondary mono)", FindIn<TextBlock>(w, "Wallet.SyncText"), 4.5);
-                Measure(w, "spendable pill", FindIn<TextBlock>(w, "Wallet.Spendable"), 4.5);
                 Measure(w, "maturing pill", FindIn<TextBlock>(w, "Wallet.Maturing"), 4.5);
                 Measure(w, "network pill", TextSaying(FindIn<Control>(w, "Wallet.NetworkBadge")!, "Stagenet"), 4.5);
                 Measure(w, "route pill", FindIn<TextBlock>(w, "Wallet.RouteText"), 4.5);
@@ -650,7 +649,7 @@ internal static partial class Program
                 Settle();
                 Measure(w, "primary button (ink on arc)", TextSaying(w, "Review & send"), 4.5);
                 Measure(w, "glass button", TextSaying(w, "Send max"), 4.5);
-                Measure(w, "caption on a pane (tertiary)", TextSaying(w, "You see the exact fee and total"), 4.5);
+                Measure(w, "caption on a pane (tertiary)", TextSaying(w, "Review the total and network fee"), 4.5);
                 Measure(w, "eyebrow on a pane", TextSaying(w, "DESTINATION ADDRESS"), 4.5);
             }
             finally
@@ -667,7 +666,7 @@ internal static partial class Program
                 Measure(w, "disabled primary", TextSaying(w, "Review & send"), 4.5);
                 Measure(w, "disabled field hint", w.GetVisualDescendants().OfType<TextBox>().First(t => !t.IsEffectivelyEnabled && t.IsEffectivelyVisible)
                     .GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "PART_Placeholder"), 4.5);
-                Measure(w, "warning callout", TextSaying(w, "This wallet is watch-only"), 4.5);
+                Measure(w, "warning callout", TextSaying(w, "Watch-only wallets cannot send"), 4.5);
             }
             finally
             {
@@ -679,7 +678,7 @@ internal static partial class Program
             try
             {
                 Measure(w, "inset label (secondary)", TextSaying(w, "Network fee"), 4.5);
-                Measure(w, "inset caption (tertiary)", TextSaying(w, "The fee is part of the signed"), 4.5);
+                Measure(w, "inset caption (tertiary)", TextSaying(w, "The signed transaction includes"), 4.5);
                 Measure(w, "inset eyebrow", TextSaying(w, "RECIPIENT"), 4.5);
                 Measure(w, "sheet caption (tertiary)", FindIn<TextBlock>(w, "SendConfirm.Hint"), 4.5);
             }
@@ -692,7 +691,7 @@ internal static partial class Program
             w = ShowSettings(new SettingsViewModel { Section = SettingsSection.Security });
             try
             {
-                Measure(w, "settings section caption (tertiary)", TextSaying(w, "When Xrypt locks"), 4.5);
+                Measure(w, "settings section caption (tertiary)", TextSaying(w, "Automatic locking and local storage"), 4.5);
                 Measure(w, "settings rail item", TextSaying(w, "Network & privacy"), 4.5);
                 Measure(w, "Save changes with nothing to save (disabled primary)", TextSaying(w, "Save changes"), 4.5);
             }

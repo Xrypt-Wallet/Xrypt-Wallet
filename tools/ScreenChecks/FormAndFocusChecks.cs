@@ -110,7 +110,7 @@ internal static partial class Program
             vm.WipeRealOnDuress = true;
             Settle();
             bool bound = wipe.IsChecked == true;
-            bool matches = sentence.Contains("(to unlock, or to change its password)", StringComparison.Ordinal)
+            bool matches = sentence.Contains("to unlock or change a password", StringComparison.Ordinal)
                 && !sentence.Contains("node", StringComparison.OrdinalIgnoreCase);
             Expect(matches && bound,
                 "Wipe sentence ok: the sentence names unlocking and a duress password change, and says nothing about a node.",

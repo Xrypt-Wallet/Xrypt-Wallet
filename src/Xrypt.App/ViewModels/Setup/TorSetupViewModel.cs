@@ -42,13 +42,13 @@ public sealed partial class TorSetupViewModel : ViewModelBase
             AppSettings s = AppServices.Instance.Settings;
             if (s.NeedsReview)
             {
-                return "The settings file could not be read, so downloads wait until you open Settings, review them and save.";
+                return "The settings file could not be read. Review and save Settings to resume downloads.";
             }
 
             string proxy = s.ProxyAddress.Trim();
             return !s.UseBuiltInTor && proxy.Length > 0
                 ? $"The download uses your proxy ({proxy})."
-                : "This single download goes straight to torproject.org, because Tor cannot fetch itself. No node is contacted.";
+                : "The download connects directly to torproject.org.";
         }
     }
 

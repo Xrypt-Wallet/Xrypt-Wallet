@@ -29,8 +29,8 @@
 
                 <StackPanel Spacing="6" app:Entrance.Rise="0">
                     <TextBlock Text="Set up your vault" Classes="h1" TextWrapping="Wrap"/>
-                    <c:HelpNote InfoId="Create.Header.Info" Title="Set up your vault" Summary="Your seed is sealed on this computer under your password."
-                                Detail="Your seed is sealed on this computer with AES-256-GCM, under a key that Argon2id derives from your password. The official monero-wallet-rpc generates the seed; Xrypt never does."/>
+                    <c:HelpNote InfoId="Create.Header.Info" Title="Set up your vault" Summary="Your vault password protects the seed on this computer."
+                                Detail="Monero generates the seed. Xrypt derives a key from your password using Argon2id and encrypts the seed with AES-256-GCM."/>
                 </StackPanel>
 
                 <!-- A test network, stated before anything else so nobody pays real Monero into it -->
@@ -49,9 +49,9 @@
                     <Grid ColumnDefinitions="Auto,*">
                         <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource DangerBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
                         <StackPanel Grid.Column="1" Spacing="4">
-                            <TextBlock Text="Real money is at stake on Mainnet" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
+                            <TextBlock Text="Mainnet uses real funds" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
                             <TextBlock Foreground="{DynamicResource TextOnDanger}"
-                                       Text="Beta software, not audited. Mainnet transactions cannot be reversed. Try stagenet or testnet first and keep a separate backup of the seed."/>
+                                       Text="Payments are irreversible. Xrypt is unaudited beta software. Back up your seed and try Stagenet or Testnet first."/>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -61,7 +61,7 @@
                         <c:Icon Data="{StaticResource IconNode}" Foreground="{DynamicResource InfoBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
                         <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock Text="Local test chain (regtest)" FontWeight="Bold" Foreground="{DynamicResource InfoBrush}"/>
-                            <TextBlock Text="This node runs a private chain on this computer, so its coins are worthless. Regtest addresses use the mainnet format, so leave the network on Mainnet."/>
+                            <TextBlock Text="Regtest coins have no value. Keep Mainnet selected for the correct address format."/>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -91,8 +91,8 @@
                                            Text="{x:Static vm:NodeProtectionView.PlainHttpNote}"/>
                             </Grid>
                         </Border>
-                        <c:HelpNote InfoId="Create.Node.Info" Title="the node you choose" Summary="A node of your own is the most private choice."
-                                    Detail="A node of your own is the most private choice. Whoever runs a public node can see your IP address and the transactions you broadcast, but never your balance or keys."/>
+                        <c:HelpNote InfoId="Create.Node.Info" Title="the node you choose" Summary="For more privacy, use your own node."
+                                    Detail="Public nodes can see the transactions you broadcast. Direct connections also reveal your IP address to the node."/>
                         <Separator Margin="0,2" IsVisible="{Binding Route.Offered}"/>
                         <v:RouteChoicePanel DataContext="{Binding Route}" AutomationProperties.AutomationId="Create.Route"/>
                     </StackPanel>
@@ -126,7 +126,7 @@
 
                             <StackPanel x:Name="SeedPanel" Spacing="12" IsVisible="{Binding RealSeedOnScreen}">
                                 <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="WRITE DOWN THESE 25 WORDS IN ORDER" Classes="eyebrow" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Write down all 25 words in order" Classes="eyebrow" VerticalAlignment="Center"/>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                                         <Border Classes="pill success" AutomationProperties.AutomationId="Create.BackupSaved" IsVisible="{Binding RealBackedUp}">
                                             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -165,25 +165,25 @@
                                 </ItemsControl>
                                 <Border app:CloseButtons.Enabled="True" Classes="callout warning">
                                     <TextBlock Foreground="{DynamicResource TextOnWarning}"
-                                               Text="These words are the wallet itself. Whoever sees them can take your funds, and if you lose them (and this vault) the funds are lost. Use paper or steel, keep it offline, and never take a screenshot."/>
+                                               Text="Keep your seed offline on paper or steel. Anyone with the seed can spend your funds. If you lose both the vault and your backup, you lose access. Avoid screenshots."/>
                                 </Border>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Classes="accent" AutomationProperties.AutomationId="Create.OpenVerify" AutomationProperties.Name="Check the words I wrote down" Command="{Binding OpenVerifyCommand}"
+                                    <Button Classes="accent" AutomationProperties.AutomationId="Create.OpenVerify" AutomationProperties.Name="Verify my backup" Command="{Binding OpenVerifyCommand}"
                                             IsVisible="{Binding !RealVerified}">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <c:Icon Data="{StaticResource IconCheck}" Width="16" Height="16"/>
-                                            <TextBlock Text="Check the words I wrote down"/>
+                                            <TextBlock Text="Verify my backup"/>
                                         </StackPanel>
                                     </Button>
                                     <Button AutomationProperties.AutomationId="Create.SaveBackup" AutomationProperties.Name="Save backup file" Command="{Binding DownloadRealBackupCommand}"
-                                            ToolTip.Tip="Writes a file in plain text: keep it offline and delete any extra copies">
+                                            ToolTip.Tip="Save as plain text. Keep the file offline and delete extra copies.">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <c:Icon Data="{StaticResource IconDownload}" Width="16" Height="16"/>
                                             <TextBlock Text="Save backup file"/>
                                         </StackPanel>
                                     </Button>
                                     <Button AutomationProperties.AutomationId="Create.SaveEncryptedBackup" AutomationProperties.Name="Save encrypted backup" Command="{Binding SaveEncryptedBackupCommand}"
-                                            ToolTip.Tip="Writes a file sealed with a passphrase, which is safe to keep in a folder that a cloud service syncs">
+                                            ToolTip.Tip="Encrypt the backup with a passphrase before saving.">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <c:Icon Data="{StaticResource IconShield}" Width="16" Height="16"/>
                                             <TextBlock Text="Save encrypted backup"/>
@@ -194,15 +194,15 @@
                                         IsVisible="{Binding BackupNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                     <TextBlock AutomationProperties.AutomationId="Create.BackupNotice.Text" Text="{Binding BackupNotice}"/>
                                 </Border>
-                                <c:HelpNote InfoId="Create.SaveBackup.Info" Title="Save backup file" Summary="Save backup file writes your words as plain text."
-                                            Detail="Save backup file stores your 25 words as plain text. Keep that file offline (on a USB stick in a drawer, for example), and delete every other copy. Save encrypted backup seals them under a passphrase instead: that file is safe to keep in a folder that a cloud service syncs, and opens only with the passphrase."/>
+                                <c:HelpNote InfoId="Create.SaveBackup.Info" Title="Save backup file" Summary="Save backup file exports the seed as plain text."
+                                            Detail="Keep plain text backups offline and delete extra copies. For a synced folder, use Save encrypted backup and store the passphrase separately."/>
 
                                 <!-- Optional: a passphrase the words require (the Monero seed offset) -->
                                 <Border Classes="inset" Padding="14,12" AutomationProperties.AutomationId="Create.PassphrasePanel">
                                     <StackPanel Spacing="8">
-                                        <TextBlock Text="SEED PASSPHRASE (OPTIONAL)" Classes="eyebrow"/>
-                                        <c:HelpNote InfoId="Create.Passphrase.Info" Title="the seed passphrase" Summary="The words then need it. If you lose it, the funds are lost."
-                                                    Detail="With a passphrase, these words open this wallet only when the passphrase is added: someone who finds or photographs just the words opens an empty wallet. Write it down separately from the words. If you lose it, the funds are lost for good."/>
+                                        <TextBlock Text="Seed passphrase (optional)" Classes="eyebrow"/>
+                                        <c:HelpNote InfoId="Create.Passphrase.Info" Title="the seed passphrase" Summary="You’ll need both the seed and the passphrase to recover your funds."
+                                                    Detail="Store the passphrase separately. The seed alone opens a different wallet. If you lose the passphrase, you lose access to these funds."/>
                                         <Grid ColumnDefinitions="*,10,*">
                                             <c:SecretTextBox Grid.Column="0" Classes="mono" PlaceholderText="Passphrase" PasswordChar="●"
                                                              AutomationProperties.AutomationId="Create.Passphrase" AutomationProperties.Name="Seed passphrase"
@@ -226,29 +226,29 @@
 
                         <!-- Import -->
                         <StackPanel Spacing="10" IsVisible="{Binding !CreateNewReal}">
-                            <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="Your 25-word seed, with spaces between the words" AutomationProperties.AutomationId="Create.ImportSeed" AutomationProperties.Name="Seed to import" Text="{Binding RealMnemonic}"
+                            <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="Enter the 25 words separated by spaces" AutomationProperties.AutomationId="Create.ImportSeed" AutomationProperties.Name="Seed to import" Text="{Binding RealMnemonic}"
                                              AcceptsReturn="True" Height="76" TextWrapping="Wrap">
                                 <TextBox.InnerRightContent>
                                     <c:RevealButton What="seed" VerticalAlignment="Top" Margin="0,4,0,0" AutomationProperties.AutomationId="Create.ImportSeed.Reveal"/>
                                 </TextBox.InnerRightContent>
                             </c:SecretTextBox>
-                            <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="Seed passphrase (only when the seed has one; Monero calls it the seed offset)" AutomationProperties.AutomationId="Create.ImportOffset" AutomationProperties.Name="Seed passphrase" Text="{Binding RealSeedOffset}">
+                            <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="Seed passphrase (offset), if used" AutomationProperties.AutomationId="Create.ImportOffset" AutomationProperties.Name="Seed passphrase" Text="{Binding RealSeedOffset}">
                                 <TextBox.InnerRightContent>
                                     <c:RevealButton What="passphrase" AutomationProperties.AutomationId="Create.ImportOffset.Reveal"/>
                                 </TextBox.InnerRightContent>
                             </c:SecretTextBox>
-                            <c:HelpNote Classes="caution" InfoId="Create.ImportOffset.Info" Title="the passphrase of an imported seed" Summary="A wrong or missing passphrase opens another, empty wallet."
-                                        Detail="Leave the passphrase empty unless this seed was made with one in another wallet. Case and spaces matter, and a wrong or missing passphrase quietly opens another wallet, an empty one."/>
+                            <c:HelpNote Classes="caution" InfoId="Create.ImportOffset.Info" Title="the passphrase of an imported seed" Summary="A missing or incorrect passphrase opens a different wallet."
+                                        Detail="Enter the original seed passphrase exactly, including spaces and capitalization. Leave this blank if the seed has no passphrase."/>
                             <TextBlock Text="SCAN FROM" Classes="eyebrow" Margin="0,4,0,0"/>
                             <ComboBox AutomationProperties.AutomationId="Create.RestoreMode" AutomationProperties.Name="Scan from" SelectedIndex="{Binding RestoreMode}" HorizontalAlignment="Stretch">
                                 <ComboBoxItem>Full history: finds every payment (safest, slowest)</ComboBoxItem>
                                 <ComboBoxItem>From a block height</ComboBoxItem>
                                 <ComboBoxItem>From now: only for a new seed that was never used</ComboBoxItem>
                             </ComboBox>
-                            <TextBox Classes="mono" PlaceholderText="Height, for example 3150000" AutomationProperties.AutomationId="Create.RestoreHeight" AutomationProperties.Name="Restore height" Text="{Binding RestoreHeightText}"
+                            <TextBox Classes="mono" PlaceholderText="Block height, e.g. 3150000" AutomationProperties.AutomationId="Create.RestoreHeight" AutomationProperties.Name="Restore height" Text="{Binding RestoreHeightText}"
                                      IsVisible="{Binding IsSpecificHeight}" HorizontalAlignment="Left" Width="280"/>
-                            <c:HelpNote InfoId="Create.ImportCheck.Info" Title="the address check" Summary="You confirm the address before anything is saved."
-                                        Detail="You see the address your seed opens before anything is saved, so a typo or a wrong offset shows up first."/>
+                            <c:HelpNote InfoId="Create.ImportCheck.Info" Title="the address check" Summary="Check the address before saving."
+                                        Detail="Compare the address with your records. An incorrect seed or passphrase can produce a different address."/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -277,8 +277,8 @@
                                          Minimum="0" Maximum="5" Value="{Binding StrengthScore}" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" AutomationProperties.AutomationId="Create.Strength" Text="{Binding StrengthLabel}" Classes="caption" VerticalAlignment="Center"/>
                         </Grid>
-                        <c:HelpNote InfoId="Create.Password.Info" Title="Vault password" Summary="Nothing can recover it. Only your 25 words restore the wallet."
-                                    Detail="A long phrase of words that do not belong together is strong and easy to remember. Nothing can recover it: if you forget it, only your 25 words restore the wallet."/>
+                        <c:HelpNote InfoId="Create.Password.Info" Title="Vault password" Summary="There’s no password reset. Keep your seed backup."
+                                    Detail="Use a long password with unrelated words. To restore without the vault password, you need your seed and any seed passphrase you set."/>
                     </StackPanel>
                 </Border>
 
@@ -289,7 +289,7 @@
                             <Border Classes="step"><TextBlock Text="4"/></Border>
                             <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                                 <TextBlock Text="Duress password" Classes="h2" TextWrapping="Wrap"/>
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Optional · opens a separate decoy wallet that looks just like this one"/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Optional password for a separate decoy wallet"/>
                             </StackPanel>
                             <ToggleSwitch Grid.Column="3" AutomationProperties.AutomationId="Create.EnableDuress" AutomationProperties.Name="Duress password" IsChecked="{Binding EnableDuress}" OnContent="" OffContent="" VerticalAlignment="Center"/>
                         </Grid>
@@ -338,21 +338,21 @@
                                         <c:RevealButton What="seed" VerticalAlignment="Top" Margin="0,4,0,0" AutomationProperties.AutomationId="Create.DecoyImportSeed.Reveal"/>
                                     </TextBox.InnerRightContent>
                                 </c:SecretTextBox>
-                                <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="Decoy seed passphrase (only when it has one)" AutomationProperties.AutomationId="Create.DecoyImportOffset" AutomationProperties.Name="Decoy seed passphrase" Text="{Binding DuressSeedOffset}">
+                                <c:SecretTextBox Classes="mono" FontSize="13" PasswordChar="&#x25CF;" PlaceholderText="Decoy seed passphrase, if used" AutomationProperties.AutomationId="Create.DecoyImportOffset" AutomationProperties.Name="Decoy seed passphrase" Text="{Binding DuressSeedOffset}">
                                     <TextBox.InnerRightContent>
                                         <c:RevealButton What="passphrase" AutomationProperties.AutomationId="Create.DecoyImportOffset.Reveal"/>
                                     </TextBox.InnerRightContent>
                                 </c:SecretTextBox>
-                                <c:HelpNote InfoId="Create.DecoyImport.Info" Title="an imported decoy" Summary="A decoy with a small, believable balance convinces more."
-                                            Detail="An imported decoy always scans its full history, so every fund it holds is sure to appear. A decoy with a small, believable balance convinces more than an empty one."/>
+                                <c:HelpNote InfoId="Create.DecoyImport.Info" Title="an imported decoy" Summary="Imported decoys scan from the first block."
+                                            Detail="The scan includes the decoy’s full payment history, even if the real wallet starts at a later block."/>
                             </StackPanel>
                             <Border Classes="callout danger" Margin="0,4,0,0">
                                 <StackPanel Spacing="6">
                                     <CheckBox AutomationProperties.AutomationId="Create.WipeOnDuress" IsChecked="{Binding WipeRealOnDuress}">
-                                        <TextBlock Text="Erase the real wallet from this computer when the duress password is used" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Erase the real wallet when the duress password is used" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     </CheckBox>
                                     <TextBlock Foreground="{DynamicResource TextOnDanger}" Margin="30,0,0,0"
-                                               Text="Cannot be undone. Any use of the duress password (to unlock, or to change its password) destroys the real wallet on this computer, including the vault copies kept by Restore from backup (Settings, Vault &amp; backup). Turn this on only when your real seed is backed up somewhere else, and never type the duress password yourself."/>
+                                               Text="Using the duress password to unlock or change a password permanently deletes the real wallet on this computer, including local restore copies. Back up the real seed elsewhere first. Do not test the duress password with this option on."/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -389,7 +389,7 @@
                     <StackPanel Spacing="4">
                         <TextBlock Text="Check your backup" Classes="h2"/>
                         <TextBlock Classes="muted" TextWrapping="Wrap"
-                                   Text="Type the words at these positions from your written copy, not from the screen."/>
+                                   Text="Enter the requested words from your written backup."/>
                     </StackPanel>
 
                     <StackPanel Spacing="5">
@@ -431,10 +431,10 @@
                     <StackPanel Spacing="4">
                         <TextBlock Text="Is this the right wallet?" Classes="h2"/>
                         <TextBlock Classes="muted" TextWrapping="Wrap"
-                                   Text="Your imported seed opens this address. Compare it with the wallet you wanted to import. A wrong seed or passphrase opens a real but different wallet, an empty one: the app cannot notice, only you can."/>
+                                   Text="Compare this address with your records. An incorrect seed or passphrase can open a different wallet."/>
                         <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Confirm.NoChecksum"
                                    IsVisible="{Binding ConfirmSeedHasNoChecksum}"
-                                   Text="This seed has no checksum word, so a mistyped word cannot be noticed: compare the address with your wallet carefully."/>
+                                   Text="This seed has no checksum. Check the address carefully for transcription errors."/>
                     </StackPanel>
 
                     <Border Classes="inset" Padding="14,12" IsVisible="{Binding HasConfirmRealAddress}">
@@ -446,7 +446,7 @@
 
                     <Border Classes="inset" Padding="14,12" IsVisible="{Binding HasConfirmDuressAddress}">
                         <StackPanel Spacing="5">
-                            <TextBlock Text="ADDRESS OF THE DECOY WALLET" Classes="eyebrow"/>
+                            <TextBlock Text="Decoy wallet address" Classes="eyebrow"/>
                             <SelectableTextBlock AutomationProperties.AutomationId="Confirm.DecoyAddress" Text="{Binding ConfirmDuressAddress}" Classes="mono" FontSize="12.5" LineHeight="19" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>

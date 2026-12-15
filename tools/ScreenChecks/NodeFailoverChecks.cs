@@ -701,8 +701,14 @@ internal static partial class Program
     /// move shows and closes, in both themes.</summary>
     private static void CheckNodeListScreens(string outDir, List<string> failed)
     {
+        // Match the direct route in NodeWalletOn even when this check runs on a fresh Tor profile.
+        AppSettings settings = AppServices.Instance.Settings;
+        bool savedTor = settings.UseBuiltInTor;
+        string savedProxy = settings.ProxyAddress;
         try
         {
+            settings.UseBuiltInTor = false;
+            settings.ProxyAddress = string.Empty;
             foreach (string theme in new[] { AppTheme.Dark, AppTheme.Light })
             {
                 AppTheme.Apply(theme);
@@ -758,6 +764,8 @@ internal static partial class Program
         }
         finally
         {
+            settings.UseBuiltInTor = savedTor;
+            settings.ProxyAddress = savedProxy;
             AppTheme.Apply(AppTheme.Dark);
         }
     }

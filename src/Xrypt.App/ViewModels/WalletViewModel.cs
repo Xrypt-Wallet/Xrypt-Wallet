@@ -470,20 +470,19 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     public string RouteText => RouteName switch
     {
         "" => string.Empty,
-        "Tor" => RouteDown ? "TOR · RECONNECTING" : "TOR",
-        "SOCKS proxy" => "PROXY",
-        "Local node" => "LOCAL NODE",
-        _ => "DIRECT",
+        "Tor" => RouteDown ? "Tor reconnecting" : "Tor",
+        "SOCKS proxy" => "Proxy",
+        _ => "Direct",
     };
 
     public string RouteTip => RouteName switch
     {
         "Tor" => RouteDown
-            ? "This wallet reaches its node through the built-in Tor, which is not connected: nothing leaves until it is."
-            : "This wallet reaches its node through the built-in Tor, so the node never learns your IP address.",
-        "SOCKS proxy" => "This wallet reaches its node through your SOCKS proxy.",
-        "Local node" => "The node of this wallet runs on this computer, so its traffic stays on this machine.",
-        _ => "This wallet reaches its node directly, and the node learns your IP address. Turn Tor on in Settings to hide it.",
+            ? "Waiting for Tor to reconnect. Node requests are paused."
+            : "Tor hides your IP address from the node.",
+        "SOCKS proxy" => "Connected through your SOCKS proxy.",
+        "Local node" => "Connected to a node on this computer.",
+        _ => "The node can see your IP address. Enable Tor in Settings to hide it.",
     };
 
     /// <summary>Shows the progress of the built-in Tor on the sync line while the backend waits for

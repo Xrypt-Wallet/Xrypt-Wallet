@@ -23,7 +23,7 @@ internal static partial class Program
         CheckProtectionFollowsTheNode(failed);
         CheckProtectionScreens(outDir, failed);
         Expect(failed.Count == 0,
-            "Node protection ok: the pill beside the route names every state of the trust rules (HTTPS · PINNED, READ THIS SESSION, NOT CHECKED, HTTP · PLAIN, ONION, LOCAL), follows a switch of node and a failover, is readable and laid out in every theme, explains itself in a flyout that links to Manage, Name & node, and Manage shows the same words under the address.",
+            "Node protection ok: the status label names each connection state, follows a switch of node and a failover, is readable and laid out in every theme, explains itself in a flyout that links to Manage, Name & node, and Manage shows the same words under the address.",
             "Node protection: " + string.Join("; ", failed));
     }
 
@@ -52,12 +52,12 @@ internal static partial class Program
 
         return
         [
-            ("read-this-session", NodeProtection.HttpsReadThisSession, "HTTPS · READ THIS SESSION", session),
-            ("pinned", NodeProtection.HttpsPinned, "HTTPS · PINNED", pinned),
-            ("not-checked", NodeProtection.HttpsNotChecked, "HTTPS · NOT CHECKED", skipped),
-            ("plain", NodeProtection.HttpPlain, "HTTP · PLAIN", plain),
-            ("onion", NodeProtection.Onion, "ONION", onion),
-            ("local", NodeProtection.Local, "LOCAL", local),
+            ("read-this-session", NodeProtection.HttpsReadThisSession, "HTTPS (session only)", session),
+            ("pinned", NodeProtection.HttpsPinned, "HTTPS (pinned)", pinned),
+            ("not-checked", NodeProtection.HttpsNotChecked, "HTTPS (unchecked)", skipped),
+            ("plain", NodeProtection.HttpPlain, "HTTP (unencrypted)", plain),
+            ("onion", NodeProtection.Onion, "Onion", onion),
+            ("local", NodeProtection.Local, "Local", local),
         ];
     }
 
@@ -120,25 +120,25 @@ internal static partial class Program
         try
         {
             string Pill() => FindIn<TextBlock>(window, "Wallet.NodePill.Text") is { IsEffectivelyVisible: true } t ? t.Text ?? string.Empty : "(hidden)";
-            bool starts = Pill() == "HTTP · PLAIN";
+            bool starts = Pill() == "HTTP (unencrypted)";
             vm.OpenManageCommand.Execute(null);
             vm.NodeAddress = ProtectionOnion;
             Settle();
             string under = FindIn<TextBlock>(window, "Manage.Protection.Text")?.Text ?? "(none)";
-            bool fieldFirst = under == "ONION" && Pill() == "HTTP · PLAIN"; // the field says what Switch would give, the wallet still has its node
+            bool fieldFirst = under == "Onion" && Pill() == "HTTP (unencrypted)"; // the field says what Switch would give, the wallet still has its node
             Run(vm.ApplyNodeCommand.ExecuteAsync(null));
             Settle();
-            bool switched = secrets.DaemonAddress == ProtectionOnion && Pill() == "ONION" && FindIn<TextBlock>(window, "Manage.Protection.Text")?.Text == "ONION";
+            bool switched = secrets.DaemonAddress == ProtectionOnion && Pill() == "Onion" && FindIn<TextBlock>(window, "Manage.Protection.Text")?.Text == "Onion";
 
             // Back to plain http, and to a node on this computer.
             vm.NodeAddress = NodeStart;
             Run(vm.ApplyNodeCommand.ExecuteAsync(null));
             Settle();
-            bool back = Pill() == "HTTP · PLAIN";
+            bool back = Pill() == "HTTP (unencrypted)";
             vm.NodeAddress = NodeLocal;
             Run(vm.ApplyNodeCommand.ExecuteAsync(null));
             Settle();
-            bool local = Pill() == "LOCAL";
+            bool local = Pill() == "Local";
 
             if (!starts || !fieldFirst || !switched || !back || !local)
             {
@@ -157,10 +157,10 @@ internal static partial class Program
         try
         {
             string Pill() => FindIn<TextBlock>(quietWindow, "Wallet.NodePill.Text")?.Text ?? "(hidden)";
-            bool starts = Pill() == "HTTP · PLAIN";
+            bool starts = Pill() == "HTTP (unencrypted)";
             NodeGoesQuiet(quiet, advance, 3);
             Settle();
-            bool moved = quietSecrets.DaemonAddress == ProtectionOnion && Pill() == "ONION";
+            bool moved = quietSecrets.DaemonAddress == ProtectionOnion && Pill() == "Onion";
             if (!starts || !moved)
             {
                 failed.Add($"a failover to an .onion backup: starts={starts}, moved={moved} ('{Pill()}')");
@@ -178,10 +178,10 @@ internal static partial class Program
         try
         {
             string Pill() => FindIn<TextBlock>(pinnedWindow, "Wallet.NodePill.Text")?.Text ?? "(hidden)";
-            bool starts = Pill() == "HTTPS · READ THIS SESSION";
+            bool starts = Pill() == "HTTPS (session only)";
             NodeGoesQuiet(pinned, pinnedAdvance, 3);
             Settle();
-            bool moved = pinnedSecrets.DaemonAddress == TofuPinnedBackup && Pill() == "HTTPS · PINNED";
+            bool moved = pinnedSecrets.DaemonAddress == TofuPinnedBackup && Pill() == "HTTPS (pinned)";
             if (!starts || !moved)
             {
                 failed.Add($"a failover to a pinned backup: starts={starts}, moved={moved} ('{Pill()}')");
@@ -198,17 +198,17 @@ internal static partial class Program
         try
         {
             string Pill() => FindIn<TextBlock>(offerWindow, "Wallet.NodePill.Text")?.Text ?? "(hidden)";
-            bool starts = Pill() == "HTTPS · READ THIS SESSION";
+            bool starts = Pill() == "HTTPS (session only)";
             Run(offer.PinSessionCertificateCommand.ExecuteAsync(null));
             Settle();
-            bool pinnedNow = Pill() == "HTTPS · PINNED";
+            bool pinnedNow = Pill() == "HTTPS (pinned)";
             offer.OpenManageCommand.Execute(null);
             Run(offer.RemovePinCommand.ExecuteAsync(null));
             Settle();
-            bool unpinned = Pill() == "HTTPS · READ THIS SESSION";
+            bool unpinned = Pill() == "HTTPS (session only)";
             Run(offer.SkipCertificateCommand.ExecuteAsync(null));
             Settle();
-            bool skippedNow = Pill() == "HTTPS · NOT CHECKED";
+            bool skippedNow = Pill() == "HTTPS (unchecked)";
             if (!starts || !pinnedNow || !unpinned || !skippedNow)
             {
                 failed.Add($"a pin and a skip: starts={starts}, pinned={pinnedNow}, pin removed={unpinned}, skipped={skippedNow} ('{Pill()}', '{offer.ManageNotice}')");
@@ -242,6 +242,14 @@ internal static partial class Program
                     {
                         failed.Add($"{theme} {name}: pill is '{label?.Text}'");
                         continue;
+                    }
+
+                    // State text should read as part of the toolbar, without a filled badge.
+                    if (label.FindAncestorOfType<Border>() is not { } status
+                        || status.BorderThickness != default || status.CornerRadius != default
+                        || status.Background is not Avalonia.Media.ISolidColorBrush { Color.A: 0 })
+                    {
+                        failed.Add($"{theme} {name}: unexpected node status frame");
                     }
 
                     (double p5, _) = MeasuredContrast(window, label);

@@ -33,23 +33,23 @@
 
                     <StackPanel Spacing="8">
                         <TextBlock Text="COLUMNS" Classes="eyebrow"/>
-                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Dates, types, amounts, fees and heights are always written."/>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Includes dates, transaction types, amounts, fees and block heights."/>
                         <CheckBox AutomationProperties.AutomationId="HistoryExport.Ids" AutomationProperties.Name="Transaction IDs" IsChecked="{Binding IncludeTransactionIds}">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Transaction IDs" FontWeight="SemiBold"/>
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Lets anyone with the file find these payments on the chain."/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Transaction IDs link these payments to public records on the blockchain."/>
                             </StackPanel>
                         </CheckBox>
                         <CheckBox AutomationProperties.AutomationId="HistoryExport.Notes" AutomationProperties.Name="Notes" IsChecked="{Binding IncludeNotes}">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Notes" FontWeight="SemiBold"/>
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="What you wrote on each payment. Left out unless you choose them."/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Include private payment notes in the export."/>
                             </StackPanel>
                         </CheckBox>
                     </StackPanel>
 
                     <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="HistoryExport.Plain"
-                               Text="The file is plain text. Anyone who gets it sees this payment history."/>
+                               Text="Anyone with the CSV file can read this history."/>
 
                     <Grid ColumnDefinitions="*,10,*">
                         <Button Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"

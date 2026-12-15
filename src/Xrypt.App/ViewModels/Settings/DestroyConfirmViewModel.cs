@@ -28,13 +28,13 @@ public sealed partial class DestroyConfirmViewModel : ViewModelBase
     public string Title => $"Destroy the vault after {DestroyAfter} wrong passwords?";
 
     public string WhatGoes =>
-        $"Once {DestroyAfter} wrong passwords are typed on the lock screen, Xrypt destroys the vault and each copy of it that it keeps. After the wait, one counted password expires every 10 minutes; a correct password does not reset the count.";
+        $"After {DestroyAfter} failed attempts, Xrypt deletes the vault and all copies it manages. After the waiting period, one attempt expires every 10 minutes. A correct password does not reset the count.";
 
-    public string Recovery => "After that, funds come back only from your seeds or from an exported backup.";
+    public string Recovery => "Recovery requires your seeds or an exported backup.";
 
-    public string NotReached => "Copies of the vault file made somewhere else stay as they are.";
+    public string NotReached => "External copies remain intact.";
 
-    public string Anyone => "Anyone typing wrong passwords on this lock screen can set it off.";
+    public string Anyone => "Anyone at the lock screen can trigger deletion by entering wrong passwords.";
 
     /// <summary>Gets the screen reader text read when the dialog opens: all of it, then the focused
     /// answer.</summary>

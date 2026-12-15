@@ -63,7 +63,12 @@ internal static partial class Program
         }
 
         Chord(PhysicalKey.Digit6);
-        bool coins = vm.SelectedTab == 5;
+        TextBlock? available = FindIn<TextBlock>(window, "Coins.Spendable");
+        bool coins = vm.SelectedTab == 5 && available is { IsEffectivelyVisible: true }
+                     && available.Text == vm.UnlockedDisplay && available.Text.Contains("XMR", StringComparison.Ordinal);
+        Chord(PhysicalKey.H);
+        coins &= available?.Text == vm.UnlockedDisplay && !vm.UnlockedDisplay.Contains("XMR", StringComparison.Ordinal);
+        Chord(PhysicalKey.H);
         Chord(PhysicalKey.Digit2);
         bool send = vm.SelectedTab == 1;
         bool shown = !vm.HideBalances;

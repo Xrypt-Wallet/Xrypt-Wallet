@@ -263,6 +263,7 @@ public sealed partial class WalletScenario
         decimal total = Xmr(await _app.ReadTextAsync("Wallet.Balance"));
         Check(total >= spendable, $"balance {total} is below the spendable {spendable}");
         _log($"  balance {total} XMR, spendable {spendable} XMR");
+        await _app.ClickAsync("Wallet.Tab.Receive");
         await ShotAsync("funded");
 
         // Copying the address shows a confirming toast on whichever tab is open.
@@ -667,10 +668,16 @@ public sealed partial class WalletScenario
         }
     }
 
-    /// <summary>Returns the spendable amount. The Spendable badge shows only while it differs from the balance, so without a
-    /// badge it is the balance.</summary>
-    private async Task<decimal> SpendableAsync() =>
-        Xmr(await _app.ReadTextAsync(await _app.IsVisibleAsync("Wallet.Spendable") ? "Wallet.Spendable" : "Wallet.Balance"));
+    /// <summary>Reads the unlocked amount from the Coins tab.</summary>
+    private async Task<decimal> SpendableAsync()
+    {
+        if (!await _app.IsVisibleAsync("Coins.Spendable"))
+        {
+            await _app.ClickAsync("Wallet.Tab.Coins");
+        }
+
+        return Xmr(await _app.ReadTextAsync("Coins.Spendable"));
+    }
 
     /// <summary>Parses "Spendable 351.75 XMR" or "1406.2" into the number. Masked amounts do not parse.</summary>
     /// <summary>Walks the send review as a screen reader does (1.0.8, U3). Every value is named for what it is, and they come in

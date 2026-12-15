@@ -23,7 +23,7 @@
                         </Button>
                     </Grid>
                     <TextBlock Classes="muted" TextWrapping="Wrap" AutomationProperties.AutomationId="EncryptedBackup.Text"
-                               Text="The words are sealed under a passphrase, so the file can sit in a folder that a cloud service syncs. Nobody can read it without the passphrase."/>
+                               Text="Choose a strong passphrase to encrypt the seed backup before saving it."/>
 
                     <c:SecretTextBox x:Name="PassphraseBox" PlaceholderText="Passphrase" PasswordChar="&#x25CF;" AutomationProperties.AutomationId="EncryptedBackup.Passphrase"
                                      AutomationProperties.Name="Passphrase of the backup" Secret="{Binding Passphrase}">
@@ -45,7 +45,7 @@
 
                     <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="EncryptedBackup.Warning">
                         <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
-                                   Text="Nothing can recover this passphrase. If you lose it, the file opens nothing, so write it down and keep it apart from the file."/>
+                                   Text="Store the passphrase separately. If you lose it, you cannot recover the seed from this file."/>
                     </Border>
 
                     <Border app:CloseButtons.Enabled="True" Classes="callout danger" AutomationProperties.AutomationId="EncryptedBackup.ErrorCallout"

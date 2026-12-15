@@ -46,8 +46,8 @@
                                AutomationProperties.AutomationId="Receive.RequestContents" Text="{Binding RequestContents}" IsVisible="{Binding HasRequest}"/>
 
                     <!-- The address in its own well below the code: one line where it fits, otherwise evenly wrapped -->
-                    <Border Classes="inset" CornerRadius="14" Padding="16,5" Margin="0,8,0,0" HorizontalAlignment="Center"
-                            ToolTip.Tip="Compare the first and last characters when you share it">
+                    <Border Classes="inset" CornerRadius="7" Padding="16,5" Margin="0,8,0,0" HorizontalAlignment="Center"
+                            ToolTip.Tip="Check the address before sharing">
                         <SelectableTextBlock Classes="mono" FontSize="12.5" LineHeight="20" TextWrapping="Wrap" TextAlignment="Center"
                                              AutomationProperties.AutomationId="Receive.Address" Text="{Binding ReceiveAddress}" Foreground="{DynamicResource TextPrimary}"/>
                     </Border>
@@ -66,7 +66,7 @@
                         </Button>
                         <Button Margin="4,0,4,4" AutomationProperties.AutomationId="Receive.CopyLink" AutomationProperties.Name="Copy payment link"
                                 Command="{Binding CopyPaymentLinkCommand}" IsVisible="{Binding HasRequest}"
-                                ToolTip.Tip="A monero: link carrying the amount and description, for wallets that understand them">
+                                ToolTip.Tip="Create a monero: link with the requested amount and description">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:Icon Data="{StaticResource IconLink}" Width="16" Height="16"/>
                                 <TextBlock Text="Copy payment link"/>
@@ -75,7 +75,7 @@
                     </WrapPanel>
 
                     <TextBlock Classes="caption" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
-                               Text="Compare the first and last characters when you share it."/>
+                               Text="Check the address before sharing."/>
                     <Border conv:CloseButtons.Enabled="True" HorizontalAlignment="Center" MaxWidth="560" AutomationProperties.AutomationId="Receive.ErrorCallout"
                             IsVisible="{Binding ReceiveNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                         <TextBlock AutomationProperties.AutomationId="Receive.Error" AutomationProperties.LiveSetting="Assertive" Text="{Binding ReceiveNotice}" Classes="caption" TextWrapping="Wrap"
@@ -86,14 +86,14 @@
                     <Border Classes="inset" Padding="14,8" Margin="0,6,0,0" MaxWidth="680">
                         <StackPanel Spacing="6">
                             <Grid ColumnDefinitions="Auto,12,140,8,*,8,Auto">
-                                <TextBlock Grid.Column="0" Text="PAYMENT REQUEST (OPTIONAL)" Classes="eyebrow" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="0" Text="Payment request (optional)" Classes="eyebrow" VerticalAlignment="Center"/>
                                 <TextBox Grid.Column="2" Classes="mono" PlaceholderText="Amount" AutomationProperties.AutomationId="Receive.RequestAmount"
                                          AutomationProperties.Name="Requested amount" Text="{Binding RequestAmountText}">
                                     <TextBox.InnerRightContent>
                                         <TextBlock Text="XMR" Classes="eyebrow" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                     </TextBox.InnerRightContent>
                                 </TextBox>
-                                <TextBox Grid.Column="4" PlaceholderText="What it is for (the payer sees this)" MaxLength="100"
+                                <TextBox Grid.Column="4" PlaceholderText="Description visible to the payer" MaxLength="100"
                                          AutomationProperties.AutomationId="Receive.RequestDescription" AutomationProperties.Name="Payment description"
                                          Text="{Binding RequestDescription}"/>
                                 <Button Grid.Column="6" Classes="link" Content="Clear" AutomationProperties.AutomationId="Receive.ClearRequest"
@@ -116,7 +116,7 @@
                                  AutomationProperties.AutomationId="Receive.NewLabel" AutomationProperties.Name="Label for the new subaddress"
                                  Text="{Binding NewAddressLabel}"/>
                         <Button Grid.Column="3" VerticalAlignment="Center" AutomationProperties.AutomationId="Receive.NewSubaddress" AutomationProperties.Name="New subaddress"
-                                Command="{Binding NewAddressCommand}" ToolTip.Tip="A new address for the same wallet that cannot be linked to the others">
+                                Command="{Binding NewAddressCommand}" ToolTip.Tip="Create a subaddress for this wallet">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:Icon Data="{StaticResource IconPlus}" Width="16" Height="16"/>
                                 <TextBlock Text="New subaddress"/>
@@ -124,8 +124,8 @@
                         </Button>
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,14,0">
                             <TextBlock Text="ADDRESSES" Classes="eyebrow"/>
-                            <c:HelpNote InfoId="Receive.Addresses.Info" Title="Addresses" Summary="Use a separate subaddress for each payer."
-                                        Detail="Use a separate subaddress for each payer: all of them reach this wallet, but none can be linked to another.&#10;&#10;Labels live in your vault, never in the wallet file."/>
+                            <c:HelpNote InfoId="Receive.Addresses.Info" Title="Addresses" Summary="Use a different subaddress for each payer."
+                                        Detail="Subaddresses help keep payments from different senders separate. All payments reach this wallet. Xrypt stores the labels in the vault."/>
                         </StackPanel>
                     </Grid>
                     <ItemsControl x:Name="AddressList" Classes="scrolling capped" c:LongList.Threshold="60" AutomationProperties.AutomationId="Receive.Addresses" AutomationProperties.Name="Addresses" ItemsSource="{Binding Addresses}">
@@ -145,11 +145,11 @@
                                             <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="3" AutomationProperties.AutomationId="Receive.RowTitle">
                                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
                                                 <Border Classes="pill warning" Padding="7,1" IsVisible="{Binding Used}"
-                                                        ToolTip.Tip="A payment already arrived at this address. Use a new subaddress for a new payer.">
+                                                        ToolTip.Tip="Previously used. Give new payers a fresh subaddress.">
                                                     <TextBlock Text="used" FontSize="10.5"/>
                                                 </Border>
                                                 <Border Classes="pill success" Padding="7,1" IsVisible="{Binding IsShown}"
-                                                        ToolTip.Tip="This is the address in the QR code.">
+                                                        ToolTip.Tip="Address shown in the QR code">
                                                     <TextBlock Text="Active" FontSize="10.5"/>
                                                 </Border>
                                             </WrapPanel>
@@ -168,7 +168,7 @@
 
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" IsVisible="{Binding !IsEditing}">
                                             <Button Classes="ghost icon" AutomationProperties.AutomationId="Receive.ShowAddress" AutomationProperties.Name="{Binding ShowQrName}"
-                                                    ToolTip.Tip="Show this address with its QR code"
+                                                    ToolTip.Tip="Show address and QR code"
                                                     Command="{Binding $parent[w:ReceiveTab].((vm:WalletViewModel)DataContext)?.ShowAddressCommand}" CommandParameter="{Binding}">
                                                 <c:Icon Data="{StaticResource IconQr}" Width="16" Height="16"/>
                                             </Button>

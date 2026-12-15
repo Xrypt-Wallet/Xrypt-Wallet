@@ -20,7 +20,7 @@
                         </Border>
                         <TextBlock Grid.Column="2" Classes="h2" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="Sync.Title" Text="{Binding Title}"/>
                         <Button x:Name="CloseButton" Grid.Column="3" Classes="ghost icon" VerticalAlignment="Top" AutomationProperties.AutomationId="Sync.Close"
-                                AutomationProperties.Name="Close and choose another folder" ToolTip.Tip="Close: choose another folder" Command="{Binding ChooseAnotherCommand}">
+                                AutomationProperties.Name="Close and choose another folder" ToolTip.Tip="Choose another folder" Command="{Binding ChooseAnotherCommand}">
                             <c:Icon Data="{StaticResource IconClose}"/>
                         </Button>
                     </Grid>

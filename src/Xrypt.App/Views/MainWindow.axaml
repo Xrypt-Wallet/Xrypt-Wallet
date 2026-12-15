@@ -102,7 +102,7 @@
                     <Button Grid.Column="2" Content="Allow" Margin="12,0,0,0" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Shell.AllowExtension" AutomationProperties.Name="Allow the browser extension to connect" Command="{Binding AllowExtensionCommand}"
                             IsEnabled="{Binding !PairAskHeld}" Focusable="False" IsTabStop="False"
-                            AutomationProperties.HelpText="Needs a click. No key press can allow this, on purpose."/>
+                            AutomationProperties.HelpText="Click to allow. Keyboard shortcuts are disabled."/>
                     <Button Grid.Column="3" Content="Deny" Margin="6,0,0,0" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Shell.DenyExtension" AutomationProperties.Name="Deny the browser extension" Command="{Binding DenyExtensionCommand}"/>
                 </Grid>
@@ -117,9 +117,9 @@
                     <Button Grid.Column="2" Content="Share address" Margin="12,0,0,0" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Shell.AllowReceive" AutomationProperties.Name="Share address with the browser" Command="{Binding AllowReceiveRequestCommand}"
                             IsEnabled="{Binding !ReceiveAskHeld}" Focusable="False" IsTabStop="False"
-                            AutomationProperties.HelpText="Needs a click. No key press can share an address, on purpose."/>
+                            AutomationProperties.HelpText="Click to share the address. Keyboard shortcuts are disabled."/>
                     <Button Grid.Column="3" Classes="ghost icon" Margin="6,0,-4,0" Padding="6" VerticalAlignment="Center"
-                            AutomationProperties.AutomationId="Shell.DismissReceive" AutomationProperties.Name="Turn down the request of the browser for an address" ToolTip.Tip="Turn down the request of the browser for an address"
+                            AutomationProperties.AutomationId="Shell.DismissReceive" AutomationProperties.Name="Turn down the request of the browser for an address" ToolTip.Tip="Decline the browser’s address request"
                             Command="{Binding DismissReceiveRequestCommand}">
                         <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
                     </Button>
@@ -135,7 +135,7 @@
                     <Button Grid.Column="2" Content="Open it" Margin="12,0,0,0" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Shell.OpenHeldRequest" AutomationProperties.Name="Open it (the payment request)" Command="{Binding OpenHeldRequestCommand}"
                             IsEnabled="{Binding !HeldOpenHeld}" Focusable="False" IsTabStop="False"
-                            AutomationProperties.HelpText="Needs a click. No key press can open a payment request, on purpose."/>
+                            AutomationProperties.HelpText="Click to open the payment request. Keyboard shortcuts are disabled."/>
                     <Button Grid.Column="3" Classes="ghost icon" Margin="6,0,-4,0" Padding="6" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Shell.DismissHeldRequest" AutomationProperties.Name="Drop the payment request" ToolTip.Tip="Drop the payment request"
                             Command="{Binding DismissHeldRequestCommand}">

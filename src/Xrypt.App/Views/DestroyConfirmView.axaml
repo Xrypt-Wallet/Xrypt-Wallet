@@ -35,8 +35,8 @@
                     <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.Cancel" Command="{Binding CancelCommand}"/>
                     <Button Grid.Column="2" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.TurnOn" AutomationProperties.Name="Turn on automatic destroy" Command="{Binding TurnOnCommand}">
-                        <TextBlock Text="Turn on automatic destroy"/>
+                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.TurnOn" AutomationProperties.Name="Enable automatic deletion" Command="{Binding TurnOnCommand}">
+                        <TextBlock Text="Enable automatic deletion"/>
                     </Button>
                 </Grid>
             </StackPanel>

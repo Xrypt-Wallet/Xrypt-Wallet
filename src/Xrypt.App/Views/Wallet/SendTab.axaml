@@ -29,7 +29,7 @@
                 <Grid ColumnDefinitions="Auto,*">
                     <c:Icon Grid.Column="0" Data="{StaticResource IconEye}" Foreground="{DynamicResource WarningBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
-                               Text="This wallet is watch-only: it sees incoming payments, but without a spend key it cannot send. Send from the wallet that has the seed."/>
+                               Text="Watch-only wallets cannot send payments. Switch to a wallet with a spend key."/>
                 </Grid>
             </Border>
 
@@ -46,7 +46,7 @@
                                      PlaceholderText="Paste an address or a monero: link" Text="{Binding SendAddress}"/>
                             <ComboBox Grid.Column="2" Classes="contactPicker" MinWidth="150" MaxWidth="240" PlaceholderText="Contacts"
                                       AutomationProperties.AutomationId="Send.Contact" AutomationProperties.Name="Pay a contact"
-                                      IsVisible="{Binding Profile.HasContacts}" ToolTip.Tip="Pay someone saved in your contacts"
+                                      IsVisible="{Binding Profile.HasContacts}" ToolTip.Tip="Choose a contact"
                                       ItemsSource="{Binding Profile.Contacts}" SelectedItem="{Binding SelectedSendContact}"
                                       ItemTemplate="{StaticResource ContactChoice}"/>
                         </Grid>
@@ -56,7 +56,7 @@
                             <c:ContactBadge AutomationProperties.AutomationId="Send.RecipientName" HorizontalAlignment="Left" VerticalAlignment="Center"
                                             ContactName="{Binding SendContactName}" IsVisible="{Binding SendContactName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                             <c:AddressText Grid.Column="1" Classes="mono" FontSize="12" Shorten="True" VerticalAlignment="Center" AutomationProperties.AutomationId="Send.AddressEnds"
-                                           ToolTip.Tip="The six first and six last characters of the address" Address="{Binding SendAddressChecked}"
+                                           ToolTip.Tip="First and last six characters" Address="{Binding SendAddressChecked}"
                                            EndBrush="{DynamicResource IonBrush}" SameBrush="{DynamicResource TextTertiary}"/>
                         </Grid>
                         <!-- Starts and ends like an address you know, but is a different one; or a request names a saved contact
@@ -127,7 +127,7 @@
                         <StackPanel Grid.Column="4" Spacing="7" VerticalAlignment="Bottom">
                             <Button Content="Send max" AutomationProperties.AutomationId="Send.Max" Command="{Binding ReviewSendMaxCommand}" MinHeight="44"
                                     IsEnabled="{Binding CanReview}"
-                                    ToolTip.Tip="Send all the spendable balance of this account to this address. You confirm the exact amount and fee before anything is sent."/>
+                                    ToolTip.Tip="Send the available balance after fees. Review the total before confirming."/>
                         </StackPanel>
                     </Grid>
                     <TextBlock Classes="mono" FontSize="12" AutomationProperties.AutomationId="Send.AmountPreview" AutomationProperties.LiveSetting="Polite" Text="{Binding SendAmountPreview}" TextWrapping="Wrap" Margin="0,-8,0,0"
@@ -164,7 +164,7 @@
                                             <c:ContactBadge VerticalAlignment="Center" HorizontalAlignment="Left" AutomationProperties.AutomationId="Send.ExtraRecipientName"
                                                             ContactName="{Binding ContactName}" IsVisible="{Binding ContactName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                             <c:AddressText Grid.Column="1" Classes="mono" FontSize="12" Shorten="True" VerticalAlignment="Center" AutomationProperties.AutomationId="Send.ExtraRecipientEnds"
-                                                           ToolTip.Tip="The six first and six last characters of the address" Address="{Binding CheckedAddress}"
+                                                           ToolTip.Tip="First and last six characters" Address="{Binding CheckedAddress}"
                                                            EndBrush="{DynamicResource IonBrush}" SameBrush="{DynamicResource TextTertiary}"/>
                                         </Grid>
                                         <Border app:CloseButtons.Enabled="True" Classes="callout danger" Padding="12,9" AutomationProperties.AutomationId="Send.ExtraLookalike" IsVisible="{Binding HasComparison}">
@@ -173,7 +173,7 @@
                                                     <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top"
                                                             Foreground="{DynamicResource TextOnDanger}"/>
                                                     <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnDanger}" VerticalAlignment="Center"
-                                                               Text="This address starts and ends like one you know, but it is not the same address. Compare each character before paying."/>
+                                                               Text="Similar address detected. The first and last characters match a known address. Check the full address before sending."/>
                                                 </Grid>
                                                 <ItemsControl ItemsSource="{Binding Comparisons}" Margin="24,0,0,0">
                                                     <ItemsControl.ItemTemplate>
@@ -200,7 +200,7 @@
                     </ItemsControl>
                     <StackPanel Orientation="Horizontal" Spacing="22" Margin="0,-6,0,0">
                         <Button Classes="link" HorizontalAlignment="Left" AutomationProperties.AutomationId="Send.AddRecipient" AutomationProperties.Name="Add a recipient"
-                                Command="{Binding AddRecipientCommand}" ToolTip.Tip="Pay several recipients in a single transaction, for a single fee">
+                                Command="{Binding AddRecipientCommand}" ToolTip.Tip="Add another recipient to this transaction">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <c:Icon Data="{StaticResource IconPlus}" Width="14" Height="14"/>
                                 <TextBlock Text="Add a recipient"/>
@@ -209,7 +209,7 @@
                         <!-- Pay only with the coins ticked below (Send max as well); when closed, the wallet picks -->
                         <Button Classes="link" HorizontalAlignment="Left" AutomationProperties.AutomationId="Send.ChooseCoins" AutomationProperties.Name="{Binding ChooseCoinsLabel}"
                                 Command="{Binding ToggleChooseCoinsCommand}" IsVisible="{Binding CanSpend}"
-                                ToolTip.Tip="Choose the coins this payment spends, for your own records and to keep coins from different senders separate">
+                                ToolTip.Tip="Select which coins to spend">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <c:Icon Data="{StaticResource IconCoins}" Width="14" Height="14"/>
                                 <TextBlock Text="{Binding ChooseCoinsLabel}"/>
@@ -225,8 +225,8 @@
                                 <TextBlock Grid.Column="1" Classes="caption mono" VerticalAlignment="Center" AutomationProperties.AutomationId="Send.ChosenSummary"
                                            Text="{Binding ChosenCoinsSummary}"/>
                             </Grid>
-                            <c:HelpNote InfoId="Send.CoinChoice.Info" Title="the coins a payment spends" Summary="The payment and Send max use only the coins you select."
-                                        Detail="The payment uses only the coins you select, and Send max sends only those. Frozen and maturing coins cannot be selected, and a coin the wallet scan has not found yet is not in the list."/>
+                            <c:HelpNote InfoId="Send.CoinChoice.Info" Title="the coins a payment spends" Summary="Spend only the selected coins."
+                                        Detail="Send max also uses only the selected coins. Frozen and maturing coins are unavailable. More coins may appear as the wallet syncs."/>
                             <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" IsVisible="{Binding HasCoinChoices}">
                                 <ItemsControl AutomationProperties.AutomationId="Send.CoinChoices" AutomationProperties.Name="Coins to pay with" ItemsSource="{Binding CoinChoices}"
                                               IsEnabled="{Binding CoinChoicesEditable}">
@@ -261,7 +261,7 @@
                                 </ItemsControl>
                             </ScrollViewer>
                             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !HasCoinChoices}" AutomationProperties.AutomationId="Send.NoCoinChoices"
-                                       Text="No coins to pick yet: payments this account received show up here once the wallet has scanned them."/>
+                                       Text="No coins available yet. Check again after syncing."/>
                         </StackPanel>
                     </Border>
 
@@ -279,8 +279,8 @@
                                    AutomationProperties.AutomationId="Send.Announcement" AutomationProperties.LiveSetting="Polite" Text="{Binding SendAnnouncement}"/>
                     </Grid>
                     <ProgressBar IsIndeterminate="True" IsVisible="{Binding Sending}" Height="3"/>
-                    <c:HelpNote InfoId="Send.Review.Info" Title="Review and send" Summary="You see the exact fee and total before anything is sent."
-                                Detail="The transaction is built and signed first, so you see the exact fee and total before it is broadcast."/>
+                    <c:HelpNote InfoId="Send.Review.Info" Title="Review and send" Summary="Review the total and network fee before sending."
+                                Detail="Xrypt signs the transaction to calculate the exact fee. Confirm to broadcast it."/>
 
                     <!-- Outcome of the last attempt: sent, check History first, or not sent -->
                     <Border x:Name="SendOutcomeCard" Classes="callout outcome"
@@ -302,10 +302,10 @@
                             </StackPanel>
                             <Button Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.AutomationId="Send.Checked" AutomationProperties.Name="I checked it"
                                     Content="I checked it" Command="{Binding DismissSendResultCommand}" IsVisible="{Binding SendNeedsCheck}"
-                                    ToolTip.Tip="Remove this warning once History shows whether the payment left"/>
+                                    ToolTip.Tip="Dismiss after checking the payment in History"/>
                             <Button Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.AutomationId="Send.SaveContact" AutomationProperties.Name="Save as contact"
                                     Command="{Binding SaveRecipientAsContactCommand}" IsVisible="{Binding OfferSaveRecipient}"
-                                    ToolTip.Tip="Add this address to your contacts">
+                                    ToolTip.Tip="Save address to Contacts">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <c:Icon Data="{StaticResource IconContacts}" Width="15" Height="15"/>
                                     <TextBlock Text="Save as contact"/>
@@ -325,10 +325,10 @@
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:Icon Data="{StaticResource IconShield}" Width="16" Height="16" Foreground="{DynamicResource SuccessBrush}"/>
-                                <TextBlock Text="PAYMENT PROOF · MOST RECENT SEND" Classes="eyebrow" VerticalAlignment="Center"/>
+                                <TextBlock Text="Last payment proof" Classes="eyebrow" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <c:HelpNote InfoId="Send.Proof.Info" Title="the payment proof" Summary="Share the transaction ID and key to prove this payment."
-                                        Detail="To prove this payment, share the transaction ID and key. The key proves only this payment and cannot spend anything. Never share your seed."/>
+                            <c:HelpNote InfoId="Send.Proof.Info" Title="the payment proof" Summary="Share the transaction ID and key to prove payment."
+                                        Detail="The transaction key proves this payment and cannot authorize spending. Keep your seed private."/>
                             <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,8,Auto">
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Tx ID" Classes="caption" Margin="0,0,14,0" VerticalAlignment="Center"/>
                                 <SelectableTextBlock Grid.Row="0" Grid.Column="1" Classes="mono" FontSize="12" AutomationProperties.AutomationId="Send.LastTxId" Text="{Binding LastTxId}" TextWrapping="Wrap" VerticalAlignment="Center"/>

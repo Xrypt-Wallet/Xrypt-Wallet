@@ -103,8 +103,8 @@
             <Grid MaxWidth="1040" Margin="28,18" ColumnDefinitions="*,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto">
                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                     <TextBlock Text="Settings" Classes="h1"/>
-                    <c:HelpNote InfoId="Settings.Header.Info" Title="Settings" Summary="Stored next to your vault, with no secrets."
-                                Detail="Kept in settings.json and attempts.json next to your vault. Neither file ever holds a secret."/>
+                    <c:HelpNote InfoId="Settings.Header.Info" Title="Settings" Summary="Settings apply to the entire vault."
+                                Detail="Xrypt stores preferences and sign-in attempts in settings.json and attempts.json next to the vault."/>
                 </StackPanel>
                 <!-- A plain border (no callout look), so the message can be closed like any other notice -->
                 <Border Grid.Column="1" app:CloseButtons.Enabled="True" VerticalAlignment="Center" Margin="14,0,14,0"
@@ -159,28 +159,28 @@
                         <Grid ColumnDefinitions="Auto,10,*,Auto">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconKey}" Width="16" Height="16" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="Backend" VerticalAlignment="Center"/>
-                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding BackendDirty}" ToolTip.Tip="This section has changes not saved"/>
+                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding BackendDirty}" ToolTip.Tip="Unsaved changes"/>
                         </Grid>
                     </ListBoxItem>
                     <ListBoxItem AutomationProperties.AutomationId="Settings.Section.Network" AutomationProperties.Name="Network &amp; privacy">
                         <Grid ColumnDefinitions="Auto,10,*,Auto">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconNode}" Width="16" Height="16" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="Network &amp; privacy" VerticalAlignment="Center"/>
-                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding NetworkDirty}" ToolTip.Tip="This section has changes not saved"/>
+                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding NetworkDirty}" ToolTip.Tip="Unsaved changes"/>
                         </Grid>
                     </ListBoxItem>
                     <ListBoxItem AutomationProperties.AutomationId="Settings.Section.Security" AutomationProperties.Name="Security">
                         <Grid ColumnDefinitions="Auto,10,*,Auto">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconLock}" Width="16" Height="16" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="Security" VerticalAlignment="Center"/>
-                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding SecurityDirty}" ToolTip.Tip="This section has changes not saved"/>
+                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding SecurityDirty}" ToolTip.Tip="Unsaved changes"/>
                         </Grid>
                     </ListBoxItem>
                     <ListBoxItem AutomationProperties.AutomationId="Settings.Section.Companion" AutomationProperties.Name="Browser link">
                         <Grid ColumnDefinitions="Auto,10,*,Auto">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconBrowser}" Width="16" Height="16" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="Browser link" VerticalAlignment="Center"/>
-                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding CompanionDirty}" ToolTip.Tip="This section has changes not saved"/>
+                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding CompanionDirty}" ToolTip.Tip="Unsaved changes"/>
                         </Grid>
                     </ListBoxItem>
                     <ListBoxItem AutomationProperties.AutomationId="Settings.Section.Vault" AutomationProperties.Name="Vault &amp; backup">
@@ -193,7 +193,7 @@
                         <Grid ColumnDefinitions="Auto,10,*,Auto">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconEye}" Width="16" Height="16" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="Appearance &amp; about" VerticalAlignment="Center"/>
-                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding AppearanceDirty}" ToolTip.Tip="This section has changes not saved"/>
+                            <Ellipse Grid.Column="0" Classes="changed" IsVisible="{Binding AppearanceDirty}" ToolTip.Tip="Unsaved changes"/>
                         </Grid>
                     </ListBoxItem>
                 </ListBox>
@@ -211,13 +211,13 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconKey}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Wallet backend" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.BackendCard.Info" Title="Wallet backend" Summary="The official monero-wallet-rpc."
-                                                        Detail="The official monero-wallet-rpc. Xrypt does not implement Monero cryptography itself."/>
+                                            <c:HelpNote InfoId="Settings.BackendCard.Info" Title="Wallet backend" Summary="Monero wallet program"
+                                                        Detail="Xrypt uses monero-wallet-rpc for Monero operations. Choose a verified copy."/>
                                         </StackPanel>
                                     </Grid>
                                     <Grid ColumnDefinitions="*,8,Auto,8,Auto">
                                         <TextBox Grid.Column="0" Classes="mono" FontSize="12.5"
-                                                 PlaceholderText="Path to monero-wallet-rpc (empty = found automatically)" AutomationProperties.AutomationId="Settings.BinaryPath" AutomationProperties.Name="Path to monero-wallet-rpc" Text="{Binding WalletRpcBinaryPath}"/>
+                                                 PlaceholderText="Path to monero-wallet-rpc (blank for automatic detection)" AutomationProperties.AutomationId="Settings.BinaryPath" AutomationProperties.Name="Path to monero-wallet-rpc" Text="{Binding WalletRpcBinaryPath}"/>
                                         <Button Grid.Column="2" Content="Browse…" AutomationProperties.AutomationId="Settings.Browse" AutomationProperties.Name="Browse for monero-wallet-rpc" Command="{Binding BrowseCommand}"/>
                                         <Button Grid.Column="4" Content="Test" AutomationProperties.AutomationId="Settings.TestBinary" AutomationProperties.Name="Test monero-wallet-rpc" Command="{Binding TestBinaryCommand}" IsEnabled="{Binding !Busy}"/>
                                     </Grid>
@@ -241,11 +241,11 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconNode}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Network &amp; privacy" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.NetworkCard.Info" Title="Network and privacy" Summary="Defaults for new wallets and the route to the node."
-                                                        Detail="Defaults for new wallets, and the way the backend reaches its node.&#10;&#10;A wallet that is open now keeps its route until it opens again (lock and unlock, or Retry)."/>
+                                            <c:HelpNote InfoId="Settings.NetworkCard.Info" Title="Network and privacy" Summary="Default network and node for new wallets."
+                                                        Detail="Changes to the connection route apply when a wallet reconnects. Lock and unlock the vault or select Retry."/>
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="NEW WALLETS START ON THIS NODE" Classes="eyebrow"/>
+                                    <TextBlock Text="Default node for new wallets" Classes="eyebrow"/>
                                     <Grid ColumnDefinitions="Auto,10,*,8,Auto">
                                         <ComboBox Grid.Column="0" AutomationProperties.AutomationId="Settings.Network" AutomationProperties.Name="Default network" SelectedIndex="{Binding NetworkIndex}" Width="140">
                                             <ComboBoxItem>Mainnet</ComboBoxItem>
@@ -270,7 +270,7 @@
                                                IsVisible="{Binding DaemonTestResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                Foreground="{Binding DaemonTestOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
 
-                                    <TextBlock Text="HOW XRYPT CONNECTS TO THE NETWORK" Classes="eyebrow" Margin="0,6,0,0"/>
+                                    <TextBlock Text="Connection" Classes="eyebrow" Margin="0,6,0,0"/>
                                     <StackPanel Spacing="6">
                                         <RadioButton GroupName="NetworkMode" AutomationProperties.AutomationId="Settings.ModeTor" AutomationProperties.Name="Built-in Tor"
                                                      IsChecked="{Binding NetworkMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}">
@@ -279,31 +279,31 @@
                                                     <c:Icon Data="{StaticResource IconOnion}" Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                                     <TextBlock Text="Built-in Tor (recommended)" FontWeight="SemiBold"/>
                                                 </StackPanel>
-                                                <c:HelpNote InfoId="Settings.ModeTor.Info" Title="Built-in Tor" Summary="Nodes never learn your IP address."
-                                                            Detail="Xrypt starts a Tor of its own. Nodes never learn your IP address, and no traffic leaves directly while Tor is connecting. A node on this computer is contacted directly."/>
+                                                <c:HelpNote InfoId="Settings.ModeTor.Info" Title="Built-in Tor" Summary="Hide your IP address from remote nodes."
+                                                            Detail="Xrypt starts Tor and waits for it to connect before contacting remote nodes. It connects directly to local nodes."/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="NetworkMode" AutomationProperties.AutomationId="Settings.ModeProxy" AutomationProperties.Name="A SOCKS proxy of my own"
                                                      IsChecked="{Binding NetworkMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="A SOCKS proxy of my own" FontWeight="SemiBold"/>
-                                                <c:HelpNote InfoId="Settings.ModeProxy.Info" Title="A SOCKS proxy of my own" Summary="A Tor or other SOCKS proxy that is already running."
-                                                            Detail="A Tor that is already running (Tor Browser listens on 127.0.0.1:9150), or another proxy that speaks SOCKS4a, given by its IP address."/>
+                                                <c:HelpNote InfoId="Settings.ModeProxy.Info" Title="A SOCKS proxy of my own" Summary="Use an existing Tor or SOCKS proxy."
+                                                            Detail="Enter the IP address and port of a SOCKS4a proxy. Tor Browser typically uses 127.0.0.1:9150."/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="NetworkMode" AutomationProperties.AutomationId="Settings.ModeDirect" AutomationProperties.Name="Direct"
                                                      IsChecked="{Binding NetworkMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Direct" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Your IP address is visible to the node."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="The node can see your IP address."/>
                                             </StackPanel>
                                         </RadioButton>
                                     </StackPanel>
 
                                     <Grid ColumnDefinitions="260,12,*" IsVisible="{Binding ProxySelected}">
                                         <TextBox Grid.Column="0" Classes="mono" FontSize="12.5" PlaceholderText="127.0.0.1:9050" AutomationProperties.AutomationId="Settings.Proxy" AutomationProperties.Name="SOCKS proxy" Text="{Binding ProxyAddress}"/>
-                                        <c:HelpNote Grid.Column="2" VerticalAlignment="Center" InfoId="Settings.Proxy.Info" Title="SOCKS proxy" Summary="Node traffic and downloads use it."
-                                                    Detail="IP address:port. Node traffic and the downloads made by the app use it."/>
+                                        <c:HelpNote Grid.Column="2" VerticalAlignment="Center" InfoId="Settings.Proxy.Info" Title="SOCKS proxy" Summary="Route node requests and downloads through this proxy."
+                                                    Detail="Enter the proxy as IP address and port, for example 127.0.0.1:9150."/>
                                     </Grid>
 
                                     <!-- Built-in Tor: status, start and stop, which tor, install -->
@@ -318,7 +318,7 @@
                                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
                                                     <Button AutomationProperties.AutomationId="Settings.RestartTor" AutomationProperties.Name="Start or restart Tor"
                                                             Command="{Binding RestartTorCommand}" IsEnabled="{Binding !Tor.IsStarting}"
-                                                            ToolTip.Tip="Start Tor with the saved settings, or start it again">
+                                                            ToolTip.Tip="Start or restart Tor with saved settings">
                                                         <StackPanel Orientation="Horizontal" Spacing="7">
                                                             <c:Icon Data="{StaticResource IconRefresh}" Width="14" Height="14"/>
                                                             <TextBlock Text="Start or restart"/>
@@ -326,12 +326,12 @@
                                                     </Button>
                                                     <Button Content="Stop" AutomationProperties.AutomationId="Settings.StopTor" AutomationProperties.Name="Stop Tor"
                                                             Command="{Binding StopTorCommand}"
-                                                            ToolTip.Tip="Stop Tor. While Tor is the chosen route, wallets wait for it instead of connecting directly."/>
+                                                            ToolTip.Tip="Stop Tor and pause connections that use it"/>
                                                 </StackPanel>
                                             </Grid>
                                             <ProgressBar Minimum="0" Maximum="100" Value="{Binding Tor.Percent}" IsVisible="{Binding Tor.IsStarting}"/>
                                             <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-                                                <TextBox Grid.Column="0" Classes="mono" FontSize="12.5" PlaceholderText="Path to tor (empty = the one Xrypt installed)"
+                                                <TextBox Grid.Column="0" Classes="mono" FontSize="12.5" PlaceholderText="Path to Tor (blank for the bundled installation)"
                                                          AutomationProperties.AutomationId="Settings.TorPath" AutomationProperties.Name="Path to tor" Text="{Binding TorBinaryPath}"/>
                                                 <Button Grid.Column="2" Content="Browse…" AutomationProperties.AutomationId="Settings.BrowseTor" AutomationProperties.Name="Browse for tor" Command="{Binding BrowseTorCommand}"/>
                                                 <Button Grid.Column="4" Content="Test" AutomationProperties.AutomationId="Settings.TestTor" AutomationProperties.Name="Test tor" Command="{Binding TestTorCommand}"/>
@@ -360,8 +360,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconCoins}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Price rates" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.RatesCard.Info" Title="Price rates" Summary="Shows the balance in a currency next to XMR."
-                                                        Detail="Starts off. Shows the balance in a currency next to XMR. The figure is an estimate, shown for Mainnet wallets only. Payments are always in XMR."/>
+                                            <c:HelpNote InfoId="Settings.RatesCard.Info" Title="Price rates" Summary="Show an estimated value alongside your XMR balance."
+                                                        Detail="Available on Mainnet only. All payments use XMR."/>
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Spacing="12" IsVisible="{Binding FiatRatesEnabled}" AutomationProperties.AutomationId="Settings.RatesOptions">
@@ -398,8 +398,8 @@
                                                    IsVisible="{Binding FiatStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                     </StackPanel>
                                     <c:HelpNote AutomationProperties.AutomationId="Settings.RatesPrivacy" Title="what the price service learns"
-                                                Summary="Requested through your wallet route, never directly."
-                                                Detail="While a wallet is open, Xrypt requests the XMR price from the service you pick about every 5 minutes. The request uses the route of your wallet (built-in Tor or your SOCKS proxy) and never a direct one, so with the Direct route no price is requested. The service learns the exit address of that route and the 5-minute pattern. It learns nothing of your wallet, balance or addresses. The figure is an estimate, shown for Mainnet wallets only. Payments are always in XMR."/>
+                                                Summary="Price updates require Tor or a SOCKS proxy."
+                                                Detail="While a wallet is open, Xrypt checks the selected service about every five minutes. The service sees the exit IP address and timing. Requests exclude wallet addresses and balances. Direct connections disable price updates."/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -413,8 +413,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconLock}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Security" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.SecurityCard.Info" Title="Security" Summary="When Xrypt locks, and what it keeps."
-                                                        Detail="Locking stops the backend and shreds the temporary files of the wallet."/>
+                                            <c:HelpNote InfoId="Settings.SecurityCard.Info" Title="Security" Summary="Automatic locking and local storage"
+                                                        Detail="Locking stops the wallet program and shreds temporary wallet files."/>
                                         </StackPanel>
                                     </Grid>
                                     <Grid ColumnDefinitions="*,16,*">
@@ -425,7 +425,7 @@
                                                 <!-- WholeNumberBox, so an emptied box keeps its number rather than showing a conversion error -->
                                                 <c:WholeNumberBox AutomationProperties.AutomationId="Settings.AutoLock" AutomationProperties.Name="Lock after this many minutes" Value="{Binding AutoLockMinutes}" Minimum="0" Maximum="240" Increment="1"
                                                                   FormatString="0" Width="130"/>
-                                                <TextBlock Grid.Column="2" Text="minutes without use (0 = never)" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                                <TextBlock Grid.Column="2" Text="minutes of inactivity (0 disables the timer)" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                             </Grid>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Spacing="6">
@@ -445,8 +445,8 @@
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Lock when the system locks or goes to sleep" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.LockWhenSystemLocks.Info" Title="Lock when the system locks or goes to sleep"
-                                                        Summary="Your keys leave memory when the computer locks or sleeps."
-                                                        Detail="Starts on. Locking stops the wallet backends and removes the vault key from memory, so a computer that is locked or asleep does not hold your keys."/>
+                                                        Summary="Lock the vault when you lock or suspend your computer."
+                                                        Detail="Enabled by default. Xrypt stops the wallet program and clears the vault key from memory when it receives a system lock or sleep notification."/>
                                             <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Settings.SystemLockProblem"
                                                        Text="{x:Static vm:SettingsViewModel.SystemLockProblem}"
                                                        IsVisible="{x:Static vm:SettingsViewModel.SystemLockFailed}"/>
@@ -459,8 +459,8 @@
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Remember sync progress between unlocks" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.KeepSyncProgress.Info" Title="Remember sync progress between unlocks"
-                                                        Summary="Resumes each scan where it ended. It can show when a wallet was last opened."
-                                                        Detail="Starts off. Each wallet then resumes where its scan ended rather than scanning again from its restore height. The files are stored encrypted in a 128 MB file next to the vault, which has the same size whatever it contains, so it reveals neither the number of passwords nor the number of wallets.&#10;&#10;Anyone who opens a wallet with its password can tell how far it had synced, and from that roughly when it was last opened. If you depend on a duress password, open the decoy from time to time, or keep this off."/>
+                                                        Summary="Faster startup. Saved progress can reveal when a wallet was last open."
+                                                        Detail="Xrypt saves scan progress in an encrypted, fixed-size 128 MB file beside the vault. Each wallet resumes from its last block.&#10;&#10;Anyone who opens a wallet can estimate when it was last used. If you use a duress password, open the decoy periodically or leave this option off."/>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
@@ -473,8 +473,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconKey}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Wrong passwords" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.LockoutCard.Info" Title="Wrong passwords" Summary="Counts wrong passwords typed on the lock screen."
-                                                        Detail="Counts wrong passwords typed on the lock screen. A password typed there to open Settings counts too. After the wait, one counted password expires every 10 minutes; a correct password does not reset the count."/>
+                                            <c:HelpNote InfoId="Settings.LockoutCard.Info" Title="Wrong passwords" Summary="Failed attempts include opening Settings from the lock screen."
+                                                        Detail="After the waiting period, one attempt expires every 10 minutes. A correct password does not reset the count."/>
                                         </StackPanel>
                                     </Grid>
                                     <!-- In these rows the control comes first, so Tab reaches it before the "i" of its note -->
@@ -487,8 +487,8 @@
                                         </ComboBox>
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Slow down" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.Lockout.Slowdown.Info" Title="Slow down" Summary="Waits longer after each wrong password."
-                                                        Detail="Standard: 3 attempts without delay, then a 5-second wait that doubles with each wrong password up to about 11 minutes, then 15 minutes each time. Strict: 2 attempts, then 30 seconds doubling up to an hour. Typing the same wrong password again counts once."/>
+                                            <c:HelpNote InfoId="Settings.Lockout.Slowdown.Info" Title="Slow down" Summary="Increase the delay after failed attempts."
+                                                        Detail="Standard allows three attempts before a 5-second delay. The delay doubles up to 15 minutes. Strict allows two attempts before a 30-second delay that doubles up to one hour. Repeating the same incorrect password counts once."/>
                                         </StackPanel>
                                     </Grid>
                                     <!-- Automatic destroy: off by default; switching it on asks first (DestroyConfirmView, over this screen) -->
@@ -500,14 +500,14 @@
                                             <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                                 <TextBlock Text="Destroy the vault after wrong passwords" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                                 <c:HelpNote InfoId="Settings.Lockout.DestroyToggle.Info" Title="Destroy the vault after wrong passwords"
-                                                            Summary="Deletes the vault. Funds come back only from your seeds or a backup."
-                                                            Detail="Starts off. Destroying deletes the vault and each copy Xrypt keeps. Funds then come back only from your seeds or an exported backup. Copies of the vault file made somewhere else stay as they are. Turning it off or raising the count applies after 24 hours."/>
+                                                            Summary="Recovery requires the seeds or an exported backup."
+                                                            Detail="Disabled by default. This deletes the vault and all copies Xrypt manages. External backups remain intact. Disabling this option or raising the limit takes effect after 24 hours."/>
                                             </StackPanel>
                                         </Grid>
                                         <Grid ColumnDefinitions="Auto,10,*" IsVisible="{Binding LockoutDestroyOn}">
                                             <c:WholeNumberBox AutomationProperties.AutomationId="Settings.Lockout.DestroyCount" AutomationProperties.Name="Number of wrong passwords before the vault is destroyed"
                                                               Value="{Binding LockoutDestroyCount}" Minimum="5" Maximum="100" Increment="1" FormatString="0" Width="130"/>
-                                            <TextBlock Grid.Column="2" Text="wrong passwords (from 5 to 100)" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                            <TextBlock Grid.Column="2" Text="failed attempts (5 to 100)" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                         </Grid>
                                     </StackPanel>
                                     <Grid ColumnDefinitions="*,Auto" AutomationProperties.AutomationId="Settings.LockoutPendingPanel" IsVisible="{Binding HasLockoutPending}">
@@ -517,8 +517,8 @@
                                                 Command="{Binding CancelLockoutPendingCommand}" VerticalAlignment="Center"/>
                                     </Grid>
                                     <c:HelpNote InfoId="Settings.LockoutLimit.Info" Title="copies of the vault file"
-                                                Summary="A copy of the vault file made elsewhere is protected only by its password."
-                                                Detail="This protects the screens of Xrypt. A copy of the vault file taken somewhere else can be attacked without them, and only a strong password protects it there."/>
+                                                Summary="Use a strong password to protect copies of the vault."
+                                                Detail="Attempt limits apply inside Xrypt. Someone with a copy of the vault can try passwords offline."/>
                                 </StackPanel>
                             </Border>
 
@@ -533,24 +533,24 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconShield}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Enhanced Security" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.EnhancedCard.Info" Title="Enhanced Security" Summary="Stops other programs from watching or controlling Xrypt."
-                                                        Detail="Starts off. Stops other programs from watching or controlling Xrypt.&#10;&#10;While it is on:&#10;• screenshots, screen recordings, Recall and screen sharing show a blank area where the Xrypt window is;&#10;• only your own keyboard, mouse, touchscreen or pen can use its keys and buttons, so malware that controls apps out of sight (hidden VNC) cannot;&#10;• other programs cannot read its text or press its buttons through accessibility interfaces, and cannot open its memory or that of the wallet backend;&#10;• it refuses to start on a desktop that is not visible to you."/>
+                                            <c:HelpNote InfoId="Settings.EnhancedCard.Info" Title="Enhanced Security" Summary="Restrict screen capture and remote control."
+                                                        Detail="Enhanced Security blocks supported screen capture tools, including Recall and screen sharing. It restricts simulated input, accessibility access and other programs’ access to wallet memory. Xrypt also checks that the desktop is visible before starting."/>
                                         </StackPanel>
                                     </Grid>
                                     <!-- Switched off while saved as on: Save needs the password first, in the field next to it -->
                                     <StackPanel Spacing="6" IsVisible="{Binding EnhancedOffNeedsPassword}" AutomationProperties.AutomationId="Settings.EnhancedOffPanel">
                                         <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Settings.EnhancedOffNote">
                                             <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}"
-                                                       Text="Turning it off needs your password. Type it at the top, next to Save changes."/>
+                                                       Text="Enter your password next to Save changes to turn this off."/>
                                         </Border>
                                     </StackPanel>
                                     <Border app:CloseButtons.Enabled="True" Classes="callout warning">
                                         <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
-                                                   Text="Screen readers, voice control, password manager auto-type and remote-control tools cannot use Xrypt while it is on. It removes the easy routes that common malware uses to watch and control a wallet; it cannot make an infected computer safe."/>
+                                                   Text="Screen readers, voice control, password manager auto-type and remote access may stop working. Enhanced Security cannot protect an infected computer."/>
                                     </Border>
                                     <c:HelpNote InfoId="Settings.EnhancedApply.Info" Title="turning on Enhanced Security" IsVisible="{Binding EnhancedSecuritySupported}"
-                                                Summary="Applies when you save, after one click to confirm."
-                                                Detail="Applies when you save. Xrypt then asks for one click, and if the click does not come it switches Enhanced Security off again on its own. Restart Xrypt afterwards so its menus and lists are protected as well."/>
+                                                Summary="Confirm after saving."
+                                                Detail="Click to confirm after saving. If the confirmation times out, Enhanced Security turns off again. Restart Xrypt to include menus and lists."/>
                                     <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !EnhancedSecuritySupported}"
                                                Text="Offered on Windows."/>
                                 </StackPanel>
@@ -566,8 +566,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconBrowser}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Browser link" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.CompanionCard.Info" Title="Browser link" Summary="Pay and receive from inside Chrome or Firefox."
-                                                        Detail="Pay monero: links and get receive addresses from inside Chrome or Firefox.&#10;&#10;The extension never holds a key, a seed or a balance. It can tell whether Xrypt is unlocked, place a payment request in the Send tab for you to review and confirm here, and request a new receive address. Only the Browser link extension can connect, and only once you connect its browser here."/>
+                                            <c:HelpNote InfoId="Settings.CompanionCard.Info" Title="Browser link" Summary="Review browser payment requests in Xrypt."
+                                                        Detail="Connect the Browser Link extension in Chrome or Firefox. It can check whether Xrypt is unlocked, request a fresh address and open payment requests in Send. Confirm payments in Xrypt. The extension has no access to seeds, keys or balances."/>
                                         </StackPanel>
                                     </Grid>
 
@@ -611,13 +611,13 @@
                                     <!-- The switch comes first, so Tab reaches it before the "i" of its note -->
                                     <Grid ColumnDefinitions="*,Auto">
                                         <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center"
-                                                      AutomationProperties.AutomationId="Settings.CompanionSiteNames" AutomationProperties.Name="Name browser addresses after the site"
+                                                      AutomationProperties.AutomationId="Settings.CompanionSiteNames" AutomationProperties.Name="Use the site name for browser addresses"
                                                       IsChecked="{Binding CompanionSavesSiteNames}"/>
                                         <StackPanel Spacing="2" Margin="0,0,16,0">
-                                            <TextBlock Text="Name browser addresses after the site" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Use the site name for browser addresses" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.CompanionSiteNames.Info" Title="Name browser addresses after the site"
-                                                        Summary="Off keeps no record of where you shop."
-                                                        Detail="When this is off, an address shared with your browser is labeled only “Browser”, so the vault keeps no record of where you shop."/>
+                                                        Summary="Leave off to label all such addresses “Browser”."
+                                                        Detail="Site names can reveal which sites you use. Turn this off to omit them from new address labels."/>
                                         </StackPanel>
                                     </Grid>
 
@@ -641,7 +641,7 @@
                                     </Grid>
 
                                     <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !CanConnectBrowsers}"
-                                               Text="Browsers connect from an installed or downloaded Xrypt, not from a development build."/>
+                                               Text="Browser integration requires an installed or downloaded build."/>
                                     <TextBlock AutomationProperties.AutomationId="Settings.CompanionResult" AutomationProperties.LiveSetting="Polite" Text="{Binding CompanionResult}" Classes="result"
                                                IsVisible="{Binding CompanionResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                Foreground="{Binding CompanionOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
@@ -658,8 +658,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconShield}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Vault password" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.VaultPasswordCard.Info" Title="Vault password" Summary="Changes the password. Your seeds stay the same."
-                                                        Detail="Changes the password for the wallets it opens. Your seeds stay the same.&#10;&#10;The node, name and keys of a wallet belong to that wallet: use Manage wallet, next to its name."/>
+                                            <c:HelpNote InfoId="Settings.VaultPasswordCard.Info" Title="Vault password" Summary="Update the password for all wallets it unlocks."
+                                                        Detail="Changing the password preserves your seeds. To edit a wallet name or node, open Manage wallet."/>
                                         </StackPanel>
                                     </Grid>
 
@@ -706,8 +706,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconDownload}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Encrypted vault backup" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.BackupCard.Info" Title="Encrypted vault backup" Summary="An encrypted copy of your vault. Keep it where a coercer cannot find it."
-                                                        Detail="A copy of wallets.dat, still protected by your password or passwords.&#10;&#10;Restoring brings back a vault that was lost or damaged. A backup taken before a duress wipe still holds the wiped wallet, so keep it where a coercer cannot find it. Restore is offered only while the vault is locked; the vault it replaces is kept next to the restored one (a duress wipe also destroys those kept copies)."/>
+                                            <c:HelpNote InfoId="Settings.BackupCard.Info" Title="Encrypted vault backup" Summary="Keep backups private, especially if you use a duress password."
+                                                        Detail="The backup is a password-protected copy of wallets.dat. Older backups can still contain wallets erased by a duress wipe.&#10;&#10;Lock the vault before restoring. Xrypt keeps the previous vault beside the restored copy. A duress wipe also removes these local copies."/>
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -740,8 +740,8 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconEye}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Appearance" Classes="h2" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.AppearanceCard.Info" Title="Appearance" Summary="The same look for every password."
-                                                        Detail="The look of Xrypt, the same for every password. It changes once you save."/>
+                                            <c:HelpNote InfoId="Settings.AppearanceCard.Info" Title="Appearance" Summary="One theme for the entire vault."
+                                                        Detail="Save changes to apply the theme to all wallets and profiles."/>
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Spacing="6">
@@ -749,49 +749,49 @@
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Dark" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Dark glass lit in blue. The default."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Dark blue (default)"/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeLight" AutomationProperties.Name="Light"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Light" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Paper and ink, for bright places."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Light background with dark text"/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeMonero" AutomationProperties.Name="Monero"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Monero" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black, lit in Monero orange."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black with orange accents"/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeDreamland" AutomationProperties.Name="Dreamland"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=4}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Dreamland" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Twilight purple and blue, with a little sunset."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Purple and blue"/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeRegal" AutomationProperties.Name="Regal"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=5}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Regal" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="White and gold, for bright places."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="White with gold accents"/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeSinister" AutomationProperties.Name="Sinister"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=6}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Sinister" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black, lit in gold."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Black with gold accents"/>
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton GroupName="Theme" AutomationProperties.AutomationId="Settings.ThemeSystem" AutomationProperties.Name="Follow the system"
                                                      IsChecked="{Binding ThemeMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}">
                                             <StackPanel Spacing="1">
                                                 <TextBlock Text="Follow the system" FontWeight="SemiBold"/>
-                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Dark or light to match your system, changing whenever it changes."/>
+                                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Follow the system theme"/>
                                             </StackPanel>
                                         </RadioButton>
                                     </StackPanel>
@@ -803,8 +803,8 @@
                                                       IsChecked="{Binding HistoryDetailed}"/>
                                         <StackPanel Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Detailed history" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <c:HelpNote InfoId="Settings.HistoryDetailed.Info" Title="Detailed history" Summary="History as a ledger, with the balance after each entry."
-                                                        Detail="History as a ledger: date, labels, in, out and the balance after each entry. When it is off, each payment takes two lines."/>
+                                            <c:HelpNote InfoId="Settings.HistoryDetailed.Info" Title="Detailed history" Summary="Show a running balance in History."
+                                                        Detail="Ledger columns include date, labels, amounts received and sent, and the running balance. The standard view shows two lines per payment."/>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
@@ -817,7 +817,7 @@
                                         <c:NamedTextBlock Classes="h2" AutomationProperties.AutomationId="Settings.AppVersion">
                                             <Run Text="Xrypt"/><Run Text="  " FontSize="12"/><Run Text="{Binding AppVersion}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextTertiary}"/>
                                         </c:NamedTextBlock>
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Beta, not audited · BSD 3-Clause license"/>
+                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Unaudited beta · BSD 3-Clause"/>
                                         <!-- Where the buttons beside leave too little room (a narrow window), the address goes on
                                              a line of its own and wraps there, rather than running under the buttons -->
                                         <WrapPanel Orientation="Horizontal" ItemSpacing="6">
@@ -825,15 +825,15 @@
                                             <c:NamedTextBlock Classes="caption mono" VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding OfficialSourceText}"
                                                               AutomationProperties.AutomationId="Settings.OfficialSourceText"/>
                                         </WrapPanel>
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Download Xrypt only from there."/>
+                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Use the official repository for downloads."/>
                                         <!-- Check for updates: one question to GitHub, only when pressed -->
                                         <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" Margin="0,6,0,0">
                                             <Button Classes="ghost" AutomationProperties.AutomationId="Settings.CheckUpdates" AutomationProperties.Name="Check for updates" Command="{Binding CheckForUpdatesCommand}"
-                                                    ToolTip.Tip="Asks GitHub once which release is the latest, over your connection (Tor, proxy or direct). Nothing is downloaded.">
+                                                    ToolTip.Tip="Check GitHub for a newer version using the current connection. Updates install manually.">
                                                 <TextBlock Text="Check for updates"/>
                                             </Button>
                                             <Button Classes="ghost" IsVisible="{Binding UpdateAvailable}" AutomationProperties.AutomationId="Settings.ReleasePage"
-                                                    AutomationProperties.Name="Open the release page" Command="{Binding OpenReleasePageCommand}" ToolTip.Tip="Opens the official releases page in your browser">
+                                                    AutomationProperties.Name="Open the release page" Command="{Binding OpenReleasePageCommand}" ToolTip.Tip="View releases in your browser">
                                                 <TextBlock Text="Release page"/>
                                             </Button>
                                         </WrapPanel>
@@ -841,7 +841,7 @@
                                                    Text="{Binding UpdateText}" IsVisible="{Binding UpdateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <Button Classes="ghost" AutomationProperties.AutomationId="Settings.OfficialSource" AutomationProperties.Name="Open the official page" Command="{Binding OpenOfficialSourceCommand}" ToolTip.Tip="Opens the official repository in your browser">
+                                        <Button Classes="ghost" AutomationProperties.AutomationId="Settings.OfficialSource" AutomationProperties.Name="Open the official page" Command="{Binding OpenOfficialSourceCommand}" ToolTip.Tip="View the source on GitHub">
                                             <TextBlock Text="Official page"/>
                                         </Button>
                                         <Button Classes="ghost" AutomationProperties.AutomationId="Settings.DataFolder" AutomationProperties.Name="Open data folder" Command="{Binding OpenDataFolderCommand}" ToolTip.Tip="wallets.dat and settings.json">
@@ -850,7 +850,7 @@
                                                 <TextBlock Text="Data folder"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button Classes="ghost" AutomationProperties.AutomationId="Settings.LogsFolder" AutomationProperties.Name="Open logs folder" Command="{Binding OpenLogsFolderCommand}" ToolTip.Tip="Diagnostic logs. Secrets are never written to them.">
+                                        <Button Classes="ghost" AutomationProperties.AutomationId="Settings.LogsFolder" AutomationProperties.Name="Open logs folder" Command="{Binding OpenLogsFolderCommand}" ToolTip.Tip="Open the diagnostic logs folder">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <c:Icon Data="{StaticResource IconFolder}" Width="16" Height="16"/>
                                                 <TextBlock Text="Logs"/>

@@ -20,13 +20,13 @@
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="7">
                             <TextBlock Text="NOTE (OPTIONAL)" Classes="eyebrow"/>
-                            <TextBox MaxLength="200" PlaceholderText="for example rent, the donation address of a shop" AutomationProperties.AutomationId="Contacts.Note"
+                            <TextBox MaxLength="200" PlaceholderText="Name or label" AutomationProperties.AutomationId="Contacts.Note"
                                      AutomationProperties.Name="Contact note" Text="{Binding ContactNote}"/>
                         </StackPanel>
                     </Grid>
                     <StackPanel Spacing="7">
                         <TextBlock Text="ADDRESS" Classes="eyebrow"/>
-                        <TextBox Classes="mono" FontSize="12.5" PlaceholderText="Their Monero address or subaddress" TextWrapping="Wrap"
+                        <TextBox Classes="mono" FontSize="12.5" PlaceholderText="Address or subaddress" TextWrapping="Wrap"
                                  AutomationProperties.AutomationId="Contacts.Address" AutomationProperties.Name="Contact address" Text="{Binding ContactAddress}"/>
                     </StackPanel>
                     <Border conv:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Contacts.NoticeCallout"
@@ -57,10 +57,10 @@
                         </Button>
                         <StackPanel VerticalAlignment="Center" Spacing="2" Margin="0,0,14,0">
                             <TextBlock Text="CONTACTS" Classes="eyebrow"/>
-                            <c:HelpNote InfoId="Contacts.Header.Info" Title="Contacts" Summary="Shared by all wallets this password opens."
-                                        Detail="Shared by all wallets this password opens, and sealed with them in the vault."/>
+                            <c:HelpNote InfoId="Contacts.Header.Info" Title="Contacts" Summary="Contacts are shared across this profile."
+                                        Detail="Contacts are encrypted in the vault and shared by wallets that use this password."/>
                             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !CanSpend}" AutomationProperties.AutomationId="Contacts.WatchOnlyNote"
-                                       Text="This wallet is watch-only, so it cannot pay. Switch to a wallet that has the seed."/>
+                                       Text="Switch to a wallet with a spend key to pay this contact."/>
                         </StackPanel>
                     </Grid>
 
@@ -84,7 +84,7 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                                             <Button Classes="ghost" AutomationProperties.AutomationId="Contacts.Pay" AutomationProperties.Name="{Binding Name, StringFormat='Pay {0}'}"
-                                                    ToolTip.Tip="Pay this contact from the wallet shown"
+                                                    ToolTip.Tip="Pay from the current wallet"
                                                     Command="{Binding $parent[w:ContactsTab].((vm:WalletViewModel)DataContext)?.PayContactRowCommand}" CommandParameter="{Binding}"
                                                     IsEnabled="{Binding $parent[w:ContactsTab].((vm:WalletViewModel)DataContext)?.CanSpend, TargetNullValue=False}">
                                                 <StackPanel Orientation="Horizontal" Spacing="7">
@@ -122,7 +122,7 @@
                         </Border>
                         <TextBlock Text="No contacts yet" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                         <TextBlock Classes="muted" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="380" TextWrapping="Wrap"
-                                   Text="Save addresses you pay often: Send then shows who you are paying, and History shows who you paid."/>
+                                   Text="Save an address to see the contact name in Send and History."/>
                     </StackPanel>
                 </StackPanel>
             </Border>

@@ -9,8 +9,8 @@ using Xrypt.Engine.Vault;
 
 namespace Xrypt.ScreenChecks;
 
-/// <summary>Checks the compact balance header of a short window (under 680 px high): the balance and its Spendable and
-/// Maturing pills share one line, the label is left out, and the sync bar and the rows around it tighten, so the Receive QR and
+/// <summary>Checks the compact balance header of a short window (under 680 px high): the balance and its maturing and
+/// frozen amounts share one line, the label is left out, and the sync bar and the rows around it tighten, so the Receive QR and
 /// the main button of Send show without scrolling at 900 by 560. At 900 by 680 and above the header is the one of before.
 /// Nothing overlaps or leaves the card, and the text stays readable, in every theme.</summary>
 internal static partial class Program
@@ -92,7 +92,7 @@ internal static partial class Program
                         }
 
                         // The text of every badge stays whole and readable.
-                        foreach (string id in new[] { "Wallet.NodePill.Text", "Wallet.RouteText", "Wallet.Spendable", "Wallet.Maturing", "Wallet.SyncText" })
+                        foreach (string id in new[] { "Wallet.NodePill.Text", "Wallet.RouteText", "Wallet.Maturing", "Wallet.SyncText" })
                         {
                             TextBlock? text = FindIn<TextBlock>(window, id);
                             if (text is not { IsEffectivelyVisible: true })
@@ -120,7 +120,7 @@ internal static partial class Program
                             Rect b1 = BoxIn(block, window), b2 = BoxIn(badges, window);
                             if (badges.IsEffectivelyVisible && (Math.Abs((b1.Top + b1.Bottom) / 2 - (b2.Top + b2.Bottom) / 2) > b1.Height / 2 + 1 || b2.Left < b1.Right - 0.5))
                             {
-                                failed.Add($"{what}: the pills {b2} are not beside the balance {b1}");
+                                failed.Add($"{what}: the amounts {b2} are not beside the balance {b1}");
                             }
 
                             if (Caption().IsEffectivelyVisible)
@@ -131,6 +131,20 @@ internal static partial class Program
                         else if (!Caption().IsEffectivelyVisible)
                         {
                             failed.Add($"{what}: the balance label is gone from the normal header");
+                        }
+
+                        if (variant == "worst")
+                        {
+                            string status = vm.SyncText;
+                            vm.SyncText = new string('W', 150);
+                            Pump(60);
+                            TextBlock sync = FindIn<TextBlock>(window, "Wallet.SyncText")!;
+                            if (BoxIn(sync, window).Right > BoxIn(Named("SyncLine"), window).Right + 0.5)
+                            {
+                                failed.Add($"{what}: a long status extends beyond the sync line");
+                            }
+
+                            vm.SyncText = status;
                         }
 
                         // The Receive QR and the main button of Send show without scrolling.
@@ -182,7 +196,7 @@ internal static partial class Program
         }
 
         Expect(failed.Count == 0,
-            "Compact header ok: under 680 px the balance and its pills share a line and the rows tighten, so the Receive QR and Review & send show without scrolling at 900 by 560 and 680; the header is unchanged above 680; nothing overlaps or leaves the card and every badge reads at 4.5:1, in every theme.",
+            "Compact header ok: under 680 px the balance and its status labels share a line and the rows tighten, so the Receive QR and Review & send show without scrolling at 900 by 560 and 680; the header is unchanged above 680; nothing overlaps or leaves the card and every badge reads at 4.5:1, in every theme.",
             "Compact header: " + string.Join("; ", failed));
     }
 

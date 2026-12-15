@@ -8,8 +8,8 @@
 
     <!-- "Download & install Tor" (Settings, Network & privacy). -->
     <StackPanel Spacing="10">
-        <c:HelpNote x:Name="Details" InfoId="Tor.Info" Title="the Tor download" Summary="Checked against the Tor Project signature before it is installed."
-                    Detail="Xrypt downloads the Tor Expert Bundle from torproject.org, verifies the Tor Project signature on the checksum list of the release with the Tor Browser Developers key (built into the app), compares the download with the signed checksum, and installs tor alone."/>
+        <c:HelpNote x:Name="Details" InfoId="Tor.Info" Title="the Tor download" Summary="Verify the Tor Project signature before installation."
+                    Detail="Xrypt downloads the Tor Expert Bundle from torproject.org, verifies the signed checksum list with the Tor Browser Developers key and checks the download before installation."/>
         <TextBlock x:Name="Route" Classes="caption" TextWrapping="Wrap" Text="{Binding RouteNote}"/>
 
         <StackPanel Orientation="Horizontal" Spacing="8">

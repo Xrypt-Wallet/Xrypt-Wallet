@@ -63,7 +63,7 @@ public partial class WalletView : UserControl
         BarActions.SizeChanged += (_, _) => FitSwitcher();
         BarBadges.SizeChanged += (_, _) => FitSwitcher();
 
-        // The node-protection pill explains itself in a flyout on the tooltip surface, and its link opens Manage, Name & node.
+        // The node status explains itself in a flyout on the tooltip surface, and its link opens Manage, Name & node.
         ((Flyout)ProtectionButton.Flyout!).FlyoutPresenterClasses.Add("helpNote");
         ProtectionManage.Click += (_, _) => ((Flyout)ProtectionButton.Flyout!).Hide();
 
@@ -125,7 +125,7 @@ public partial class WalletView : UserControl
         _sendNowPlace = new Point(x, y);
     }
 
-    /// <summary>The window height under which the header is compact: the balance and its Spendable and Maturing pills share
+    /// <summary>The window height under which the header is compact: the balance and its status labels share
     /// one line, the balance label is left out, and the rows around the header tighten. A window of this height or taller
     /// keeps the header as it was.</summary>
     internal const double CompactBelowHeight = 680;
@@ -183,7 +183,7 @@ public partial class WalletView : UserControl
             _manageLabelWidth = ManageLabel.Bounds.Width + 7;
         }
 
-        // A narrow bar with many badges (the node pill beside the route) leaves a long wallet name almost nothing, so Manage
+        // A narrow bar with many badges (the connection type beside the route) leaves a long wallet name almost nothing, so Manage
         // keeps its icon and its tooltip and gives up its word until the bar has room again.
         double withoutLabel = shown ? others - _manageLabelWidth : others;
         bool hide = _manageLabelWidth > 0 && bar - (withoutLabel + _manageLabelWidth) < SwitcherRoom;

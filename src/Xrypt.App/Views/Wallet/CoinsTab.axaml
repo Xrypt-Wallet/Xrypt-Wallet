@@ -9,10 +9,12 @@
     <Border Classes="card" Margin="0,14,0,0" Padding="12,10,12,12">
         <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
             <!-- Heading and summary -->
-            <Grid Grid.Row="0" ColumnDefinitions="Auto,14,*" Margin="12,6,4,4">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,14,*,12,Auto" Margin="12,6,4,4">
                 <TextBlock Grid.Column="0" Text="COINS" Classes="eyebrow" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="2" Classes="caption" VerticalAlignment="Center" AutomationProperties.AutomationId="Coins.Summary"
-                           Text="{Binding CoinsSummary}"/>
+                           Text="{Binding CoinsSummary}" TextWrapping="Wrap"/>
+                <TextBlock Grid.Column="4" Classes="caption" VerticalAlignment="Center" AutomationProperties.AutomationId="Coins.Spendable"
+                           Text="{Binding UnlockedDisplay}"/>
             </Grid>
             <!-- Filter and order -->
             <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="12,6,4,8" IsVisible="{Binding HasCoins}">
@@ -32,8 +34,8 @@
                     <ComboBoxItem>Oldest first</ComboBoxItem>
                 </ComboBox>
             </Grid>
-            <c:HelpNote Grid.Row="2" Margin="12,0,12,8" InfoId="Coins.Header.Info" Title="Coins" Summary="Each payment received is a coin. Freeze one to keep it apart."
-                        Detail="Every payment you receive is a separate coin. Freeze the coins you want to keep apart, so no payment can spend them together with others and reveal to the recipient that they share an owner. A frozen coin stays frozen through a lock, until you unfreeze it."/>
+            <c:HelpNote Grid.Row="2" Margin="12,0,12,8" InfoId="Coins.Header.Info" Title="Coins" Summary="Freeze a coin to exclude it from payments."
+                        Detail="Spending coins together can reveal that they share an owner. Freeze coins you want to keep separate. They stay frozen until you unfreeze them, even after locking the vault."/>
             <Border Grid.Row="3" conv:CloseButtons.Enabled="True" Margin="12,0,12,6" AutomationProperties.AutomationId="Coins.NoticeCallout"
                     IsVisible="{Binding CoinsNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                 <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
@@ -77,13 +79,13 @@
 
                                 <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <Button Classes="ghost icon" AutomationProperties.AutomationId="Coins.CopyTxId" AutomationProperties.Name="Copy transaction ID"
-                                            ToolTip.Tip="Copy the ID of the transaction that brought this coin"
+                                            ToolTip.Tip="Copy transaction ID"
                                             Command="{Binding $parent[w:CoinsTab].((vm:WalletViewModel)DataContext)?.CopyCoinTxIdCommand}" CommandParameter="{Binding}">
                                         <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
                                     </Button>
                                     <Button Width="118" HorizontalContentAlignment="Center" IsVisible="{Binding CanFreeze}"
                                             AutomationProperties.AutomationId="Coins.ToggleFreeze" AutomationProperties.Name="{Binding FreezeLabel}"
-                                            ToolTip.Tip="A frozen coin is never spent (Send max skips it as well) until you unfreeze it"
+                                            ToolTip.Tip="Frozen coins are excluded from payments, including Send max"
                                             Command="{Binding $parent[w:CoinsTab].((vm:WalletViewModel)DataContext)?.ToggleFreezeCommand}" CommandParameter="{Binding}">
                                         <StackPanel Orientation="Horizontal" Spacing="7">
                                             <c:Icon Data="{StaticResource IconSnow}" Width="14" Height="14"/>
@@ -114,7 +116,7 @@
                 </Border>
                 <TextBlock Text="No coins yet" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                 <TextBlock Classes="muted" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="380" TextWrapping="Wrap"
-                           Text="Payments this account received and has not spent show up here once the wallet has scanned them."/>
+                           Text="Unspent coins appear as the wallet syncs."/>
             </StackPanel>
         </Grid>
     </Border>

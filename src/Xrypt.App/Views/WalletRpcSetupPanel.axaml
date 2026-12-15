@@ -9,8 +9,8 @@
 
     <!-- "Download & install" for monero-wallet-rpc (shared by the startup screen and Settings). -->
     <StackPanel Spacing="10">
-        <c:HelpNote InfoId="WalletRpc.Info" Title="the monero-wallet-rpc download" Summary="Checked against the signed release list before it is installed."
-                    Detail="Recommended: fetch the Monero CLI from getmonero.org on your own, verify it and pick monero-wallet-rpc. Xrypt can also fetch it: the signature on the release list is verified with the binaryFate key (built into the app), the download is compared with the signed checksum, and only monero-wallet-rpc is installed."/>
+        <c:HelpNote InfoId="WalletRpc.Info" Title="the monero-wallet-rpc download" Summary="Verify the download before installation."
+                    Detail="For manual installation, verify the Monero CLI from getmonero.org and select monero-wallet-rpc. Automatic installation checks the signed release list with the built-in binaryFate key, verifies the download checksum and installs only monero-wallet-rpc."/>
         <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding RouteNote}"/>
 
         <StackPanel Orientation="Horizontal" Spacing="8">

@@ -76,7 +76,7 @@
         <Style Selector="RadioButton.chip">
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border x:Name="Chip" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusPill}" Padding="12,6"
+                    <Border x:Name="Chip" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusControl}" Padding="12,6"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
                         <ContentPresenter Content="{TemplateBinding Content}" FontSize="12.5" FontWeight="SemiBold"
                                           Foreground="{TemplateBinding Foreground}"/>
@@ -113,31 +113,28 @@
             <Setter Property="Background" Value="{DynamicResource SurfaceAlt}"/>
         </Style>
 
-        <!-- The route and node-protection pills are buttons: a press explains them. They draw as the plain pill. -->
+        <!-- The node label opens the connection details. -->
         <Style Selector="Button.pillButton">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="MinHeight" Value="0"/>
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="CornerRadius" Value="999"/>
+            <Setter Property="CornerRadius" Value="6"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
         <Style Selector="Button.pillButton /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
         </Style>
         <Style Selector="Button.pillButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="Transparent"/>
-        </Style>
-        <Style Selector="Button.pillButton:pointerover Border.pill">
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
         </Style>
         <Style Selector="Button.pillButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}"/>
         </Style>
 
         <!-- The compact header, for a window under 680 px high (WalletView.axaml.cs sets the class, the paddings and the amount
-             sizes): the balance and its Spendable and Maturing pills share one line, the label is left out (the balance keeps
+             sizes): the balance and its status labels share one line, the label is left out (the balance keeps
              its accessible name), and the sync bar and the rows around it tighten. Above that height nothing here applies. -->
         <Style Selector="Grid#BalanceArea > StackPanel#BalanceBlock">
             <Setter Property="Grid.ColumnSpan" Value="4"/>
@@ -258,11 +255,11 @@
                     </ComboBox>
                     <StackPanel x:Name="BarActions" Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0" VerticalAlignment="Center">
                         <Button Classes="ghost icon" AutomationProperties.AutomationId="Wallet.Add" AutomationProperties.Name="Add a wallet"
-                                Command="{Binding Profile.AddWalletCommand}" ToolTip.Tip="Add a wallet to this vault: a new one, a restored one, or a watch-only one">
+                                Command="{Binding Profile.AddWalletCommand}" ToolTip.Tip="Create, restore or import a wallet">
                             <c:Icon Data="{StaticResource IconPlus}"/>
                         </Button>
                         <Button Classes="ghost" AutomationProperties.AutomationId="Wallet.Manage" AutomationProperties.Name="Manage wallet"
-                                Command="{Binding OpenManageCommand}" ToolTip.Tip="Name, node, accounts, backup (seed and keys), removal">
+                                Command="{Binding OpenManageCommand}" ToolTip.Tip="Manage accounts, nodes, keys and backups">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <c:Icon Data="{StaticResource IconSettings}" Width="16" Height="16"/>
                                 <TextBlock x:Name="ManageLabel" Text="Manage"/>
@@ -310,28 +307,31 @@
                                                    Text="{Binding NodeProtectionNow.Explanation}"/>
                                         <Button x:Name="ProtectionManage" Classes="link" HorizontalAlignment="Left" Command="{Binding OpenManageCommand}"
                                                 AutomationProperties.AutomationId="Wallet.NodePill.Manage" AutomationProperties.Name="Open Manage, Name and node">
-                                            <TextBlock Text="Open Manage, Name &amp; node"/>
+                                            <TextBlock Text="Manage wallet"/>
                                         </Button>
                                     </StackPanel>
                                 </Flyout>
                             </Button.Flyout>
                             <Border Classes="pill" Classes.success="{Binding NodeProtectionNow.Good}" Classes.info="{Binding NodeProtectionNow.Info}"
                                     Classes.warning="{Binding NodeProtectionNow.Warns}">
-                                <TextBlock AutomationProperties.AutomationId="Wallet.NodePill.Text" Text="{Binding NodeProtectionNow.Text}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock AutomationProperties.AutomationId="Wallet.NodePill.Text" Text="{Binding NodeProtectionNow.Text}"/>
+                                    <c:Icon Data="{StaticResource IconChevronDown}" Width="12" Height="12" VerticalAlignment="Center"/>
+                                </StackPanel>
                             </Border>
                         </Button>
                         <!-- Network badge, so a mainnet wallet with real money is never mistaken for a test one -->
-                        <Border Classes="pill info" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.NetworkBadge" IsVisible="{Binding !IsMainnetWallet}">
+                        <Border Classes="pill info" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource BorderStrong}" Padding="12,2,4,2" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.NetworkBadge" IsVisible="{Binding !IsMainnetWallet}">
                             <TextBlock Text="{Binding NetworkLabel}"/>
                         </Border>
-                        <Border Classes="pill danger" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.MainnetBadge" IsVisible="{Binding IsMainnetWallet}">
-                            <TextBlock Text="MAINNET"/>
+                        <Border Classes="pill danger" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource BorderStrong}" Padding="12,2,4,2" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.MainnetBadge" IsVisible="{Binding IsMainnetWallet}">
+                            <TextBlock Text="Mainnet"/>
                         </Border>
                         <Border Classes="pill warning" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.WatchOnlyBadge" IsVisible="{Binding IsViewOnly}"
-                                ToolTip.Tip="This wallet holds only the view key: it sees payments coming in but cannot spend">
+                                ToolTip.Tip="Watch-only wallets can track incoming payments but cannot spend.">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <c:Icon Data="{StaticResource IconEye}" Width="12" Height="12" StrokeThickness="2.2" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"/>
-                                <TextBlock Text="WATCH-ONLY"/>
+                                <TextBlock Text="Watch-only"/>
                             </StackPanel>
                         </Border>
                         <Button Classes="icon" AutomationProperties.AutomationId="Wallet.Refresh" AutomationProperties.Name="{Binding RefreshName}" Command="{Binding RefreshCommand}" IsEnabled="{Binding CanRefresh}"
@@ -339,7 +339,7 @@
                             <c:Icon Data="{StaticResource IconRefresh}" Classes.spin="{Binding RefreshCommand.IsRunning}"/>
                         </Button>
                         <Button Classes="icon" Width="40" Height="40" AutomationProperties.AutomationId="Wallet.Lock" AutomationProperties.Name="Lock" Command="{Binding LockCommand}"
-                                ToolTip.Tip="Lock the vault: each wallet stops and its temporary files are shredded (Ctrl+L)">
+                                ToolTip.Tip="Lock all wallets and shred temporary files (Ctrl+L)">
                             <c:Icon Data="{StaticResource IconLock}" Width="17" Height="17"/>
                         </Button>
                     </StackPanel>
@@ -376,8 +376,7 @@
                     </Panel>
                 </StackPanel>
 
-                <!-- Spendable, Maturing and Frozen, only when they differ from the balance, in their own row below the
-                     block -->
+                <!-- Maturing and frozen amounts. Spendable funds are shown in Coins. -->
                 <WrapPanel x:Name="BalanceBadges" Orientation="Horizontal" HorizontalAlignment="Center">
                     <WrapPanel.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.Or}">
@@ -385,9 +384,6 @@
                             <Binding Path="HasFrozen"/>
                         </MultiBinding>
                     </WrapPanel.IsVisible>
-                    <Border Classes="pill success" Margin="4,0" IsVisible="{Binding HasLocked}">
-                        <TextBlock AutomationProperties.AutomationId="Wallet.Spendable" Text="{Binding UnlockedDisplay}"/>
-                    </Border>
                     <Border Classes="pill warning" Margin="4,0" IsVisible="{Binding HasLocked}">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <c:Icon Data="{StaticResource IconClock}" Width="12" Height="12" StrokeThickness="2.2" VerticalAlignment="Center"/>
@@ -395,7 +391,7 @@
                         </StackPanel>
                     </Border>
                     <Border Classes="pill info" Margin="4,0" IsVisible="{Binding HasFrozen}"
-                            ToolTip.Tip="Coins frozen on the Coins tab: they are never spent until you unfreeze them, and the balance above leaves them out">
+                            ToolTip.Tip="Frozen coins are excluded from this balance. Unfreeze them in Coins to spend them.">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <c:Icon Data="{StaticResource IconSnow}" Width="12" Height="12" StrokeThickness="2.2" VerticalAlignment="Center"/>
                             <TextBlock AutomationProperties.AutomationId="Wallet.Frozen" Text="{Binding FrozenDisplay}"/>
@@ -408,13 +404,14 @@
                 <StackPanel x:Name="SyncStack" Spacing="8">
                     <!-- The sync line is centered; the label stays at the right edge and the bar spans the full width -->
                     <Grid ColumnDefinitions="*,Auto,*">
-                        <StackPanel Grid.Column="1" x:Name="SyncLine" Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="640">
+                        <Grid Grid.Column="1" x:Name="SyncLine" ColumnDefinitions="Auto,*" HorizontalAlignment="Center" MaxWidth="640">
                             <Ellipse Width="8" Height="8" Margin="0,0,9,0" VerticalAlignment="Center"
                                      Classes.pulse="{Binding !IsSynced}"
                                      Fill="{Binding IsSynced, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
-                            <TextBlock Classes="mono" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                       Foreground="{DynamicResource TextSecondary}" AutomationProperties.AutomationId="Wallet.SyncText" Text="{Binding SyncText}"/>
-                        </StackPanel>
+                            <TextBlock Grid.Column="1" Classes="mono" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextSecondary}" AutomationProperties.AutomationId="Wallet.SyncText"
+                                       Text="{Binding SyncText}" ToolTip.Tip="{Binding SyncText}"/>
+                        </Grid>
                         <TextBlock Grid.Column="2" Classes="eyebrow" HorizontalAlignment="Right" VerticalAlignment="Center" Text="NODE SYNC"/>
                     </Grid>
                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding SyncProgress}" Classes.synced="{Binding IsSynced}"/>
@@ -425,7 +422,7 @@
                                 Foreground="{DynamicResource TextTertiary}"/>
                         <TextBlock Grid.Column="1" Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center"
                                    AutomationProperties.AutomationId="Wallet.KeepSyncHint.Text"
-                                   Text="Each unlock scans again from the restore height of this wallet. With Remember sync progress (Settings, Security) the scan resumes where it ended."/>
+                                   Text="Scanning from the restore height. To resume where you left off, enable Remember sync progress in Security settings."/>
                         <Button Grid.Column="2" Classes="link" Margin="12,0,0,0" VerticalAlignment="Center" Command="{Binding OpenSettingsCommand}"
                                 AutomationProperties.AutomationId="Wallet.KeepSyncHint.Settings" AutomationProperties.Name="Open Settings">
                             <TextBlock Text="Open Settings"/>
@@ -471,7 +468,7 @@
                     <c:Icon Grid.Column="0" Data="{StaticResource IconLock}" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Top" Margin="0,1,12,0"/>
                     <StackPanel Grid.Column="1" Spacing="8">
                         <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Text" AutomationProperties.LiveSetting="Polite"
-                                   Text="The certificate of this wallet's node is not pinned. This session accepts only the one it shows now:"/>
+                                   Text="Unpinned certificate for this session"/>
                         <TextBlock Classes="mono" FontSize="12" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Fingerprint"
                                    AutomationProperties.Name="SHA-256 fingerprint of the certificate" Text="{Binding NodeCertOfferFingerprint}"/>
                         <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Wallet.NodeCertOffer.Advice" Text="{Binding NodeCertOfferAdvice}"/>
@@ -605,7 +602,7 @@
                     <!-- The addresses of your own at which the spent coins arrived (labels from the vault), as wallet-rpc names them -->
                     <Border Classes="inset" Padding="14,12" IsVisible="{Binding HasConfirmCoins}" AutomationProperties.AutomationId="SendConfirm.Coins">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="SPENDS COINS THAT ARRIVED AT" Classes="eyebrow"/>
+                            <TextBlock Text="Source addresses" Classes="eyebrow"/>
                             <ItemsControl AutomationProperties.AutomationId="SendConfirm.CoinSources" AutomationProperties.Name="Where the coins it spends arrived" ItemsSource="{Binding ConfirmCoinSources}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:CoinSource">
@@ -663,7 +660,7 @@
                                     </c:NamedTextBlock.Text>
                                 </c:NamedTextBlock>
                             </Grid>
-                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="The fee is part of the signed transaction, so it cannot change once you confirm."/>
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="The signed transaction includes this fee."/>
                         </StackPanel>
                     </Border>
 
@@ -734,7 +731,7 @@
                             <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}"
                                     Width="16" Height="16" Margin="0,1,10,0" VerticalAlignment="Top"/>
                             <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}"
-                                       Text="A Monero transaction cannot be reversed. Check the address: funds sent to a wrong address are lost."/>
+                                       Text="Check each address before sending. Monero payments are irreversible."/>
                         </Grid>
                     </Border>
 
@@ -745,7 +742,7 @@
                              keyboard focus, so no key press, typed or faked, can send a payment. -->
                         <Button x:Name="ConfirmSend" Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 MinHeight="42" AutomationProperties.AutomationId="SendConfirm.Send" AutomationProperties.Name="{Binding ConfirmSendName}"
-                                AutomationProperties.HelpText="Needs a click or your screen reader's activate command. No key press can send a payment, on purpose."
+                                AutomationProperties.HelpText="Click Send now or use your screen reader’s activate command."
                                 Command="{Binding ConfirmSendCommand}"
                                 IsEnabled="{Binding !ConfirmHeld}" Focusable="False" IsTabStop="False">
                             <TextBlock Text="Send now"/>
@@ -754,8 +751,8 @@
                     <!-- Two sentences on two lines; wrapped as one, the last word would end up alone on a line -->
                     <c:NamedTextBlock Classes="caption" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"
                                       AutomationProperties.AutomationId="SendConfirm.Hint"
-                                      AutomationProperties.Name="Send now needs a click: no key press can send a payment, on purpose. Esc cancels.">
-                        <Run Text="Send now needs a click: no key press can send a payment, on purpose."/><LineBreak/><Run Text="Esc cancels."/>
+                                      AutomationProperties.Name="Click Send now to confirm. Esc cancels.">
+                        <Run Text="Click Send now to confirm."/><LineBreak/><Run Text="Esc cancels."/>
                     </c:NamedTextBlock>
                 </StackPanel>
             </Border>
@@ -800,7 +797,7 @@
                         Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
                 <c:Icon x:Name="ToastProblem" Data="{StaticResource IconWarning}" Width="15" Height="15"
                         Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center" IsVisible="False"/>
-                <!-- A long message (a file path in an error, a long contact name) wraps inside the pill -->
+                <!-- Wrap long file paths and contact names in the toast. -->
                 <TextBlock x:Name="ToastText" VerticalAlignment="Center" FontSize="12.5" TextWrapping="Wrap" MaxWidth="560" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
         </Border>

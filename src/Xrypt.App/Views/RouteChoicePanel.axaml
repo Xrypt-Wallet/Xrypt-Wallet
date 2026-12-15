@@ -11,16 +11,16 @@
     <!-- Route choice on the first run (startup setup card and Create your vault): built-in Tor, the default for a new
          install, or Direct. Hidden once a vault exists; Settings, behind the password, change it from then on. -->
     <StackPanel Spacing="8" IsVisible="{Binding Offered}" AutomationProperties.AutomationId="FirstRun.Route">
-        <TextBlock Text="HOW XRYPT CONNECTS TO THE NETWORK" Classes="eyebrow" IsVisible="{Binding ShowHeading}"/>
+        <TextBlock Text="Connection" Classes="eyebrow" IsVisible="{Binding ShowHeading}"/>
 
         <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding WaitsForSettings}" AutomationProperties.AutomationId="FirstRun.WaitsForSettings"
-                   Text="The settings file could not be read, so the connection is picked in Settings. Open them, review the choices and save. No node is contacted before that."/>
+                   Text="Unable to read settings. Review and save your connection settings before connecting to a node."/>
 
         <!-- A single row, so the Download &amp; install button of the setup card stays in the first view -->
         <StackPanel Spacing="6" IsVisible="{Binding CanChoose}">
             <StackPanel Orientation="Horizontal" Spacing="20">
                 <RadioButton GroupName="FirstRunRoute" AutomationProperties.AutomationId="FirstRun.Tor" AutomationProperties.Name="Built-in Tor"
-                             ToolTip.Tip="This is the recommended choice: nodes never learn your IP address, and no traffic leaves directly while Tor is connecting"
+                             ToolTip.Tip="Tor hides your IP address from remote nodes. Connections wait for Tor to start."
                              IsChecked="{Binding RouteMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=1}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <c:Icon Data="{StaticResource IconOnion}" Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
@@ -36,7 +36,7 @@
                 </RadioButton>
             </StackPanel>
             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding OwnProxyChosen}" AutomationProperties.AutomationId="FirstRun.OwnProxy"
-                       Text="A SOCKS proxy of your own is set in Settings. It is used until you pick one of these."/>
+                       Text="Your current SOCKS proxy stays active until you choose another route."/>
         </StackPanel>
 
         <!-- Tor selected and a tor present: connection progress -->
@@ -66,8 +66,8 @@
             <StackPanel Spacing="8">
                 <!-- The line that stays visible says that this download is a direct connection -->
                 <c:HelpNote AutomationProperties.AutomationId="FirstRun.TorInstallNote" Title="the Tor download"
-                            Summary="Tor is not installed yet. This download goes straight to torproject.org."
-                            Detail="Tor is not installed yet. This single download goes straight to torproject.org (Tor cannot fetch itself), and the Tor Project signature is verified before anything is installed. Wallets wait until Tor is connected."/>
+                            Summary="Tor requires a direct download from torproject.org."
+                            Detail="Xrypt downloads Tor directly and checks the Tor Project signature before installation. Remote wallets wait for Tor to connect."/>
                 <v:TorSetupPanel Brief="True" DataContext="{Binding TorSetup}"/>
             </StackPanel>
         </Border>

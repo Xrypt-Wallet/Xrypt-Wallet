@@ -103,7 +103,7 @@ internal static partial class Program
                     Settle();
                     bool shown = Visible(window, "Sync.Question");
                     string text = TextOf(window, "Sync.Text");
-                    bool named = text.Contains("kept in sync by OneDrive", StringComparison.Ordinal)
+                    bool named = text.Contains("OneDrive will copy your unencrypted seed", StringComparison.Ordinal)
                                  && text.Contains("save an encrypted backup", StringComparison.Ordinal) && !text.Contains('\u2014');
                     string focused = IdOf(TopLevel.GetTopLevel(window)?.FocusManager?.GetFocusedElement());
                     bool encrypted = Visible(window, "Sync.SaveEncrypted");

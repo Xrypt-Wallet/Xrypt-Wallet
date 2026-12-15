@@ -64,7 +64,7 @@
 
             <StackPanel Spacing="8" Margin="0,30,0,0" app:Entrance.Rise="70">
                 <TextBlock Text="Open your vault" Classes="display" HorizontalAlignment="Center"/>
-                <TextBlock Text="Type your password to decrypt the vault on this device." Classes="muted" FontSize="13.5"
+                <TextBlock Text="Enter your vault password." Classes="muted" FontSize="13.5"
                            HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
             </StackPanel>
 
@@ -115,7 +115,7 @@
                 <TextBlock AutomationProperties.AutomationId="Unlock.Error" AutomationProperties.LiveSetting="Assertive" Text="{Binding Error}" Foreground="{DynamicResource DangerBrush}"
                            TextWrapping="Wrap" TextAlignment="Center" FontSize="13" HorizontalAlignment="Center"
                            IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                <TextBlock Classes="mono" Text="Opening · Argon2id is deriving the key" FontSize="12"
+                <TextBlock Classes="mono" Text="Unlocking…" FontSize="12"
                            Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" IsVisible="{Binding Busy}"/>
             </Panel>
         </StackPanel>

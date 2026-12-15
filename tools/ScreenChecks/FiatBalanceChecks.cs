@@ -96,7 +96,7 @@ internal static partial class Program
 
     /// <summary>Checks that the balance block sits in the middle of the header card and holds only the label, the amount
     /// with its eye and, with a rate, the value under it, with no drop-down, provider, "estimate" or "Checking the rate".
-    /// The Spendable, Maturing and frozen badges sit in a row of their own under it, and only when they differ from the
+    /// The maturing and frozen amounts sit in a row of their own under it, and only when they differ from the
     /// balance. In both themes the wallet switcher and the account picker stay on the left, Refresh and Lock on the right.</summary>
     private static void CheckBalanceBlockIsCentered(string outDir)
     {
@@ -115,7 +115,7 @@ internal static partial class Program
                 double middle = CenterOf(bar, window);
                 bool Shown(string id) => FindIn<Control>(window, id) is { IsEffectivelyVisible: true };
 
-                // With maturing funds the amount row comes first, then the badge row (Spendable and Maturing) under the block.
+                // With maturing funds the amount row comes first, then the maturing amount under the block.
                 var rows = ((Panel)block).Children.OfType<Control>().Where(c => c.IsEffectivelyVisible).ToList();
                 foreach (Control row in rows.Append(block).Append(badges).Append(ByName(window, "AmountRow")!).Append(ByName(window, "SyncLine")!))
                 {
@@ -139,7 +139,7 @@ internal static partial class Program
 
                 Control amount = FindIn<Control>(window, "Wallet.Balance")!;
                 Control hide = FindIn<Control>(window, "Wallet.HideBalances")!;
-                if (amount.Bounds.Width < 40 || !hide.IsEffectivelyVisible || !badges.IsEffectivelyVisible || !Shown("Wallet.Spendable") || !Shown("Wallet.Maturing") || Shown("Wallet.Frozen"))
+                if (amount.Bounds.Width < 40 || !hide.IsEffectivelyVisible || !badges.IsEffectivelyVisible || Shown("Wallet.Spendable") || !Shown("Wallet.Maturing") || Shown("Wallet.Frozen"))
                 {
                     failed.Add($"{theme}: maturing: amount {amount.Bounds.Width:F0} px, eye={hide.IsEffectivelyVisible}, badges row={badges.IsEffectivelyVisible}, spendable={Shown("Wallet.Spendable")}, maturing={Shown("Wallet.Maturing")}, frozen={Shown("Wallet.Frozen")}");
                 }
@@ -405,6 +405,9 @@ internal static partial class Program
         AppSettings settings = AppServices.Instance.Settings;
         using var rig = new FiatRig();
         string savedProxy = settings.ProxyAddress;
+        bool savedTor = settings.UseBuiltInTor;
+        settings.UseBuiltInTor = false;
+        settings.ProxyAddress = string.Empty;
         settings.FiatRatesEnabled = false;
         settings.FiatProvider = "";
         settings.FiatCurrency = "";
@@ -436,8 +439,8 @@ internal static partial class Program
             // The full sentence is the explanation behind the "i" of the note under the card, which shows with the switch off.
             string sentence = privacy.Detail ?? string.Empty;
             string announced = Avalonia.Automation.AutomationProperties.GetHelpText(privacy.InfoButton) ?? string.Empty;
-            if (!privacy.IsEffectivelyVisible || announced != sentence || !sentence.Contains("exit address", StringComparison.Ordinal) || !sentence.Contains("never a direct one", StringComparison.Ordinal)
-                || !sentence.Contains("learns nothing of your wallet", StringComparison.Ordinal) || sentence.Contains('\u2014'))
+            if (!privacy.IsEffectivelyVisible || announced != sentence || !sentence.Contains("exit IP address", StringComparison.Ordinal) || !sentence.Contains("Direct connections disable price updates", StringComparison.Ordinal)
+                || !sentence.Contains("exclude wallet addresses and balances", StringComparison.Ordinal) || sentence.Contains('\u2014'))
             {
                 failed.Add("the sentence on who sees what is missing, or shows only with the switch on");
             }
@@ -578,6 +581,7 @@ internal static partial class Program
         finally
         {
             settings.ProxyAddress = savedProxy;
+            settings.UseBuiltInTor = savedTor;
             AppTheme.Apply(AppTheme.Dark);
             window.Close();
         }

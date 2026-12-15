@@ -112,7 +112,7 @@ internal static partial class Program
             bool localDirect = Finished(local, 10) && local.IsCompletedSuccessfully && local.Result is null; // stays on this machine
             bool badge = AppServices.Instance.DescribeRoute("http://node.example.org:18089") == "Tor";
             bool rpcNote = new WalletRpcSetupViewModel().RouteNote.Contains("built-in Tor", StringComparison.Ordinal);
-            bool torNote = new TorSetupViewModel().RouteNote.Contains("straight to torproject.org", StringComparison.Ordinal);
+            bool torNote = new TorSetupViewModel().RouteNote.Contains("directly to torproject.org", StringComparison.Ordinal);
             if (!(remoteHeld && walletHeld && downloadHeld && localDirect && badge && rpcNote && torNote))
             {
                 failed.Add($"on Tor, not connected: remote held={remoteHeld}, wallet held={walletHeld}, download held={downloadHeld}, " +
@@ -266,7 +266,7 @@ internal static partial class Program
             failed.Add($"{where}: what Direct means: '{directSays}'");
         }
 
-        if (!install.IsEffectivelyVisible || !installSays.Contains("straight to torproject.org", StringComparison.Ordinal)
+        if (!install.IsEffectivelyVisible || !installSays.Contains("direct download from torproject.org", StringComparison.Ordinal)
             || !OnScreen(window, "Tor.Install"))
         {
             failed.Add($"{where}: the Tor install shown={install.IsEffectivelyVisible}, says '{installSays}'");

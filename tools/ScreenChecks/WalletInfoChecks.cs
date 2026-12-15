@@ -16,7 +16,7 @@ internal static partial class Program
     private const string InfoOtherStagenetAddress = "5AqWsUSEwACcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv23X7tqA";
     private const string InfoPublicSpend = "42f18fc61586554095b0799b5c4b6f00cdeb26a93b20540d366932c6001617b7";
     private const string InfoPublicView = "5db35109fbba7d5f275fef4b9c49e0cc1c84b219ec6ff652fda54f89f7f63c88";
-    private const string InfoNotYet = "Shown once the wallet has started.";
+    private const string InfoNotYet = "Available after startup.";
 
     /// <summary>Builds a wallet for the vault of the check; <paramref name="decoy"/> gives it other keys, seed and address, since a vault refuses a decoy that is the real wallet.</summary>
     private static WalletCredentials InfoWallet(string name, WalletKind kind, ulong height, bool decoy = false) => new()
@@ -162,7 +162,7 @@ internal static partial class Program
                             ("Manage.Info.ViewKey", SampleTxId(81)),
                             ("Manage.Info.SpendKey", SampleTxId(82)),
                             ("Manage.Info.RestoreHeight", "1,580,000"),
-                            ("Manage.Info.Accounts", "Shown once the wallet has started."), // a preview wallet never starts
+                            ("Manage.Info.Accounts", "Available after startup."), // a preview wallet never starts
                         };
                         foreach ((string id, string text) in expected)
                         {

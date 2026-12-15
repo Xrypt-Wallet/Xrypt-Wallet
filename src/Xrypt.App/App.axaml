@@ -12,7 +12,7 @@
     <Application.Resources>
         <ResourceDictionary>
             <!-- ================= Design tokens ================= A dark ground with blue light, clear glass panes with
-                 thin pale edges, and pill buttons that glow cyan on hover. Every view takes its colors, corners and
+                 thin pale edges, and buttons that glow cyan on hover. Every view takes its colors, corners and
                  type from here; add a token to every theme dictionary instead of a literal in a view. -->
             <!-- Colors come in six themes (Settings, Appearance). Dark is the look above; Light carries the bright
                  startup field through the app, with the blue darkened and the status colors deepened until text on the
@@ -102,11 +102,7 @@
                     <Color x:Key="SystemAccentColorDark1">#2A8FE6</Color>
                     <Color x:Key="SystemAccentColorDark2">#1E74C2</Color>
                     <Color x:Key="SystemAccentColorDark3">#165A99</Color>
-                    <!-- Edges, badges and fills of pills, callouts, outcomes, buttons and tabs -->
-                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#404BE3B0" />
-                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#40FFC861" />
-                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#408FD3FF" />
-                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DFF7A8A" />
+                    <!-- Edges, badges and fills of callouts, outcomes, buttons and tabs -->
                     <SolidColorBrush x:Key="CalloutEdge" Color="#388FD3FF" />
                     <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#47FFC861" />
                     <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59FF7A8A" />
@@ -200,7 +196,7 @@
                     <SolidColorBrush x:Key="WarningSoft" Color="#24F0A020" />
                     <SolidColorBrush x:Key="DangerBrush" Color="#C2334D" />
                     <SolidColorBrush x:Key="DangerSoft" Color="#1FC2334D" />
-                    <!-- One shade deeper than the accent, because the text of an info pill on its tint over a pane fell short of 4.5:1 -->
+                    <!-- One shade deeper than the accent, for status labels over a pane -->
                     <SolidColorBrush x:Key="InfoBrush" Color="#1564B8" />
                     <SolidColorBrush x:Key="InfoSoft" Color="#141A6FC9" />
                     <SolidColorBrush x:Key="TextOnWarning" Color="#6B4300" />
@@ -228,10 +224,6 @@
                     <Color x:Key="SystemAccentColorDark1">#1564B8</Color>
                     <Color x:Key="SystemAccentColorDark2">#11508F</Color>
                     <Color x:Key="SystemAccentColorDark3">#0D3D6E</Color>
-                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#4D0B7853" />
-                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#599A6200" />
-                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#4D1A6FC9" />
-                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DC2334D" />
                     <SolidColorBrush x:Key="CalloutEdge" Color="#401A6FC9" />
                     <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#599A6200" />
                     <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59C2334D" />
@@ -342,10 +334,6 @@
                     <Color x:Key="SystemAccentColorDark1">#E05A00</Color>
                     <Color x:Key="SystemAccentColorDark2">#B34700</Color>
                     <Color x:Key="SystemAccentColorDark3">#8A3700</Color>
-                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#40FFA64D" />
-                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#40FFD84D" />
-                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#40FFB27A" />
-                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DFF5A6E" />
                     <SolidColorBrush x:Key="CalloutEdge" Color="#38FFB27A" />
                     <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#47FFD84D" />
                     <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59FF5A6E" />
@@ -455,10 +443,6 @@
                     <Color x:Key="SystemAccentColorDark1">#7463F0</Color>
                     <Color x:Key="SystemAccentColorDark2">#5B4BCC</Color>
                     <Color x:Key="SystemAccentColorDark3">#44389E</Color>
-                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#405EE3C8" />
-                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#40FFC861" />
-                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#40B4B0FF" />
-                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DFF6464" />
                     <SolidColorBrush x:Key="CalloutEdge" Color="#38B4B0FF" />
                     <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#47FFC861" />
                     <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59FF6464" />
@@ -597,10 +581,6 @@
                     <Color x:Key="SystemAccentColorDark1">#7A5C0A</Color>
                     <Color x:Key="SystemAccentColorDark2">#634A06</Color>
                     <Color x:Key="SystemAccentColorDark3">#4A3704</Color>
-                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#4D0B7853" />
-                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#59B35000" />
-                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#4D8A6A12" />
-                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DB3261E" />
                     <SolidColorBrush x:Key="CalloutEdge" Color="#408A6A12" />
                     <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#59B35000" />
                     <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59B3261E" />
@@ -737,10 +717,6 @@
                     <Color x:Key="SystemAccentColorDark1">#B8932A</Color>
                     <Color x:Key="SystemAccentColorDark2">#9A7A1F</Color>
                     <Color x:Key="SystemAccentColorDark3">#7A6018</Color>
-                    <SolidColorBrush x:Key="PillEdgeSuccess" Color="#404BE3B0" />
-                    <SolidColorBrush x:Key="PillEdgeWarning" Color="#40FF8A3D" />
-                    <SolidColorBrush x:Key="PillEdgeInfo" Color="#40E6CF8F" />
-                    <SolidColorBrush x:Key="PillEdgeDanger" Color="#4DFF5A5A" />
                     <SolidColorBrush x:Key="CalloutEdge" Color="#38E6CF8F" />
                     <SolidColorBrush x:Key="CalloutEdgeWarning" Color="#47FF8A3D" />
                     <SolidColorBrush x:Key="CalloutEdgeDanger" Color="#59FF5A5A" />
@@ -811,11 +787,11 @@
             <!-- The QR plate stays white for scanners; dark modules as on the startup field -->
             <SolidColorBrush x:Key="Paper" Color="#F5F8FC" />
             <SolidColorBrush x:Key="Ink" Color="#0A1A33" />
-            <!-- Corners: panes, inner wells and fields, pills and buttons -->
+            <!-- Corners for panes, inner wells, fields and controls -->
             <CornerRadius x:Key="RadiusCard">28</CornerRadius>
             <CornerRadius x:Key="RadiusInset">16</CornerRadius>
             <CornerRadius x:Key="RadiusField">14</CornerRadius>
-            <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+            <CornerRadius x:Key="RadiusControl">8</CornerRadius>
 
             <!-- Type: Sora for text and JetBrains Mono for amounts, addresses and keys (both bundled, SIL OFL). By
                  family name alone Avalonia looks for an installed font and falls back to the system sans, so every
@@ -959,37 +935,29 @@
             <Setter Property="Padding" Value="20,18" />
         </Style>
 
-        <!-- Pills (status chips): glass with a hairline edge and mono type, as in "Tor · built in" -->
+        <!-- Status labels share the text face and remain hit-testable for tooltips. -->
         <Style Selector="Border.pill">
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
-            <Setter Property="Padding" Value="10,4" />
-            <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="4,4" />
+            <Setter Property="Background" Value="Transparent" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Border.pill TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
-            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+            <Setter Property="FontSize" Value="11.5" />
             <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
         </Style>
-        <!-- An icon in a pill takes the pill color, as its text does (a route badge that turns amber while Tor
-             reconnects turns its icon amber too). A pill with two classes takes the later one: warning over success. -->
+        <!-- The warning state takes precedence while Tor reconnects. -->
         <Style Selector="Border.pill c|Icon"><Setter Property="Foreground" Value="{DynamicResource TextSecondary}" /></Style>
-        <Style Selector="Border.pill.success"><Setter Property="Background" Value="{DynamicResource SuccessSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeSuccess}" /></Style>
         <Style Selector="Border.pill.success TextBlock"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" /></Style>
         <Style Selector="Border.pill.success c|Icon"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" /></Style>
-        <Style Selector="Border.pill.warning"><Setter Property="Background" Value="{DynamicResource WarningSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeWarning}" /></Style>
         <Style Selector="Border.pill.warning TextBlock"><Setter Property="Foreground" Value="{DynamicResource WarningBrush}" /></Style>
         <Style Selector="Border.pill.warning c|Icon"><Setter Property="Foreground" Value="{DynamicResource WarningBrush}" /></Style>
-        <Style Selector="Border.pill.info"><Setter Property="Background" Value="{DynamicResource InfoSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeInfo}" /></Style>
         <Style Selector="Border.pill.info TextBlock"><Setter Property="Foreground" Value="{DynamicResource InfoBrush}" /></Style>
         <Style Selector="Border.pill.info c|Icon"><Setter Property="Foreground" Value="{DynamicResource InfoBrush}" /></Style>
-        <Style Selector="Border.pill.danger"><Setter Property="Background" Value="{DynamicResource DangerSoft}" /><Setter Property="BorderBrush" Value="{DynamicResource PillEdgeDanger}" /></Style>
         <Style Selector="Border.pill.danger TextBlock"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
         <Style Selector="Border.pill.danger c|Icon"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}" /></Style>
         <!-- The "Saved contact" badge (ContactBadge) is the only thing drawn like this. Nothing a request says is put in it. -->
-        <Style Selector="Border.pill.accent"><Setter Property="Background" Value="{DynamicResource SurfaceSolid}" /><Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Style>
+        <Style Selector="Border.pill.accent"><Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" /><Setter Property="BorderThickness" Value="2,0,0,0" /></Style>
         <Style Selector="Border.pill.accent TextBlock"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}" /></Style>
         <Style Selector="Border.pill.accent c|Icon"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}" /></Style>
 
@@ -1043,7 +1011,7 @@
         <Style Selector="Border.outcomeBadge">
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="32" />
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
         </Style>
         <Style Selector="Border.outcome TextBlock.outcomeTitle">
             <Setter Property="FontSize" Value="12.5" />
@@ -1078,12 +1046,12 @@
             <Setter Property="Background" Value="{DynamicResource ToastBg}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
             <Setter Property="Padding" Value="18,10" />
             <Setter Property="BoxShadow" Value="{DynamicResource ShadowToast}" />
         </Style>
 
-        <!-- ================= Buttons ================= Pills: glass with a hairline edge at rest, with the edge and
+        <!-- ================= Buttons ================= Glass with a hairline edge at rest, with the edge and
              glow turning cyan on hover. The primary accent is blue and shifts to cyan with a wider glow. -->
         <!-- VerticalContentAlignment Center: a button taller than its content (a MinHeight, or taller neighbors) would
              stretch the content, and a stretched label draws its text at the top of its box, below the line of its
@@ -1092,7 +1060,7 @@
             <!-- The focus ring of the theme (below) marks keyboard focus; the default Fluent outline, a white square,
                  would draw over it around a button that takes focus when a sheet opens. -->
             <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
             <Setter Property="Padding" Value="18,9" />
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -1104,7 +1072,7 @@
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.2" Easing="CubicEaseOut" />
@@ -1470,7 +1438,7 @@
                         <DockPanel>
                             <Border Name="PART_TabStrip" DockPanel.Dock="Top" HorizontalAlignment="Center"
                                     Background="{DynamicResource Surface}" BorderBrush="{DynamicResource BorderSubtle}"
-                                    BorderThickness="1" CornerRadius="{StaticResource RadiusPill}" Padding="4"
+                                    BorderThickness="1" CornerRadius="{StaticResource RadiusControl}" Padding="4"
                                     BoxShadow="{DynamicResource TabStripHighlight}">
                                 <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
                             </Border>
@@ -1501,13 +1469,13 @@
             <Setter Property="Margin" Value="0" />
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
         </Style>
         <Style Selector="TabControl.segmented TabItem /template/ Border#PART_SelectedPipe">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="TabControl.segmented TabItem /template/ Border#PART_LayoutRoot">
-            <Setter Property="CornerRadius" Value="{StaticResource RadiusPill}" />
+            <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.2" Easing="CubicEaseOut" />

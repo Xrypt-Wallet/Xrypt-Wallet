@@ -44,7 +44,7 @@ internal static partial class Program
                     HistoryExportSheetViewModel? sheet = vm.ExportSheet;
                     bool shown = sheet is not null && Visible(window, "HistoryExport.Sheet");
                     bool defaults = sheet is { Rows: 0, IncludeNotes: false, IncludeTransactionIds: true } && sheet.Options == HistoryCsvOptions.Default;
-                    bool plainSaid = TextOf(window, "HistoryExport.Plain") == "The file is plain text. Anyone who gets it sees this payment history.";
+                    bool plainSaid = TextOf(window, "HistoryExport.Plain") == "Anyone with the CSV file can read this history.";
                     string focused = IdOf(TopLevel.GetTopLevel(window)?.FocusManager?.GetFocusedElement());
                     if (!shown || !defaults || !plainSaid || focused != "HistoryExport.Rows.All")
                     {
@@ -141,7 +141,7 @@ internal static partial class Program
                     Task<SyncChoice> question = vm.HistorySync.AskAsync(new SyncedFolder("Dropbox", "/home/kim/Dropbox"), isSeedBackup: false);
                     Settle();
                     string said = TextOf(window, "Sync.Text");
-                    bool lighter = said.Contains("kept in sync by Dropbox", StringComparison.Ordinal) && said.Contains("lists your payments", StringComparison.Ordinal)
+                    bool lighter = said.Contains("Dropbox will copy your payment history", StringComparison.Ordinal) && said.Contains("synced devices", StringComparison.Ordinal)
                                    && !said.Contains("seed", StringComparison.Ordinal) && !said.Contains('\u2014') && Visible(window, "Sync.SaveHere") && !Visible(window, "Sync.SaveEncrypted");
                     if (!lighter)
                     {

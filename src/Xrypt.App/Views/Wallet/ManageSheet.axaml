@@ -43,9 +43,9 @@
                                 <TextBlock Text="Close this secure wallet"/>
                             </StackPanel>
                         </Button>
-                        <Button Classes="danger" AutomationProperties.AutomationId="Secure.CloseWithoutFiles" AutomationProperties.Name="Close and do not keep its files"
+                        <Button Classes="danger" AutomationProperties.AutomationId="Secure.CloseWithoutFiles" AutomationProperties.Name="Close and delete temporary files"
                                 IsVisible="{Binding SecureKeepFailed}" Command="{Binding CloseSecureWalletWithoutFilesCommand}">
-                            <TextBlock Text="Close and do not keep its files"/>
+                            <TextBlock Text="Close and delete temporary files"/>
                         </Button>
                     </StackPanel>
                 </StackPanel>
@@ -99,9 +99,9 @@
                                 <StackPanel Spacing="8">
                                     <StackPanel Spacing="8" IsVisible="{Binding CertificateUnread}">
                                         <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Cert.NotPinned" IsVisible="{Binding CertificateNotPinned}"
-                                                   Text="Certificate not pinned: nothing keeps the certificate this node shows, so a later change would go unnoticed."/>
+                                                   Text="Certificate unpinned. Changes between sessions will go undetected."/>
                                         <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Cert.NotChecked" IsVisible="{Binding CertificateNotChecked}"
-                                                   Text="Certificate not checked: the connection is encrypted, but nothing checks who answers."/>
+                                                   Text="Certificate checks are off. The node’s identity is unverified."/>
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="Check certificate" AutomationProperties.AutomationId="Manage.Cert.Check" Command="{Binding CheckCertificateCommand}"/>
                                             <Button Content="Use without checking" AutomationProperties.AutomationId="Manage.Cert.Skip" IsVisible="{Binding CertificateNotPinned}"
@@ -120,7 +120,7 @@
                                             <TextBlock Grid.Row="4" Grid.Column="2" AutomationProperties.AutomationId="Manage.Cert.ValidUntil" Text="{Binding ReadValidUntil}"/>
                                         </Grid>
                                         <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Cert.Vouch" Text="{Binding ReadVouchText}"/>
-                                        <TextBox Classes="mono" FontSize="12" PlaceholderText="Or paste the fingerprint your node shows" AutomationProperties.AutomationId="Manage.Cert.Paste"
+                                        <TextBox Classes="mono" FontSize="12" PlaceholderText="Paste a certificate fingerprint" AutomationProperties.AutomationId="Manage.Cert.Paste"
                                                  AutomationProperties.Name="Fingerprint your node shows" Text="{Binding PastedFingerprint}"/>
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="Pin this certificate" AutomationProperties.AutomationId="Manage.Cert.Pin" Command="{Binding PinCertificateCommand}"/>
@@ -152,8 +152,8 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                            <c:HelpNote InfoId="Manage.Node.Info" Title="the node of this wallet" Summary="Applies right away. A remote node learns your IP address."
-                                        Detail="This wallet syncs from this node. A change takes effect right away (without a rescan) and is kept for next time. Your own node is the private option: a remote node learns your IP address."/>
+                            <c:HelpNote InfoId="Manage.Node.Info" Title="the node of this wallet" Summary="Changes apply immediately."
+                                        Detail="Changing nodes preserves scan progress. A direct connection reveals your IP address to the remote node."/>
                         </StackPanel>
 
                         <!-- ===== Backup nodes: the list the user builds, tried in order when the node above stops answering ===== -->
@@ -162,7 +162,7 @@
                                 <TextBlock Classes="eyebrow" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Nodes.Title"
                                            Text="{Binding BackupNodesTitle}"/>
                                 <Button Grid.Column="1" Margin="12,0,0,0" AutomationProperties.AutomationId="Manage.Nodes.Add" AutomationProperties.Name="Add to backups (the node above)"
-                                        ToolTip.Tip="Tests the node in the field above, then appends it to this list" Command="{Binding AddBackupNodeCommand}">
+                                        ToolTip.Tip="Test and add this backup node" Command="{Binding AddBackupNodeCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
                                         <c:Icon Data="{StaticResource IconPlus}" Width="15" Height="15"/>
                                         <TextBlock Text="Add to backups"/>
@@ -201,9 +201,9 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasBackupNodes}" AutomationProperties.AutomationId="Manage.Nodes.Empty"
-                                       Text="No backups yet. Type or pick a node in the field above and press Add to backups; it is tested first."/>
-                            <c:HelpNote InfoId="Manage.Nodes.Info" Title="backup nodes" Summary="Used in order when the node above stops answering."
-                                        Detail="If the node above stays silent for about a minute, this wallet switches to the first backup that answers, never in the middle of a payment. The node it leaves moves to the end. A node on this computer is never switched away from automatically; a notice says when it stops answering."/>
+                                       Text="Enter a node above and select Add to backups to test it."/>
+                            <c:HelpNote InfoId="Manage.Nodes.Info" Title="backup nodes" Summary="Backup nodes are tried in order."
+                                        Detail="After about a minute without a response, Xrypt tries the next available backup and moves the previous node to the end. Automatic switching is disabled during payments and for local nodes."/>
                         </StackPanel>
                     </StackPanel>
                 </TabItem>
@@ -213,10 +213,10 @@
                         <!-- ===== Accounts ===== -->
                         <StackPanel Spacing="7">
                             <TextBlock Text="ACCOUNTS" Classes="eyebrow"/>
-                            <c:HelpNote InfoId="Manage.Accounts.Info" Title="Accounts" Summary="Separate balances within this one wallet."
-                                        Detail="Separate balances within this one wallet (one seed restores all of them). With two or more, choose one next to the balance."/>
+                            <c:HelpNote InfoId="Manage.Accounts.Info" Title="Accounts" Summary="Track separate balances under one seed."
+                                        Detail="The same seed restores every account. Switch accounts beside the balance."/>
                             <Grid ColumnDefinitions="*,8,Auto">
-                                <TextBox MaxLength="40" PlaceholderText="Name of a new account (optional)" AutomationProperties.AutomationId="Manage.NewAccountLabel"
+                                <TextBox MaxLength="40" PlaceholderText="Account name (optional)" AutomationProperties.AutomationId="Manage.NewAccountLabel"
                                          AutomationProperties.Name="Name of the new account" Text="{Binding NewAccountLabel}"/>
                                 <Button Grid.Column="2" AutomationProperties.AutomationId="Manage.CreateAccount" AutomationProperties.Name="New account" Command="{Binding CreateAccountCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
@@ -226,7 +226,7 @@
                                 </Button>
                             </Grid>
                             <Grid ColumnDefinitions="*,8,Auto">
-                                <TextBox MaxLength="40" PlaceholderText="New name for the shown account" AutomationProperties.AutomationId="Manage.AccountName"
+                                <TextBox MaxLength="40" PlaceholderText="New account name" AutomationProperties.AutomationId="Manage.AccountName"
                                          AutomationProperties.Name="New name for the shown account" Text="{Binding AccountRenameText}"/>
                                 <Button Grid.Column="2" Content="Rename account" AutomationProperties.AutomationId="Manage.RenameAccount" Command="{Binding RenameAccountCommand}"/>
                             </Grid>
@@ -235,8 +235,8 @@
                         <!-- ===== A secure wallet derived from the seed of this wallet ===== -->
                         <StackPanel Spacing="7" AutomationProperties.AutomationId="Secure.ManageLink">
                             <TextBlock Text="SECURE WALLET" Classes="eyebrow"/>
-                            <c:HelpNote IsVisible="{Binding CanMakeSecureWallet}" InfoId="Secure.ManageOpen.Info" Title="Secure wallet" Summary="For funds the vault password alone should not open."
-                                        Detail="All accounts open with the seed of this wallet. For funds that the vault password alone should not open, use a secure wallet: a separate wallet from this seed plus a passphrase you type every time and that is never stored."/>
+                            <c:HelpNote IsVisible="{Binding CanMakeSecureWallet}" InfoId="Secure.ManageOpen.Info" Title="Secure wallet" Summary="Require a separate passphrase."
+                                        Detail="A secure wallet uses the current seed and a separate passphrase. Enter it each time you open the wallet. The vault does not save it."/>
                             <Button HorizontalAlignment="Left" IsVisible="{Binding CanMakeSecureWallet}" AutomationProperties.AutomationId="Secure.ManageOpen"
                                     AutomationProperties.Name="Open a secure wallet" Command="{Binding OpenSecureWalletCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
@@ -266,9 +266,9 @@
                                     <Grid ColumnDefinitions="Auto,*">
                                         <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
                                         <StackPanel Grid.Column="1" Spacing="4">
-                                            <TextBlock Text="This passphrase restores a different wallet elsewhere" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Incompatible seed passphrase" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"/>
                                             <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
-                                                       Text="It has emoji or other characters of that kind, which earlier versions of Xrypt sent in a form only monero-wallet-rpc reads. Xrypt opens this wallet as before, but other Monero software restores a different wallet from these words and this passphrase. Move the funds to a new wallet."/>
+                                                       Text="Older versions encoded some characters differently. These words and passphrase open another wallet in other Monero software. Move your funds to a new wallet."/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -286,7 +286,7 @@
                                         </StackPanel>
                                     </Button>
                                     <Button Grid.Column="4" AutomationProperties.AutomationId="Manage.ShowInfo" AutomationProperties.Name="Show wallet info"
-                                            ToolTip.Tip="The address, the public and private keys, and the restore height" Command="{Binding ShowInfoCommand}">
+                                            ToolTip.Tip="Address, keys and restore height" Command="{Binding ShowInfoCommand}">
                                         <StackPanel Orientation="Horizontal" Spacing="7">
                                             <c:Icon Data="{StaticResource IconWallet}" Width="15" Height="15"/>
                                             <TextBlock Text="Show wallet info"/>
@@ -320,14 +320,14 @@
                                     <StackPanel Spacing="4" IsVisible="{Binding RevealedSeedOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                         <TextBlock Text="SEED PASSPHRASE" Classes="eyebrow"/>
                                         <TextBlock Classes="mono" FontSize="12.5" TextWrapping="Wrap" Text="{Binding RevealedSeedOffset}"/>
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Required along with the seed: on its own the seed restores another wallet, an empty one."/>
+                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="Recovery requires this passphrase. The seed alone opens a different wallet."/>
                                     </StackPanel>
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="PRIVATE VIEW KEY" Classes="eyebrow"/>
                                         <Grid ColumnDefinitions="*,Auto">
                                             <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.ViewKey" Text="{Binding RevealedViewKey}"/>
                                             <Button Grid.Column="1" Classes="ghost icon" Margin="8,0,0,0" VerticalAlignment="Top" AutomationProperties.AutomationId="Manage.CopyViewKey"
-                                                    AutomationProperties.Name="Copy view key" ToolTip.Tip="Copy the view key (it reveals incoming payments and cannot spend)"
+                                                    AutomationProperties.Name="Copy view key" ToolTip.Tip="Copy view key. This reveals incoming payments but cannot authorize spending."
                                                     Command="{Binding CopyViewKeyCommand}">
                                                 <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
                                             </Button>
@@ -386,10 +386,10 @@
                                         <TextBlock Text="PRIVATE VIEW KEY" Classes="eyebrow" VerticalAlignment="Center"/>
                                         <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.ViewKey" Text="{Binding RevealedViewKey}"
                                             IsVisible="{Binding RevealedViewKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.ViewKeyNote" Text="Shown once the wallet has started."
+                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" TextWrapping="Wrap" AutomationProperties.AutomationId="Manage.Info.ViewKeyNote" Text="Available after startup."
                                             IsVisible="{Binding RevealedViewKey, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
                                         <Button Grid.Column="1" Classes="ghost icon" MinWidth="28" MinHeight="28" Padding="5" Margin="0,-7" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.CopyViewKey"
-                                            AutomationProperties.Name="Copy private view key" ToolTip.Tip="Copy the view key (it reveals incoming payments and cannot spend)"
+                                            AutomationProperties.Name="Copy private view key" ToolTip.Tip="Copy view key. This reveals incoming payments but cannot authorize spending."
                                             IsVisible="{Binding RevealedViewKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                             Command="{Binding CopyViewKeyCommand}">
                                             <c:Icon Data="{StaticResource IconCopy}" Width="16" Height="16"/>
@@ -408,7 +408,7 @@
                                             <StackPanel Orientation="Horizontal" Spacing="12">
                                                 <TextBlock AutomationProperties.AutomationId="Manage.Info.RestoreHeight" Text="{Binding RevealedInfo.RestoreHeight}" VerticalAlignment="Center"/>
                                                 <Button Classes="link" Content="Change" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.Info.ChangeRestoreHeight"
-                                                        AutomationProperties.Name="Change the restore height" ToolTip.Tip="Scan again from an earlier block, or begin at a later one"
+                                                        AutomationProperties.Name="Change the restore height" ToolTip.Tip="Change where the scan starts"
                                                         Command="{Binding ToggleRestoreHeightEditCommand}" IsVisible="{Binding !EditingRestoreHeight}"/>
                                             </StackPanel>
                                         </StackPanel>
@@ -420,15 +420,15 @@
                                     <!-- A new restore height (after Change): lower scans again from there, higher hides what came before it -->
                                     <StackPanel Spacing="6" AutomationProperties.AutomationId="Manage.RestoreHeightChange" IsVisible="{Binding EditingRestoreHeight}">
                                         <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-                                            <TextBox Classes="mono" FontSize="12.5" PlaceholderText="New restore height, for example 3150000" AutomationProperties.AutomationId="Manage.NewRestoreHeight"
+                                            <TextBox Classes="mono" FontSize="12.5" PlaceholderText="New block height, e.g. 3150000" AutomationProperties.AutomationId="Manage.NewRestoreHeight"
                                                      AutomationProperties.Name="New restore height" Text="{Binding NewRestoreHeightText}"/>
                                             <Button Grid.Column="2" Content="Set" AutomationProperties.AutomationId="Manage.SetRestoreHeight" AutomationProperties.Name="Set restore height"
-                                                    ToolTip.Tip="Set the restore height of this wallet" Command="{Binding SetRestoreHeightCommand}"/>
+                                                    ToolTip.Tip="Set restore height" Command="{Binding SetRestoreHeightCommand}"/>
                                             <Button Grid.Column="4" Content="Cancel" AutomationProperties.AutomationId="Manage.CancelRestoreHeight" AutomationProperties.Name="Cancel the restore height change"
                                                     Command="{Binding ToggleRestoreHeightEditCommand}"/>
                                         </Grid>
-                                        <c:HelpNote InfoId="Manage.RestoreHeight.Info" Title="a new restore height" Summary="Lower scans again from there. Higher hides earlier payments."
-                                                    Detail="A lower height scans again from that block, to find older payments. A higher height starts later, and payments that arrived before it are not shown."/>
+                                        <c:HelpNote InfoId="Manage.RestoreHeight.Info" Title="a new restore height" Summary="Payments before this block won’t appear."
+                                                    Detail="Lower the height to rescan earlier blocks. Raising it skips older payments and can reduce the displayed balance."/>
                                     </StackPanel>
                                     <Border conv:CloseButtons.Enabled="True" Classes="callout" Classes.warning="{Binding RestoreHeightNoticeIsWarning}" Padding="12,9"
                                             AutomationProperties.AutomationId="Manage.RestoreHeightNotice"
@@ -456,7 +456,7 @@
                                 <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextOnDanger}" AutomationProperties.AutomationId="Manage.RemoveWarning"
                                            Text="{Binding RemoveWarning}"/>
                                 <Grid ColumnDefinitions="*,8,*,8,Auto">
-                                    <TextBox MaxLength="40" PlaceholderText="Type the name of the wallet" AutomationProperties.AutomationId="Manage.RemoveName"
+                                    <TextBox MaxLength="40" PlaceholderText="Enter the wallet name" AutomationProperties.AutomationId="Manage.RemoveName"
                                              AutomationProperties.Name="Wallet name, as confirmation" Text="{Binding RemoveConfirmName}"/>
                                     <c:SecretTextBox Grid.Column="2" PasswordChar="&#x25CF;" PlaceholderText="Your password" AutomationProperties.AutomationId="Manage.RemovePassword"
                                                      AutomationProperties.Name="Password, as confirmation" Secret="{Binding RemovePassword}">

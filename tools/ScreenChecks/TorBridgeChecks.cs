@@ -88,7 +88,7 @@ internal static partial class Program
             (app.TorBridgeMode, app.TorBridges) = (TorBridgeConfig.Obfs4, []);
             AppServices.Instance.Tor.ShowForPreview(TorState.Ready, 100, "", "127.0.0.1:61442", bridges: true);
             var vm = new SettingsViewModel { NetworkMode = 1, Section = SettingsSection.Network };
-            vm.TorBinaryHint = @"Empty means: C:\ProgramData\Xrypt\tor\v16.0.4\tor.exe";
+            vm.TorBinaryHint = @"Detected Tor path: C:\ProgramData\Xrypt\tor\v16.0.4\tor.exe";
             vm.Bridges.ResultOk = true;
             vm.Bridges.Result = "Saved. Tor restarts through 7 bridges.";
             return vm;
@@ -109,7 +109,7 @@ internal static partial class Program
         {
             AppServices.Instance.Tor.ShowForPreview(TorState.Failed, 0, TorController.BridgeTimeout, bridges: true);
             var vm = new SettingsViewModel { NetworkMode = 1, Section = SettingsSection.Network };
-            vm.TorBinaryHint = @"Empty means: C:\ProgramData\Xrypt\tor\v16.0.4\tor.exe";
+            vm.TorBinaryHint = @"Detected Tor path: C:\ProgramData\Xrypt\tor\v16.0.4\tor.exe";
             vm.Bridges.ModeIndex = 4;
             vm.Bridges.PastedText = SampleObfs4(21) + "\nobfs4 192.0.2.22:443 " + SampleBridgeFp + "\nbridge.example.org:443\nobfs3 192.0.2.23:443";
             vm.Bridges.Result = string.Join('\n', TorBridgeLines.Parse(vm.Bridges.PastedText).Errors);

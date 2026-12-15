@@ -65,8 +65,8 @@ internal static partial class Program
                     string text = string.Join(" ", TextsUnder(view));
                     foreach (string must in new[]
                              {
-                                 "destroys the vault and each copy of it that it keeps", "only from your seeds or from an exported backup",
-                                 "made somewhere else stay as they are", "Anyone typing wrong passwords on this lock screen can set it off",
+                                 "deletes the vault and all copies it manages", "Recovery requires your seeds or an exported backup",
+                                 "External copies remain intact", "Anyone at the lock screen can trigger deletion by entering wrong passwords",
                              })
                     {
                         if (!text.Contains(must, StringComparison.Ordinal))

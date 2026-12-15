@@ -194,8 +194,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         string detected = TorInstalledOrOnPath();
         TorBinaryHint = detected.Length > 0
-            ? "Empty means: " + detected
-            : "Not installed yet: use Download & install below, or type the full path of your own tor.";
+            ? "Detected Tor path: " + detected
+            : "Tor not found. Install it below or enter the full path.";
     }
 
     private static string TorInstalledOrOnPath() =>
@@ -403,8 +403,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         string detected = AppServices.Instance.ResolvedDefaultWalletRpcBinary;
         DefaultBinaryHint = detected.Length > 0
-            ? "Empty means it is found automatically. Found now: " + detected
-            : "Empty means it is found automatically (none yet beside the app, on PATH or installed by Xrypt), or type the full path.";
+            ? "Detected path: " + detected
+            : "monero-wallet-rpc not found. Install it below or browse for the executable.";
     }
 
     partial void OnWalletRpcBinaryPathChanged(string value)

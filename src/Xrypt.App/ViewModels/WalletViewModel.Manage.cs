@@ -621,7 +621,7 @@ public sealed partial class WalletViewModel
     /// its kind and whichever password opened it; only a note differs (a watch-only wallet has no spend key).</summary>
     private WalletInfo BuildInfo()
     {
-        const string NotYet = "Shown once the wallet has started.";
+        const string NotYet = "Available after startup.";
         string address = PrimaryAddress.Length > 0 ? PrimaryAddress : _secrets.Address;
         MoneroAddressKeys? keys = MoneroAddressKeys.TryDecode(address);
         var invariant = System.Globalization.CultureInfo.InvariantCulture;

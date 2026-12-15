@@ -56,8 +56,8 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
     public bool CantMake => !CanMake;
 
     public string IntroText =>
-        $"A separate wallet, with addresses and a balance of its own, built from the seed of “{BaseName}” and a passphrase you type every time. "
-        + "Xrypt stores nothing of it: not its name, not its address, not its passphrase. It stays open until you close it or the vault locks.";
+        $"Use the seed from “{BaseName}” with a separate passphrase. "
+        + "Enter the passphrase each time. The vault does not save the name, address or passphrase.";
 
     public string NoSeedText => _base?.Kind == WalletKind.ViewOnly
         ? $"“{BaseName}” is watch-only and has no seed, so no secure wallet can come from it. Switch to a wallet made from a seed and return here."
@@ -194,7 +194,7 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
             KeptStatus = kept switch
             {
                 null => string.Empty,
-                false => $"That folder has nothing named “{name}” yet: its files are stored there when it closes.",
+                false => $"New wallet files for “{name}” will be saved here on close.",
                 true when firstTime => $"That folder already contains a wallet named “{name}”. Pick another name, or pick “Opened before”.",
                 true => $"That folder contains the files of “{name}”: with the right passphrase it resumes where it stopped, with no scan.",
             };
@@ -478,7 +478,7 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
                 ? "Note the beginning and end of its address on paper, together with the passphrase. Compare them next time: another address means the passphrase was typed another way, and that wallet is empty."
                 : "Compare them with the beginning and end you noted. If they do not match, the passphrase was typed another way: go back and type it again. Funds sent to that other wallet are lost unless the same typo is typed again.";
             HeightNote = fromNow
-                ? string.Create(CultureInfo.InvariantCulture, $"Its scan starts at block {height:N0}. Note that as well and type it as the block height next time: nothing earlier is found.")
+                ? string.Create(CultureInfo.InvariantCulture, $"Save the restore height ({height:N0}) for next time. Earlier blocks are skipped.")
                 : string.Empty;
             ShowConfirm = true;
         }

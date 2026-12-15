@@ -85,9 +85,9 @@
                         AutomationProperties.AutomationId="Startup.BackendSetup" app:Entrance.Rise="0">
                     <StackPanel Spacing="14">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="monero-wallet-rpc is missing" Classes="h2" FontSize="17" TextWrapping="Wrap"/>
-                            <c:HelpNote InfoId="Startup.BackendSetup.Info" Title="monero-wallet-rpc" Summary="Install it, or pick a verified copy."
-                                        Detail="Xrypt runs monero-wallet-rpc, the wallet program of the Monero project, and implements none of its cryptography. It is not beside the app, on PATH or set in Settings. Install it, or pick a verified copy."/>
+                            <TextBlock Text="monero-wallet-rpc not found" Classes="h2" FontSize="17" TextWrapping="Wrap"/>
+                            <c:HelpNote InfoId="Startup.BackendSetup.Info" Title="monero-wallet-rpc" Summary="Install monero-wallet-rpc or select a verified copy."
+                                        Detail="Xrypt needs Monero’s wallet program. Install it here or set the path to a verified copy in Settings."/>
                         </StackPanel>
                         <!-- First run: the route is chosen first because the download below uses it -->
                         <Border IsVisible="{Binding Route.Offered}">
@@ -98,12 +98,12 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:Icon Data="{StaticResource IconFolder}" Width="15" Height="15"/>
                                 <TextBlock Text="Browse for my copy…" IsVisible="{Binding !VaultExists}"/>
-                                <TextBlock Text="Browse for my copy in Settings…" IsVisible="{Binding VaultExists}"/>
+                                <TextBlock Text="Select a copy in Settings…" IsVisible="{Binding VaultExists}"/>
                             </StackPanel>
                         </Button>
                         <c:HelpNote IsVisible="{Binding VaultExists}" AutomationProperties.AutomationId="Startup.ChooseInSettings" Title="picking a copy in Settings"
-                                    Summary="Settings ask for your password first."
-                                    Detail="When this computer holds a vault, Settings first ask for your password, because the program you pick receives your seed."/>
+                                    Summary="Enter the vault password to change this setting."
+                                    Detail="The selected program receives your seed. An existing vault requires a password before you can change the program."/>
                         <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Startup.ChooseResultCallout"
                                 IsVisible="{Binding ChooseResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                             <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
@@ -113,7 +113,7 @@
                         <v:WalletRpcSetupPanel DataContext="{Binding Setup}"/>
                         <Button Classes="link" HorizontalAlignment="Left" Command="{Binding ContinueCommand}"
                                 AutomationProperties.AutomationId="Startup.SkipBackend" AutomationProperties.Name="Continue without it">
-                            <TextBlock Text="Continue without it (pick it later in Settings)"/>
+                            <TextBlock Text="Set up later in Settings"/>
                         </Button>
                     </StackPanel>
                 </Border>

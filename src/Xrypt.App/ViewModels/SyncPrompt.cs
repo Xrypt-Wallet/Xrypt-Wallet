@@ -30,12 +30,12 @@ public sealed partial class SyncedFolderQuestion : ObservableObject
     {
         Service = folder.Service;
         OffersEncrypted = isSeedBackup;
-        Title = "This folder is synced";
+        Title = "Cloud backup warning";
         Text = isSeedBackup
-            ? $"This folder is kept in sync by {Service}, so the seed would be copied to its servers and to every device on that account. " +
-              "Save it somewhere that is not synced, or save an encrypted backup."
-            : $"This folder is kept in sync by {Service}, so the file would be copied to its servers and to every device on that account. " +
-              "It lists your payments: choose another folder, or save it here anyway.";
+            ? $"{Service} will copy your unencrypted seed to cloud storage and synced devices. " +
+              "Choose an offline folder or save an encrypted backup."
+            : $"{Service} will copy your payment history to cloud storage and synced devices. " +
+              "Choose another folder to keep the file local.";
     }
 
     public string Service { get; }

@@ -51,7 +51,7 @@
                     </Button>
                     <StackPanel Grid.Column="2" Spacing="4">
                         <TextBlock Text="Secure wallet" Classes="h1" TextWrapping="Wrap"/>
-                        <c:HelpNote AutomationProperties.AutomationId="Secure.Intro" Title="Secure wallet" Summary="A separate wallet. Xrypt stores nothing of it."
+                        <c:HelpNote AutomationProperties.AutomationId="Secure.Intro" Title="Secure wallet" Summary="A separate wallet derived from your seed and passphrase."
                                     Detail="{Binding IntroText}"/>
                     </StackPanel>
                 </Grid>
@@ -71,7 +71,7 @@
                             <StackPanel Spacing="6">
                                 <c:Icon Data="{StaticResource IconPlus}" Foreground="{DynamicResource AccentBrush}"/>
                                 <TextBlock Text="First use" FontWeight="SemiBold"/>
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Pick its passphrase now and type it twice"/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Choose and confirm a passphrase"/>
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="modeCard" GroupName="SecureMode" AutomationProperties.AutomationId="Secure.Again" AutomationProperties.Name="Opened before: type its passphrase once, then compare its address with your note"
@@ -79,7 +79,7 @@
                             <StackPanel Spacing="6">
                                 <c:Icon Data="{StaticResource IconKey}" Foreground="{DynamicResource AccentBrush}"/>
                                 <TextBlock Text="Opened before" FontWeight="SemiBold"/>
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Type its passphrase once, then compare its address with your note"/>
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Enter the passphrase and check the address"/>
                             </StackPanel>
                         </RadioButton>
                     </UniformGrid>
@@ -89,7 +89,7 @@
                         <Grid ColumnDefinitions="Auto,*">
                             <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
                             <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
-                                       Text="Nothing is stored, so Xrypt cannot spot a typo: a passphrase typed another way opens a different, empty wallet, and funds sent to its addresses are lost unless the same typo is typed again. Without the exact passphrase nothing opens it again."/>
+                                       Text="Check the address before using it. Each passphrase opens a different wallet. A typo can leave funds inaccessible unless you can reproduce it exactly."/>
                         </Grid>
                     </Border>
 
@@ -117,8 +117,8 @@
                                         </TextBox.InnerRightContent>
                                     </c:SecretTextBox>
                                 </Grid>
-                                <c:HelpNote InfoId="Secure.Passphrase.Info" Title="the passphrase" Summary="Every character counts. Keep it apart from the seed words."
-                                            Detail="Each character matters, including spaces and capitals. Write it down separately from the seed words: whoever has both can open this wallet in any Monero wallet that accepts a seed passphrase."/>
+                                <c:HelpNote InfoId="Secure.Passphrase.Info" Title="the passphrase" Summary="Keep the passphrase separate from your seed."
+                                            Detail="Spaces and capitalization matter. Anyone with both the seed and passphrase can open the wallet in compatible Monero software."/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -132,10 +132,10 @@
                                 <ComboBoxItem>From a block height</ComboBoxItem>
                                 <ComboBoxItem IsVisible="{Binding IsFirstTime}">From now: a new wallet has no earlier payments</ComboBoxItem>
                             </ComboBox>
-                            <TextBox Classes="mono" PlaceholderText="Height, for example 3150000" AutomationProperties.AutomationId="Secure.RestoreHeight" AutomationProperties.Name="Restore height"
+                            <TextBox Classes="mono" PlaceholderText="Block height, e.g. 3150000" AutomationProperties.AutomationId="Secure.RestoreHeight" AutomationProperties.Name="Restore height"
                                      Text="{Binding RestoreHeightText}" IsVisible="{Binding IsSpecificHeight}" HorizontalAlignment="Left" Width="280"/>
-                            <c:HelpNote InfoId="Secure.RestoreMode.Info" Title="Scan from" Summary="Not stored, so type it every time. Nothing earlier is found."
-                                        Detail="Xrypt does not store the height, so type it every time. Nothing before it is ever found, so choose one from before the first payment of the wallet."/>
+                            <c:HelpNote InfoId="Secure.RestoreMode.Info" Title="Scan from" Summary="Enter the restore height each time."
+                                        Detail="Choose a block before your first payment. The scan skips earlier blocks. Xrypt does not save this height."/>
                         </StackPanel>
                     </Border>
 
@@ -144,11 +144,11 @@
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto">
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Keep the files of this wallet in a folder of your choice" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="When this is off, they are shredded when it closes, and it scans again every time."/>
+                                    <TextBlock Text="Save wallet files in a folder" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Without saved files, Xrypt shreds temporary files on close and rescans each time."/>
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="Secure.KeepFiles"
-                                              AutomationProperties.Name="Keep the files of this wallet in a folder of your choice" IsChecked="{Binding KeepFiles}"/>
+                                              AutomationProperties.Name="Save wallet files in a folder" IsChecked="{Binding KeepFiles}"/>
                             </Grid>
                             <StackPanel Spacing="10" IsVisible="{Binding KeepFiles}">
                                 <Grid ColumnDefinitions="*,10,Auto">
@@ -161,13 +161,13 @@
                                         </StackPanel>
                                     </Button>
                                 </Grid>
-                                <c:HelpNote InfoId="Secure.Folder.Info" Title="the folder dialog" Summary="Typing the path leaves no trace. The folder dialog may."
-                                            Detail="The folder dialog of the system may remember a folder picked in it. Typing the path here leaves no such trace."/>
+                                <c:HelpNote InfoId="Secure.Folder.Info" Title="the folder dialog" Summary="Type the path to avoid the system’s recent folder list."
+                                            Detail="The folder picker may add this location to your system’s recent folders."/>
                                 <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Secure.KeptStatus" Foreground="{DynamicResource InfoBrush}"
                                            Text="{Binding KeptStatus}" IsVisible="{Binding HasKeptStatus}"/>
                                 <Border Classes="callout warning" app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Secure.KeepWarning">
                                     <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
-                                               Text="Its two files are stored there under the name above, so it resumes where it stopped. They open only with the passphrase, which remains the only way in. Anyone who finds the folder learns that a secure wallet exists, and with the seed of this vault could guess passphrases against it, so here the passphrase needs at least 12 characters, and longer is better. Losing the folder costs a rescan and the payment proofs stored in it, never the funds. Xrypt does not remember the folder, so pick it again every time."/>
+                                               Text="The two encrypted files save scan progress and payment proofs. Select the folder each time. Losing the files means a rescan and loss of the saved proofs. Your seed and passphrase still restore the funds.&#10;&#10;The folder reveals that a secure wallet exists. Anyone with the files and seed can try passphrases offline. Use at least 12 characters, preferably more."/>
                                 </Border>
                             </StackPanel>
                         </StackPanel>
@@ -209,7 +209,7 @@
                     </StackPanel>
                     <Border Classes="inset" Padding="14,12">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="ITS ADDRESS BEGINS AND ENDS WITH" Classes="eyebrow"/>
+                            <TextBlock Text="Address prefix and suffix" Classes="eyebrow"/>
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <SelectableTextBlock Classes="mono" FontSize="17" AutomationProperties.AutomationId="Secure.AddressStart" AutomationProperties.Name="Address begins with" Text="{Binding AddressStart}"/>
                                 <TextBlock Classes="mono" FontSize="17" Foreground="{DynamicResource TextTertiary}" Text="&#x2026;"/>

@@ -44,13 +44,13 @@ public sealed partial class WalletRpcSetupViewModel : ViewModelBase
         {
             if (AppServices.Instance.Settings.UseBuiltInTor)
             {
-                return "The download uses the built-in Tor, the same as the wallet traffic.";
+                return "Download via built-in Tor.";
             }
 
             string proxy = AppServices.Instance.Settings.ProxyAddress.Trim();
             return proxy.Length > 0
-                ? $"The download uses your proxy ({proxy}), the same as the wallet traffic."
-                : "It reaches getmonero.org directly. To avoid that, set a SOCKS proxy (Tor, for example) under Network & privacy first.";
+                ? $"Download via proxy ({proxy})."
+                : "This download contacts getmonero.org directly. To use a proxy, open Network & privacy first.";
         }
     }
 

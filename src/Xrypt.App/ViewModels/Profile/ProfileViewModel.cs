@@ -334,7 +334,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>Returns the notice shown while a secure wallet is open; it is withdrawn when that wallet
     /// closes.</summary>
     internal static string SecureOpenNotice(string name) =>
-        $"Secure wallet “{name}” stays open until you close it (Manage) or the vault locks. The vault keeps nothing of it.";
+        $"To close “{name}”, open Manage or lock the vault.";
 
     /// <summary>Raised with the text of a notice of this profile that no longer applies.</summary>
     public event Action<string>? SessionNoticeWithdrawn;
@@ -938,13 +938,13 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
                     if (LockImminent)
                     {
                         int seconds = Math.Max(1, (int)remaining.TotalSeconds);
-                        LockCountdownText = $"Locks in {seconds} s, because nothing was used";
+                        LockCountdownText = $"Locking in {seconds} s";
                         foreach (int at in AnnouncedSeconds)
                         {
                             if (seconds <= at && at < _announcedAt)
                             {
                                 _announcedAt = at;
-                                LockCountdownAnnouncement = $"Locks in {seconds} s, because nothing was used";
+                                LockCountdownAnnouncement = $"Locking in {seconds} s";
                                 break;
                             }
                         }

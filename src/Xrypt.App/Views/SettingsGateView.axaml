@@ -69,9 +69,9 @@
         </Border>
 
         <StackPanel Spacing="8" Margin="0,26,0,0" app:Entrance.Rise="70">
-            <TextBlock Text="Settings need your password" Classes="display" HorizontalAlignment="Center"/>
+            <TextBlock Text="Unlock Settings" Classes="display" HorizontalAlignment="Center"/>
             <TextBlock Classes="muted" FontSize="13.5" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"
-                       Text="Type your password to see them. They choose the program that receives your seed and the way it reaches your node."/>
+                       Text="Enter your vault password to change the wallet program or network settings. The wallet program receives your seed."/>
         </StackPanel>
 
         <Border x:Name="GateCard" Classes="card" Margin="0,28,0,0" app:Entrance.Rise="140"
@@ -104,7 +104,7 @@
             <TextBlock AutomationProperties.AutomationId="SettingsGate.Error" AutomationProperties.LiveSetting="Assertive" Text="{Binding Error}" Foreground="{DynamicResource DangerBrush}"
                        TextWrapping="Wrap" TextAlignment="Center" FontSize="13" HorizontalAlignment="Center"
                        IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-            <TextBlock Classes="mono" Text="Checking · Argon2id is deriving the key" FontSize="12"
+            <TextBlock Classes="mono" Text="Checking password…" FontSize="12"
                        Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" IsVisible="{Binding Busy}"/>
         </Panel>
 
