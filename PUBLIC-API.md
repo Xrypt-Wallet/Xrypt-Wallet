@@ -50,9 +50,9 @@ which slot opened.
   refused with `InvalidDataException`.
 - `OpenSession(password)` returns an `OpenVault` for whichever slot opens (with the same policy as `Unlock`), or null.
   Changes are saved through it.
-- `ChangePassword(current, new)` re-seals whichever slot `current` opens under `new`. It returns false for a wrong
-  password and throws `ArgumentException` (with a neutral message) when `new` is empty or would also open the other
-  slot.
+- `ChangePassword(current, new, limiter)` re-seals whichever slot `current` opens under `new`.
+  Supply the same persistent limiter used for unlock. The result is a `PasswordCheck`. Handle `DestroyDue` as
+  at unlock. An empty new password or one that opens the other slot raises `ArgumentException`.
 - `CheckPassword(password)` is true when the password opens either slot (both are tried, as for an unlock). It only
   checks. No policy runs and nothing is written, so it never fires wipe-on-duress. Use it to confirm a change while no
   profile is open, and `OpenVault.CheckPassword` while one is.
@@ -118,7 +118,7 @@ are tried on every open, so the work is the same whichever slot matches. Dispose
 ### VaultCipher
 
 Argon2id key derivation with bounded parameters (`Argon2Parameters`, with `Default` and `Validate`, which refuses
-memory times iterations above 8 GiB) and AES-256-GCM (`Encrypt`, `TryDecrypt`), plus `DeriveKey` and `RandomBytes`.
+more than 1 GiB of memory or 8 GiB of work per derivation) and AES-256-GCM (`Encrypt`, `TryDecrypt`), plus `DeriveKey` and `RandomBytes`.
 
 ### WalletProfile, WalletCredentials, Contact
 
@@ -358,8 +358,8 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   a transaction has at most 16 outputs), and discarding it cancels the send. `PrepareSendAsync(address, amountXmr,
   priority)` is the one-recipient form. `RelaySendAsync(txMetadata)` broadcasts a prepared transaction and returns its
   hash, and its fee cannot change. `PrepareSweepAllAsync(address, account, priority)` returns a `SweepAllResult` with
-  parallel lists, and each metadata entry is relayed. `SendAsync(address, amountXmr, priority)` builds and broadcasts in
-  one step with no review and is marked obsolete, so use prepare and relay. These methods check only that the address
+  parallel lists, and each metadata entry is relayed. The obsolete single-step send was removed in 1.0.9.
+  The prepare methods check only that the address
   is not blank; check it with `MoneroAddress.Problem` and `ChecksumProblem` first, as the program does, since
   wallet-rpc would look a name such as an OpenAlias address up in DNS, outside Tor.
 - Proofs: `GetTxKeyAsync(txid)` (throws when the backend returns no key) and `CheckTxKeyAsync(txid, txKey, address)`.
@@ -377,7 +377,9 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   with what was frozen when they were taken, and `ThawUnlistedAsync(coins, keyImages)` thaws each coin of a
   `GetCoinsAsync` list that the backend holds frozen though the list does not name it and this backend did not freeze
   it, returning how many.
-- `SetDaemonAsync(daemon)` switches the node live, with the address validated. The node is trusted only when it is on
+- `SetDaemonAsync(daemon)` validates the address. Remote HTTPS nodes that need a certificate check require
+  a restart through the launch path. Use `SetDaemonWithoutCertificateCheckAsync` only for a node whose
+  certificate the user explicitly chose to ignore. The node is trusted only when it is on
   this computer and every listener on its port runs under the program's own account, and the launch follows the same
   rule, writing `untrusted-daemon=1` into monero-wallet-rpc's session config file (never onto its command line) for any
   other node.

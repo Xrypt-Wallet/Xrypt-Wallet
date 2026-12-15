@@ -21,7 +21,12 @@ public class PasswordNormalizationTests : IDisposable
 
     public void Dispose()
     {
-        try { File.Delete(_path); } catch (IOException) { }
+        try
+        {
+            File.Delete(_path + ".attempts.json");
+            File.Delete(_path);
+        }
+        catch (IOException) { }
         GC.SuppressFinalize(this);
     }
 
@@ -97,7 +102,7 @@ public class PasswordNormalizationTests : IDisposable
         using (PinnedSecret current = Typed(Decomposed))
         using (PinnedSecret next = Typed(Decomposed))
         {
-            Assert.True(VaultStore.Load(_path).ChangePassword(current, next));
+            Assert.True(VaultStore.Load(_path).ChangePassword(current, next, new AttemptLimiter(_path + ".attempts.json")).IsRight);
         }
 
         Assert.Equal("real seed words", Opens(Typed(Composed)));
@@ -146,7 +151,7 @@ public class PasswordNormalizationTests : IDisposable
 
         using PinnedSecret current = Typed("main-password-123");
         using PinnedSecret collides = Typed(Decomposed);
-        Assert.Throws<ArgumentException>(() => VaultStore.Load(_path).ChangePassword(current, collides));
+        Assert.Throws<ArgumentException>(() => VaultStore.Load(_path).ChangePassword(current, collides, new AttemptLimiter(_path + ".attempts.json")));
         Assert.Equal("real seed words", Opens(Typed("main-password-123")));
     }
 
@@ -171,7 +176,7 @@ public class PasswordNormalizationTests : IDisposable
 
         using PinnedSecret current = Typed("main-password-123");
         using PinnedSecret next = Typed(Composed);
-        Assert.Throws<ArgumentException>(() => VaultStore.Load(_path).ChangePassword(current, next));
+        Assert.Throws<ArgumentException>(() => VaultStore.Load(_path).ChangePassword(current, next, new AttemptLimiter(_path + ".attempts.json")));
         Assert.Equal("real seed words", Opens(Typed("main-password-123")));
         Assert.Equal("decoy seed words", Opens(Typed(Decomposed)));
 

@@ -28,6 +28,7 @@ internal static partial class Program
 
     private static void CheckReview108(string outDir)
     {
+        CheckIntegratedReview();
         CheckSavedContactBadgeAndRequestWords(outDir);
         CheckRequestNamingAContactIsCalledOut();
         CheckReviewKeepsContactAndRequestApart(outDir);
@@ -36,6 +37,48 @@ internal static partial class Program
         CheckReviewEscAndCancel();
         CheckSendProgressIsAnnounced();
         CheckKeyboardOnlyStagenetSend(outDir);
+    }
+
+    private static void CheckIntegratedReview()
+    {
+        const string integrated = "4DrvGduF3ynBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVPkQhNkvcj1x1ziWUt9";
+        string standard = SampleAddress('5', 7493);
+        foreach (int height in new[] { 560, 760 })
+        {
+            WalletViewModel vm = Wallet();
+            ReviewOf(vm, [standard]);
+            Window window = ShowTall(vm, height);
+            try
+            {
+                window.Width = 900;
+                Settle();
+                var recipient = FindIn<AddressText>(window, "SendConfirm.Recipient");
+                bool complete = recipient is { IsEffectivelyVisible: true, Shorten: false } && recipient.Address == standard
+                                && recipient.TextWrapping == Avalonia.Media.TextWrapping.Wrap;
+                vm.CancelSendCommand.Execute(null);
+                ReviewOf(vm, [standard, integrated]);
+                Settle();
+                bool held = vm.IntegratedWarningPending && !vm.CanSendReviewedPayment
+                            && FindIn<Button>(window, "SendConfirm.AcceptIntegrated") is { IsEffectivelyVisible: true };
+                Run(vm.ConfirmSendCommand.ExecuteAsync(null));
+                bool refused = vm.ShowSendConfirm;
+                vm.AcknowledgeIntegratedCommand.Execute(null);
+                bool acknowledged = !vm.IntegratedWarningPending && vm.ConfirmHeld;
+                vm.CancelSendCommand.Execute(null);
+                ReviewOf(vm, [integrated]);
+                Settle();
+                bool reset = vm.IntegratedWarningPending && !vm.CanSendReviewedPayment
+                             && FindIn<AddressText>(window, "SendConfirm.Recipient")?.Address == integrated;
+                Expect(complete && held && refused && acknowledged && reset,
+                    $"Payment review at {height}: full address and separate integrated-address confirmation.",
+                    $"Payment review at {height}: full={complete}, held={held}, refused={refused}, acknowledged={acknowledged}, reset={reset}");
+                vm.CancelSendCommand.Execute(null);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
     }
 
     private static Window ShowTall(WalletViewModel vm, double height = 1300)

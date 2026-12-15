@@ -1532,14 +1532,35 @@ public sealed partial class WalletViewModel
     /// or one timed by another program, cannot land on it.</summary>
     internal static readonly TimeSpan ConfirmHoldTime = TimeSpan.FromMilliseconds(800);
 
-    [ObservableProperty] private bool _confirmHeld;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendReviewedPayment))]
+    private bool _confirmHeld;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendReviewedPayment))]
+    private bool _integratedWarningPending;
+
+    public bool CanSendReviewedPayment => ShowSendConfirm && !ConfirmHeld && !IntegratedWarningPending;
+
+    [RelayCommand]
+    private void AcknowledgeIntegrated()
+    {
+        if (ShowSendConfirm && IntegratedWarningPending)
+        {
+            HoldConfirm();
+            IntegratedWarningPending = false;
+        }
+    }
 
     private DispatcherTimer? _confirmHold;
 
     partial void OnShowSendConfirmChanged(bool value)
     {
         _confirmHold?.Stop();
+        // Use the reviewed destinations, including sweep and multi-recipient sends, not the editable form.
+        IntegratedWarningPending = value && _preparedDestinations?.Any(d => d.Address.Trim().Length == 106) == true;
         ConfirmHeld = value;
+        OnPropertyChanged(nameof(CanSendReviewedPayment));
         if (value)
         {
             HoldConfirm();
@@ -1637,7 +1658,7 @@ public sealed partial class WalletViewModel
     [RelayCommand]
     private async Task ConfirmSendAsync()
     {
-        if (ConfirmHeld)
+        if (!CanSendReviewedPayment)
         {
             return; // Enter was pressed the moment the confirmation appeared
         }

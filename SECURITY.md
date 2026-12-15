@@ -37,7 +37,8 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 | A copied vault file | Sealed with AES-256-GCM under an Argon2id key. | A weak password, guessed offline at Argon2id's cost. |
 | Coercion | A duress password opens a decoy that looks like a real profile. | Copies of the vault taken at different times, a wipe flag read offline, and observation beyond the file. |
 | The local wallet RPC | Loopback only, per-session credentials, and a port-ownership check before every call. | On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
-| Memory | The vault key is sealed in RAM, and password fields avoid strings. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
+| Download certificates | Online revocation checks are disabled to avoid contacting certificate authorities outside the selected route. | A revoked certificate may still be accepted. Xrypt separately verifies signed hashes for wallet-rpc and Tor downloads. |
+| Memory | Windows seals the vault key in memory between uses. On Linux and macOS a process memory capture can read it even when the pages are locked. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
 | Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
 | Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
@@ -92,7 +93,8 @@ disk, so someone who could write the file once can make your own tries set off a
 simply delete it). The program cannot refuse such a header without counting, because any settings in range may be
 a vault's own. An open wallet refuses to
 save into a vault whose header or parameters changed under it, so such a change is never made permanent. A vault
-whose Argon2 settings ask for more than 8 GiB of memory times passes is refused (eight times the default).
+is refused if Argon2 would use more than 1 GiB of memory or 8 GiB of total work across two slots and both
+password forms. Each slot uses its own salt.
 Xrypt creates every vault with 256 MiB and 4 passes, and a save or a password change keeps the settings the
 header holds, so a vault restored from a copy made with other settings keeps them. Creating a vault
 never replaces a file that appeared while its keys were being derived.
@@ -422,6 +424,8 @@ after it starts keeps that access.
 
 ## Memory
 
+A native Argon2 implementation could give Xrypt more control over clearing password copies. That change would require verified native builds for each supported platform and is deferred beyond 1.0.9.
+
 The following describes what a capture of the program's memory (a dump, a hibernation file, a cold-boot
 image) can give. It was measured on Linux with the runtime's own dump of the program and a reader of each
 monero-wallet-rpc's memory, through unlock, lock, a wrong password and the duress profile, after forced
@@ -465,7 +469,7 @@ garbage collections.
   note), which is escaped in those buffers rather than in the runtime's pooled one, and the sync
   cache's fingerprint of each wallet, which is not built as one string. An answer from wallet-rpc is turned
   into text only for an error. Password bytes, and a slot's padded JSON, are pinned and zeroed as soon as
-  they are used. No copy of the password inside the Argon2 library was found in any capture. A pinned buffer
+  they are used. The captures showed no Argon2 password copy after collection. Xrypt cannot guarantee erasure of copies held by the library. A pinned buffer
   that a future fault leaves undisposed is zeroed when the runtime collects it, rather than kept until its
   memory is reused.
 - **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
@@ -1221,6 +1225,8 @@ age, and a figure older than an hour is not shown.
 
 ## Check for updates
 
+A false response can hide a release or report a version that does not exist. The check only reads version information.
+
 Nothing checks for updates on its own. Each press of *Check for updates* (Settings, under About) sends one `GET`
 over https to a fixed address, `api.github.com/repos/Xrypt-Wallet/Xrypt-Wallet/releases/latest`, and reads only
 the tag of the release it names (`v1.0.9`). The version is compared with this program's and the answer is shown in
@@ -1266,7 +1272,7 @@ out of Xrypt's sight. The next check covers that case.
 
 Address poisoning, and clippers that grind addresses to resemble yours, rely on people checking only the first
 and last few characters. The Send form and the confirmation call out an address that begins and ends with the
-same three characters as a contact's, one of this wallet's addresses, or one paid before, without being it.
+same four characters as a contact's, one of this wallet's addresses, or one paid before, without being it.
 
 - "This wallet's addresses" and "paid before" cover every account of the wallet, not only the one on screen,
   and are kept across a switch of account (the other accounts are read again every couple of minutes). "Paid
@@ -1275,7 +1281,8 @@ same three characters as a contact's, one of this wallet's addresses, or one pai
 - A payment cannot be reviewed until the account's addresses have been read once after an unlock or a switch.
 - Every recipient that looks like a known address is named on the confirmation, and *Send now* looks once more,
   so a lookalike that only became known after the review stops the click once (and holds the button again).
-- Two unrelated addresses share both ends by chance about once in a hundred million.
+- Eight independent Base58 characters have 58^8 possible combinations. Monero prefixes depend on the network and
+  address type, so that figure cannot predict the chance of a match. Check the full address.
 - Paying a lookalike once does not make it trusted. Only contacts and this wallet's own addresses count as known.
   A contact's address is checked for its shape when saved, not for its checksum, so a mistyped one is kept and
   counts as known (paying it is refused at *Review*, which checks the checksum). Contact names and notes are shown

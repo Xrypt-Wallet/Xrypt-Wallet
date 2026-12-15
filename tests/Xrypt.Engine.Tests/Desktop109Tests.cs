@@ -1,0 +1,111 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Xrypt.Engine.Files;
+using Xrypt.Engine.Rpc;
+using Xrypt.Engine.Vault;
+using Xunit;
+
+namespace Xrypt.Engine.Tests;
+
+public sealed class Desktop109Tests
+{
+    [Fact]
+    public void RequiredRpcCollectionsRejectNullAndOptionalCollectionsStillAcceptIt()
+    {
+        var context = new NullabilityInfoContext();
+        int required = 0;
+        foreach (Type type in typeof(GetAddressResult).Assembly.GetExportedTypes()
+                     .Where(t => t.Namespace == typeof(GetAddressResult).Namespace))
+        {
+            foreach (PropertyInfo property in type.GetProperties())
+            {
+                if (!property.PropertyType.IsGenericType || property.PropertyType.GetGenericTypeDefinition() != typeof(List<>)
+                    || property.GetCustomAttribute<JsonPropertyNameAttribute>() is not { } field)
+                {
+                    continue;
+                }
+
+                string json = "{\"" + field.Name + "\":null}";
+                object? Parse() => JsonSerializer.Deserialize(json, type, MoneroRpcClient.ResponseJson);
+                if (context.Create(property).WriteState == NullabilityState.NotNull)
+                {
+                    required++;
+                    Assert.Throws<JsonException>(() => Parse());
+                }
+                else
+                {
+                    Assert.Null(property.GetValue(Parse()));
+                }
+            }
+        }
+
+        Assert.True(required >= 16);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("--untrusted-daemon")]
+    [InlineData(" --proxy")]
+    public void ConfigValuesCannotBecomeFlags(string value)
+    {
+        Assert.Throws<ArgumentException>(() => MoneroProcessManager.ConfigFileLines(["--proxy", value]));
+        Assert.Throws<ArgumentException>(() => MoneroProcessManager.ConfigFileLines(["--daemon-address", value]));
+    }
+
+    [Fact]
+    public void NewPasswordFloorIsFair()
+    {
+        Assert.Equal(StrengthLevel.Fair, PasswordStrength.MinimumAccepted);
+        Assert.True(PasswordStrength.Evaluate("hqzbwmte").level < PasswordStrength.MinimumAccepted);
+        Assert.True(PasswordStrength.Evaluate("hqzbwmte7391").level >= PasswordStrength.MinimumAccepted);
+    }
+
+    [Fact]
+    public void OnlyKnownFlagsCanStandAlone()
+    {
+        Assert.Throws<ArgumentException>(() => MoneroProcessManager.ConfigFileLines(["--proxy"]));
+        Assert.Throws<ArgumentException>(() => MoneroProcessManager.ConfigFileLines(["--unknown"]));
+        Assert.Equal("proxy=[::1]:9050\nuntrusted-daemon=1\n", Encoding.ASCII.GetString(
+            MoneroProcessManager.ConfigFileLines(["--proxy", "[::1]:9050", "--untrusted-daemon"])));
+    }
+
+    [Fact]
+    public void BoundReadsBeforeAllocating()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            Assert.Throws<InvalidDataException>(() => VaultImage.ReadFile(path));
+            File.WriteAllText(path, "abcd");
+            Assert.Equal("abcd", RestrictedFiles.ReadBoundedText(path, 4));
+            Assert.Throws<IOException>(() => RestrictedFiles.ReadBoundedText(path, 3));
+            using (FileStream file = File.OpenWrite(path))
+            {
+                file.SetLength(2L * 1024 * 1024 * 1024);
+            }
+
+            Assert.Throws<InvalidDataException>(() => VaultImage.ReadFile(path));
+            Assert.Throws<IOException>(() => RestrictedFiles.ReadBoundedText(path, 4096));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task HttpsSwitchRequiresTheCertificateLaunchPath()
+    {
+        using var rpc = new MoneroRpcClient(new Uri("http://127.0.0.1:1/"));
+        foreach (string url in new[] { "https://node.example.org:18089", " HTTPS://node.example.org:18089 " })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rpc.SetDaemonAsync(url, trusted: false));
+        }
+    }
+
+    [Fact]
+    public void ServiceHasNoSingleStepSend() => Assert.Null(typeof(MoneroWalletService).GetMethod("SendAsync"));
+}

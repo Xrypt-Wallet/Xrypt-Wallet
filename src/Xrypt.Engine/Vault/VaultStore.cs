@@ -362,13 +362,13 @@ public sealed class VaultStore
     /// <summary>
     /// Seals the profile that <paramref name="currentPassword"/> opens under <paramref name="newPassword"/>. It works
     /// the same for either slot, so a password change under coercion says nothing about which profile it belongs
-    /// to; a rule that only the real password works here would announce that a real wallet exists. Returns false
-    /// for a wrong current password.
+    /// to. Pass the same persistent limiter used at unlock and handle its verdict, including DestroyDue.
     /// </summary>
     /// <exception cref="ArgumentException">The new password is empty or would also open the other slot; the
     /// message is deliberately neutral.</exception>
-    public bool ChangePassword(PinnedSecret currentPassword, PinnedSecret newPassword)
+    public PasswordCheck ChangePassword(PinnedSecret currentPassword, PinnedSecret newPassword, AttemptLimiter limiter)
     {
+        ArgumentNullException.ThrowIfNull(limiter);
         ArgumentNullException.ThrowIfNull(newPassword);
         if (newPassword.Length == 0)
         {
@@ -376,6 +376,11 @@ public sealed class VaultStore
         }
 
         PinnedSecret.RejectUnstorable(newPassword, nameof(newPassword));
+        return limiter.Check(currentPassword, password => ChangePasswordCore(password, newPassword));
+    }
+
+    private bool ChangePasswordCore(PinnedSecret currentPassword, PinnedSecret newPassword)
+    {
         lock (_sync)
         {
             Opened? match = OpenWithPolicy(currentPassword, out VaultImage candidate);
@@ -519,7 +524,7 @@ public sealed class VaultStore
         byte[] bytes;
         try
         {
-            bytes = File.ReadAllBytes(path);
+            bytes = VaultImage.ReadFile(path);
         }
         catch (IOException ex)
         {

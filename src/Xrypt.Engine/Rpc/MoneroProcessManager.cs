@@ -1088,14 +1088,16 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         for (int i = 0; i < arguments.Count; i++)
         {
             string name = arguments[i];
-            if (!name.StartsWith("--", StringComparison.Ordinal))
+            // The option determines its arity. Never interpret a malformed value as another flag.
+            string value = name switch
             {
-                throw new ArgumentException("A wallet-rpc option was expected.", nameof(arguments));
-            }
-
-            bool hasValue = i + 1 < arguments.Count && !arguments[i + 1].StartsWith("--", StringComparison.Ordinal);
-            string value = hasValue ? arguments[++i] : "1";
-            if (value.AsSpan().IndexOfAny("\r\n#") >= 0)
+                "--untrusted-daemon" or "--daemon-ssl-allow-any-cert" => "1",
+                "--daemon-address" or "--daemon-ssl" or "--daemon-ssl-allowed-fingerprints" or "--proxy"
+                    when i + 1 < arguments.Count => arguments[++i],
+                _ => throw new ArgumentException("Unknown wallet-rpc option or missing value.", nameof(arguments)),
+            };
+            if (string.IsNullOrWhiteSpace(value) || value.AsSpan().TrimStart().StartsWith("--", StringComparison.Ordinal)
+                || value.AsSpan().IndexOfAny("\r\n#") >= 0)
             {
                 throw new ArgumentException("A wallet-rpc option value cannot be written to the config file.", nameof(arguments));
             }

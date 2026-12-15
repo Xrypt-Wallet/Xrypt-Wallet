@@ -440,16 +440,12 @@ internal static class PortOwnerCheck
     /// <summary>
     /// Implements <see cref="IsListenerOwnedBy"/> on Windows from the listener tables, with IPv6 rows mapped by
     /// <see cref="AsIpv4Listener"/> so that dual-stack listeners count. The result is true when the child listens on
-    /// 127.0.0.1:<paramref name="port"/> and no other listener could receive a connection to it. Another process on
-    /// 127.0.0.1 at that port makes it false. Another process on the wildcard 0.0.0.0 does not, as long as the child
-    /// holds the loopback address itself, because a connection goes to the most specific listener and a different
-    /// account may legitimately bind the wildcard alongside it.
+    /// the target port and all listeners capable of receiving the connection belong to it. Refuse a foreign
+    /// wildcard even when the child owns the more specific address. Do not rely on bind precedence.
     /// </summary>
     internal static bool WindowsRowsOwnedBy(IEnumerable<(uint LocalAddr, int Port, uint Pid)> rows, int pid, int port)
     {
-        bool childOnLoopback = false;
-        bool childOnWildcard = false;
-        bool otherOnWildcard = false;
+        bool found = false;
         foreach ((uint address, int rowPort, uint owner) in rows)
         {
             // Only the loopback address and the wildcard (both in the table's network byte order) can receive a
@@ -461,23 +457,12 @@ internal static class PortOwnerCheck
 
             if (owner != (uint)pid)
             {
-                if (address == LoopbackNetworkOrder)
-                {
-                    return false; // another process holds 127.0.0.1 itself, with or without the child
-                }
+                return false;
+            }
 
-                otherOnWildcard = true;
-            }
-            else if (address == LoopbackNetworkOrder)
-            {
-                childOnLoopback = true;
-            }
-            else
-            {
-                childOnWildcard = true;
-            }
+            found = true;
         }
 
-        return childOnLoopback || (childOnWildcard && !otherOnWildcard);
+        return found;
     }
 }

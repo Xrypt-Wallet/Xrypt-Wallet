@@ -3,6 +3,19 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.0.9 (unreleased)
+
+- Vault files created with custom Argon2 settings above 1 GiB of memory or 2 GiB of work per derivation are refused.
+  Xrypt’s default settings are unchanged.
+- New vault and duress passwords must be rated Fair or better. Existing passwords still unlock the vault.
+- The desktop app asks before sending to an integrated address.
+- Engine callers must pass the unlock limiter to `VaultStore.ChangePassword` and handle its `PasswordCheck` result.
+
+- Simplified desktop status labels and prompts. The spendable balance appears in Coins.
+- Updated the address warning to compare four characters at each end.
+- Removed the obsolete engine method `MoneroWalletService.SendAsync`. Validate the address and checksum,
+  call `PrepareSendAsync`, review the payment, then broadcast with `RelaySendAsync`.
+
 ## 1.0.8
 
 Still a beta and unaudited. This release lists the public nodes by how they are authenticated and starts a new

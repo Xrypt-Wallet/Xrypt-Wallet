@@ -420,7 +420,9 @@ public sealed partial class WalletViewModel
             {
                 try
                 {
-                    await (SetDaemonForCheck?.Invoke(address) ?? _wallet.SetDaemonAsync(address, _cts.Token));
+                    await (SetDaemonForCheck?.Invoke(address) ?? (uncheckedTarget && pin is null
+                        ? _wallet.SetDaemonWithoutCertificateCheckAsync(address, _cts.Token)
+                        : _wallet.SetDaemonAsync(address, _cts.Token)));
                 }
                 catch (Exception ex)
                 {

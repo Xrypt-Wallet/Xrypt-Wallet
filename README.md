@@ -129,7 +129,7 @@ wallet. While it is on:
 | Screen capture | Screenshots, recordings, Windows Recall and screen sharing show nothing where Xrypt is (`WDA_EXCLUDEFROMCAPTURE`, the protection VeraCrypt uses). |
 | Input | Only key presses and clicks that Windows reports as coming from a device (keyboard, mouse, touchscreen or pen) act. Input injected with `SendInput`, and faked window messages, the way hidden-VNC malware drives a window, are dropped. |
 | Accessibility | The window answers no UI Automation or MSAA requests, so other programs can neither read its text (an address, a balance, a seed being shown) nor press its buttons that way. |
-| Memory | Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
+| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
 | Hidden desktops | Xrypt refuses to start on a desktop other than the one you see, since hidden-VNC malware runs its programs on a desktop of its own. |
 
 A green border around the window shows that it is on. Turning it on asks for one click within 20 seconds and
@@ -189,9 +189,9 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Browser link | A Chrome and Firefox extension that pays `monero:` links and addresses from web pages and gets fresh receive addresses through the program. It holds no key, seed or balance, stores nothing, and every payment is confirmed in Xrypt. |
 | Windows installers | A per-user setup program or `.msi` (no administrator rights) with a Start menu entry and an uninstaller. Neither touches the vault in `%APPDATA%`. The zip works as well. |
 | Price rates | Optional, off by default. The balance in USD, CAD, EUR or GBP beside XMR, from a chosen service (CoinGecko, Coinpaprika or Kraken), asked through the Tor or SOCKS route about every 5 minutes while a wallet is open. |
-| Check for updates | A button in Settings, under About, that asks GitHub once which release of this repository is the latest and says whether yours is it. Nothing checks on its own, and nothing is downloaded. |
+| Check for updates | Settings can ask GitHub for the latest version. A false reply could hide an update or announce a nonexistent release. This check installs nothing. Nothing checks on its own, and nothing is downloaded. |
 | Themes | Settings, Appearance offers the dark theme (the default), a light theme, a Monero theme in black and orange, Dreamland in twilight purple and blue, Regal in white and gold, Sinister in black and gold, or the system's choice of dark or light. It is the same for every password. |
-| No custom cryptography | All key derivation, signing, proofs and address logic is done by the official `monero-wallet-rpc`. |
+| Cryptography | Monero wallet key derivation, signing and proofs use `monero-wallet-rpc`. Xrypt checks addresses with a local Keccak-256 implementation. The vault uses .NET AES-GCM and Konscious Argon2id. |
 
 ## Getting started
 

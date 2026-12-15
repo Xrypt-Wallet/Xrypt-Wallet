@@ -146,6 +146,7 @@ public class Argon2ParameterTests
     /// <summary>The separate bounds alone would admit 4 GiB by 64 passes, and an unlock derives up to four keys, so memory
     /// multiplied by passes is capped at 8 GiB, eight times the default.</summary>
     [Theory]
+    [InlineData(1_048_577, 2, 1)]
     [InlineData(4_194_304, 64, 1)]
     [InlineData(4_194_304, 3, 4)]
     [InlineData(2_097_153, 4, 4)]
@@ -156,11 +157,20 @@ public class Argon2ParameterTests
     [Theory]
     [InlineData(262_144, 4, 4)]    // the setting the app writes
     [InlineData(19_456, 2, 1)]     // the smallest accepted
-    [InlineData(4_194_304, 2, 1)]  // 8 GiB of passes, the maximum
+    [InlineData(1_048_576, 8, 1)]  // independent derivation, not a full vault unlock
     [InlineData(262_144, 32, 4)]
     [InlineData(19_456, 64, 64)]
     public void WorkWithinBoundPassesValidation(int mem, int it, int par) =>
         new VaultCipher.Argon2Parameters(mem, it, par).Validate();
+
+    [Fact]
+    public void UnlockLimitIncludesEverySlotAndBothPasswordForms()
+    {
+        VaultImage.ValidateUnlockWork(VaultCipher.Argon2Parameters.Default);
+        VaultImage.ValidateUnlockWork(new(1_048_576, 2, 4));
+        Assert.Throws<ArgumentOutOfRangeException>(() => VaultImage.ValidateUnlockWork(new(1_048_576, 3, 4)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => VaultImage.ValidateUnlockWork(new(262_145, 8, 4)));
+    }
 
     [Fact]
     public void HeaderDemandingHugeWorkOrWithAWrongCheckIsRejected()

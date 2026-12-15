@@ -45,13 +45,14 @@ public class NodeTrustTests
     private const uint Loopback = 0x0100007F;
 
     [Fact]
-    public void WindowsIgnoresForeignWildcardBesideChild()
+    public void WindowsRejectsForeignWildcardBesideChild()
     {
         const int Port = 41234;
         const int Child = 4321;
 
-        // Another account's 0.0.0.0 listener cannot receive a connection to 127.0.0.1 while the child holds that address.
-        Assert.True(PortOwnerCheck.WindowsRowsOwnedBy([(Loopback, Port, Child), (0u, Port, 999)], Child, Port));
+        Assert.False(PortOwnerCheck.WindowsRowsOwnedBy([(Loopback, Port, Child), (0u, Port, 999)], Child, Port));
+        Assert.False(PortOwnerCheck.WindowsRowsOwnedBy([(0u, Port, 999), (Loopback, Port, Child)], Child, Port));
+        Assert.True(PortOwnerCheck.WindowsRowsOwnedBy([(Loopback, Port, Child), (0u, Port, Child)], Child, Port));
         Assert.True(PortOwnerCheck.WindowsRowsOwnedBy([(Loopback, Port, Child), (0u, Port + 1, 999)], Child, Port));
 
         // Any other process on 127.0.0.1 itself, or a wildcard listener while the child is not on loopback, still fails.

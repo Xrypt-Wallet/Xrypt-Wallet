@@ -273,7 +273,7 @@ public sealed class AppSettings
         {
             try
             {
-                text = File.ReadAllText(path);
+                text = RestrictedFiles.ReadBoundedText(path, 4 * 1024 * 1024);
                 break;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -498,7 +498,7 @@ public sealed class AppSettings
         {
             if (File.Exists(bad))
             {
-                return File.ReadAllText(bad) == text;
+                return RestrictedFiles.ReadBoundedText(bad, 4 * 1024 * 1024) == text;
             }
 
             File.Copy(path, bad);
@@ -534,7 +534,7 @@ public sealed class AppSettings
         {
             try
             {
-                return File.ReadAllText(path);
+                return RestrictedFiles.ReadBoundedText(path, 4 * 1024 * 1024);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

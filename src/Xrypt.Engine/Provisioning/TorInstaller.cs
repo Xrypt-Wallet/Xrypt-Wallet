@@ -350,7 +350,7 @@ public sealed class TorInstaller
 
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(manifest));
+            using JsonDocument doc = JsonDocument.Parse(RestrictedFiles.ReadBoundedText(manifest, 1024 * 1024));
             string? recordedTor = doc.RootElement.TryGetProperty("torSha256", out JsonElement torEl) ? torEl.GetString() : null;
             if (recordedTor is null || !string.Equals(recordedTor, Convert.ToHexString(HashFile(binaryPath)), StringComparison.OrdinalIgnoreCase))
             {
@@ -531,7 +531,7 @@ public sealed class TorInstaller
     {
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(versionDir, ManifestName)));
+            using JsonDocument doc = JsonDocument.Parse(RestrictedFiles.ReadBoundedText(System.IO.Path.Combine(versionDir, ManifestName), 1024 * 1024));
             return doc.RootElement.ValueKind == JsonValueKind.Object
                    && doc.RootElement.TryGetProperty("transports", out JsonElement transports) && transports.ValueKind == JsonValueKind.Object
                    && transports.TryGetProperty(name, out JsonElement hash) && hash.ValueKind == JsonValueKind.String

@@ -89,6 +89,10 @@ public sealed class MoneroRpcClient : IDisposable
             SensitiveJson.WriteRpcString(writer, value.Span, earlierSurrogateForm: true);
     }
 
+    // Reject null in non-nullable result properties before it replaces an initialized collection.
+    // Optional fields still accept null. CallAsync maps JsonException to an RPC error.
+    internal static JsonSerializerOptions ResponseJson { get; } = new() { RespectNullableAnnotations = true };
+
     private sealed class RpcResponse<T>
     {
         [JsonPropertyName("result")] public T? Result { get; set; }
@@ -196,7 +200,7 @@ public sealed class MoneroRpcClient : IDisposable
         RpcResponse<T>? body;
         try
         {
-            body = JsonSerializer.Deserialize<RpcResponse<T>>(raw);
+            body = JsonSerializer.Deserialize<RpcResponse<T>>(raw, ResponseJson);
         }
         catch (System.Text.Json.JsonException)
         {
@@ -328,19 +332,31 @@ public sealed class MoneroRpcClient : IDisposable
 
     /// <summary>Moves the open wallet to another node without closing it. <paramref name="trusted"/> allows commands
     /// that tell the node more than it would otherwise learn (rescan_spent sends every key image).</summary>
-    // An https:// node gets ssl_support "enabled" with ssl_allow_any_cert, matching the launch flags (see
-    // MoneroProcessManager.DaemonSslMode). An http:// node gets "autodetect" with ssl_allow_any_cert false, including
-    // behind a proxy: the launch flag --daemon-ssl-allow-any-cert under --proxy only satisfies wallet2's make_basic
-    // check, wallet-rpc accepts this set_daemon under --proxy and reopens the wallet afterwards, and with autodetect an
-    // unverified certificate is only logged. Only "enabled" combined with false is refused (-38).
     public Task SetDaemonAsync(string address, bool trusted, CancellationToken ct = default) =>
-        CallAsync<JsonElement>("set_daemon", new
+        SetDaemonCoreAsync(address, trusted, explicitlyUnchecked: false, ct);
+
+    internal Task SetDaemonCoreAsync(string address, bool trusted, bool explicitlyUnchecked, CancellationToken ct)
+    {
+        if (!DaemonAddress.IsValid(address))
+        {
+            throw new ArgumentException("Daemon address must be a valid http(s) URL.", nameof(address));
+        }
+
+        address = address.Trim();
+        // The live RPC call cannot apply the launcher's certificate policy. Never infer an opt-out from a URL.
+        if (NodeTrust.ReadsFirst(address) && !explicitlyUnchecked)
+        {
+            throw new InvalidOperationException("Restart the wallet to check this node’s certificate.");
+        }
+
+        return CallAsync<JsonElement>("set_daemon", new
         {
             address,
             trusted,
             ssl_support = MoneroProcessManager.DaemonSslMode(address),
             ssl_allow_any_cert = MoneroProcessManager.DaemonSslAllowAnyCert(address),
         }, ct);
+    }
 
     /// <summary>Returns the unspent outputs ("coins") of an account with their key images and frozen flags. A
     /// view-only wallet returns empty key images, because computing one requires the spend key.</summary>

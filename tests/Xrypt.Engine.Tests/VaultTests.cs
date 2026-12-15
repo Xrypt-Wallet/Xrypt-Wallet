@@ -60,6 +60,23 @@ public class VaultStoreTests : IDisposable
     private static PinnedSecret Pw(string s) => PinnedSecret.FromPassword(s.ToCharArray());
 
     [Fact]
+    public void PasswordChangesShareTheUnlockBudgetAndOldPasswordsStillOpen()
+    {
+        using var old = Pw("x");
+        using var next = Pw("new-vault-password");
+        using var wrong = Pw("different");
+        var guard = new AttemptLimiter(_path + ".attempts.json");
+        VaultStore.Create(_path, old, new WalletCredentials { Mnemonic = "sample" }, argon: FastArgon);
+        VaultStore store = VaultStore.Load(_path);
+        Assert.True(store.CheckPassword(old));
+        Assert.Equal(CheckVerdict.Wrong, store.ChangePassword(wrong, next, guard).Verdict);
+        Assert.Equal(1, guard.Failures);
+        Assert.Equal(CheckVerdict.Wrong, guard.Check(wrong, store.CheckPassword).Verdict);
+        Assert.Equal(2, guard.Failures);
+        Assert.Equal(2, new AttemptLimiter(_path + ".attempts.json").Failures);
+    }
+
+    [Fact]
     public void MainPasswordOpensRealProfile()
     {
         var main = new WalletCredentials { Mnemonic = "seed words real" };
@@ -155,13 +172,13 @@ public class VaultStoreTests : IDisposable
         using (var dp = Pw("duress-x"))
         using (var np = Pw("new-duress"))
         {
-            Assert.True(VaultStore.Load(_path).ChangePassword(dp, np));
+            Assert.True(VaultStore.Load(_path).ChangePassword(dp, np, new AttemptLimiter(_path + ".attempts.json")).IsRight);
         }
 
         using (var mp = Pw("old-main"))
         using (var np = Pw("new-main"))
         {
-            Assert.True(VaultStore.Load(_path).ChangePassword(mp, np));
+            Assert.True(VaultStore.Load(_path).ChangePassword(mp, np, new AttemptLimiter(_path + ".attempts.json")).IsRight);
         }
 
         using (var oldDuress = Pw("duress-x"))
@@ -188,7 +205,7 @@ public class VaultStoreTests : IDisposable
 
         using var bad = Pw("not-the-password");
         using var np = Pw("whatever-new");
-        Assert.False(VaultStore.Load(_path).ChangePassword(bad, np));
+        Assert.False(VaultStore.Load(_path).ChangePassword(bad, np, new AttemptLimiter(_path + ".attempts.json")).IsRight);
     }
 
     [Fact]
@@ -275,6 +292,7 @@ public class VaultStoreTests : IDisposable
     {
         if (File.Exists(_path))
         {
+            File.Delete(_path + ".attempts.json");
             File.Delete(_path);
         }
     }

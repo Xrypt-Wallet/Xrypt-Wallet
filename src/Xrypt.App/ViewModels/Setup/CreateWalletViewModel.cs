@@ -885,8 +885,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
         if (PasswordStrength.Evaluate(MainPassword.Span).level < PasswordStrength.MinimumAccepted)
         {
-            Error = "That password is easy to guess (a common word, a sequence or a repeated pattern). " +
-                    "Whoever copies the vault file can guess passwords offline: pick a longer or less predictable one.";
+            Error = "Choose a longer password rated Fair or better.";
             return;
         }
 
@@ -972,8 +971,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
             if (PasswordStrength.Evaluate(DuressPassword.Span).level < PasswordStrength.MinimumAccepted)
             {
-                Error = "The duress password is easy to guess. It should look like an ordinary password: " +
-                        "an easy one lets whoever has the vault file open the decoy.";
+                Error = "Choose a longer duress password rated Fair or better.";
                 return;
             }
 

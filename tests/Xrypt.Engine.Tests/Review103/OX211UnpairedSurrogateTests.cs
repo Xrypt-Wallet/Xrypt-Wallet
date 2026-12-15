@@ -64,7 +64,7 @@ public class OX211UnpairedSurrogateTests : IDisposable
         Assert.False(File.Exists(VaultPath));
 
         VaultStore.Create(VaultPath, main, Wallet("real seed words"), argon: FastArgon);
-        Assert.Throws<ArgumentException>(() => VaultStore.Load(VaultPath).ChangePassword(main, lone));
+        Assert.Throws<ArgumentException>(() => VaultStore.Load(VaultPath).ChangePassword(main, lone, new AttemptLimiter(VaultPath + ".attempts.json")));
         using OpenVault session = VaultStore.Load(VaultPath).OpenSession(main)!;
         Assert.Throws<ArgumentException>(() => session.ChangePassword(main, lone));
     }
@@ -84,6 +84,6 @@ public class OX211UnpairedSurrogateTests : IDisposable
         // Its owner can move to a password without one.
         using PinnedSecret next = Pw("main-password-456");
         using PinnedSecret current = Pw(Lone);
-        Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next));
+        Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next, new AttemptLimiter(VaultPath + ".attempts.json")).IsRight);
     }
 }

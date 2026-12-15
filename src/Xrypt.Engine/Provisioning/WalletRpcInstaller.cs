@@ -461,7 +461,7 @@ public sealed class WalletRpcInstaller
 
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(manifest));
+            using JsonDocument doc = JsonDocument.Parse(RestrictedFiles.ReadBoundedText(manifest, 1024 * 1024));
             string? recorded = doc.RootElement.TryGetProperty("binarySha256", out JsonElement e) ? e.GetString() : null;
             if (recorded is null
                 || !string.Equals(recorded, Convert.ToHexString(HashFile(binaryPath)), StringComparison.OrdinalIgnoreCase))

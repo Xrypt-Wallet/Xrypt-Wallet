@@ -73,7 +73,7 @@ public class VaultSafeguardTests : IDisposable
         var mgr = VaultStore.Load(_path);
         using var cur = Pw("main-password-123");
         using var collides = Pw("duress-password-456");
-        Assert.Throws<ArgumentException>(() => mgr.ChangePassword(cur, collides));
+        Assert.Throws<ArgumentException>(() => mgr.ChangePassword(cur, collides, new AttemptLimiter(_path + ".attempts.json")));
 
         // The vault is unchanged, and both original passwords still open it.
         var mgr2 = VaultStore.Load(_path);
@@ -99,7 +99,7 @@ public class VaultSafeguardTests : IDisposable
         using (var cur = Pw("main-password-123"))
         using (var next = Pw("brand-new-password-789"))
         {
-            Assert.True(mgr.ChangePassword(cur, next));
+            Assert.True(mgr.ChangePassword(cur, next, new AttemptLimiter(_path + ".attempts.json")).IsRight);
         }
 
         var mgr2 = VaultStore.Load(_path);
@@ -173,6 +173,7 @@ public class VaultSafeguardTests : IDisposable
         {
             if (File.Exists(_path))
             {
+                File.Delete(_path + ".attempts.json");
                 File.Delete(_path);
             }
         }

@@ -219,3 +219,8 @@ not necessarily at the commit that was built.
 
 Before releasing, let CI finish on the commit being released (the workflow refuses otherwise) and check that
 `CHANGELOG.md` has a section for the version.
+
+## Browser extension identity
+
+Ship the Chrome Web Store ID only after verifying the published listing. If someone else claims
+`bridge@xrypt.invalid` on Firefox Add-ons, block the extension release until ownership is resolved.

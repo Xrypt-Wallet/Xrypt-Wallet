@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Xrypt.Engine.Files;
 
 namespace Xrypt.Engine.Rpc;
 
@@ -278,7 +279,7 @@ internal static class SessionSweeper
         long startTicks, appStart;
         try
         {
-            string[] parts = File.ReadAllText(Path.Combine(dir, PidFileName)).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string[] parts = RestrictedFiles.ReadBoundedText(Path.Combine(dir, PidFileName), 4096).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             appPid = ParsePid(parts, "app=");
             childPid = ParsePid(parts, "child=");
             startTicks = ParseNumber(parts, "start=");

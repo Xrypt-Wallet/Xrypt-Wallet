@@ -72,7 +72,7 @@ public class C5FolderFlushTests : IDisposable
         {
             using PinnedSecret duress = PendingDuressWork.Pw(PendingDuressWork.Duress);
             using PinnedSecret next = PendingDuressWork.Pw("another-duress-789");
-            Assert.True(VaultStore.Load(VaultPath).ChangePassword(duress, next));
+            Assert.True(VaultStore.Load(VaultPath).ChangePassword(duress, next, new AttemptLimiter(VaultPath + ".attempts.json")).IsRight);
         }
         finally
         {

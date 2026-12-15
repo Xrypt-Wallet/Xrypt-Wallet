@@ -798,7 +798,7 @@ public sealed class AttemptLimiter
             {
                 if (new FileInfo(path).Length <= MaxStateBytes)
                 {
-                    text = File.ReadAllText(path, Encoding.UTF8);
+                    text = RestrictedFiles.ReadBoundedText(path, MaxStateBytes);
                 }
 
                 break;

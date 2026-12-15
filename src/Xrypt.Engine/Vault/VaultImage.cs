@@ -48,6 +48,33 @@ public sealed class VaultImage
     /// <summary>The size of a vault file.</summary>
     public const int FileBytes = HeaderBytes + (SlotCount * SlotBytes);
 
+    /// <summary>Bounds the read before allocating. Call Deserialize to validate the contents before use.</summary>
+    public static byte[] ReadFile(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        if (file.Length != FileBytes)
+        {
+            throw new InvalidDataException("The vault file is damaged. Its size is incorrect.");
+        }
+
+        byte[] image = new byte[FileBytes];
+        try
+        {
+            file.ReadExactly(image);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("The vault file is damaged. It ended unexpectedly.", ex);
+        }
+
+        if (file.ReadByte() != -1)
+        {
+            throw new InvalidDataException("The vault file changed while it was being read.");
+        }
+
+        return image;
+    }
+
     private const byte Version = 1;
     private const int HeaderBytes = 4 + 1 + 1 + 2 + 4 + 4 + 4;
     private const int EncBlobBytes = VaultCipher.NonceSizeBytes + VaultCipher.TagSizeBytes + PaddedPlaintextBytes;
@@ -64,11 +91,25 @@ public sealed class VaultImage
 
     private VaultImage(VaultCipher.Argon2Parameters argon, byte[][] slots)
     {
+        ValidateUnlockWork(argon);
         Argon = argon;
         _slots = slots;
     }
 
     public VaultCipher.Argon2Parameters Argon { get; }
+
+    // All slots share parameters, but each salt needs its own key. Reserve the worst case at load time,
+    // so changing the Unicode spelling cannot change whether an otherwise valid file is accepted.
+    internal static void ValidateUnlockWork(VaultCipher.Argon2Parameters parameters)
+    {
+        parameters.Validate();
+        const int PasswordForms = 2;
+        long work = (long)parameters.MemoryKib * parameters.Iterations * SlotCount * PasswordForms;
+        if (work > VaultCipher.Argon2Parameters.MaxWorkKib)
+        {
+            throw new ArgumentOutOfRangeException(nameof(parameters), "The total Argon2 work for this vault exceeds the unlock limit.");
+        }
+    }
 
     /// <summary>Creates a new vault in which every slot is random filler.</summary>
     public static VaultImage CreateEmpty(VaultCipher.Argon2Parameters argon)
@@ -319,7 +360,7 @@ public sealed class VaultImage
         {
             // Out-of-range KDF settings from a damaged or hostile file are rejected before they can force a huge
             // allocation at unlock.
-            argon.Validate();
+            ValidateUnlockWork(argon);
         }
         catch (ArgumentOutOfRangeException ex)
         {

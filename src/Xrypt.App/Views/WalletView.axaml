@@ -726,6 +726,16 @@
                         </Grid>
                     </Border>
 
+                    <Border Classes="callout warning" IsVisible="{Binding IntegratedWarningPending}"
+                            AutomationProperties.AutomationId="SendConfirm.Integrated">
+                        <StackPanel Spacing="8">
+                            <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
+                                       Text="An integrated address includes a payment ID. Ask the recipient for a subaddress if possible."/>
+                            <Button HorizontalAlignment="Left" Content="Use integrated address" Command="{Binding AcknowledgeIntegratedCommand}"
+                                    AutomationProperties.AutomationId="SendConfirm.AcceptIntegrated"/>
+                        </StackPanel>
+                    </Border>
+
                     <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="SendConfirm.Irreversible">
                         <Grid ColumnDefinitions="Auto,*">
                             <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}"
@@ -744,7 +754,7 @@
                                 MinHeight="42" AutomationProperties.AutomationId="SendConfirm.Send" AutomationProperties.Name="{Binding ConfirmSendName}"
                                 AutomationProperties.HelpText="Click Send now or use your screen reader’s activate command."
                                 Command="{Binding ConfirmSendCommand}"
-                                IsEnabled="{Binding !ConfirmHeld}" Focusable="False" IsTabStop="False">
+                                IsEnabled="{Binding CanSendReviewedPayment}" Focusable="False" IsTabStop="False">
                             <TextBlock Text="Send now"/>
                         </Button>
                     </Grid>

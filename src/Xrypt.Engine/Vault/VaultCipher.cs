@@ -30,13 +30,12 @@ public static class VaultCipher
 
         // Upper bounds keep a damaged or hostile vault header from demanding a multi-terabyte allocation or an
         // unbounded amount of CPU time at unlock.
-        private const int MaxMemoryKib = 4 * 1024 * 1024; // 4 GiB
+        private const int MaxMemoryKib = 1024 * 1024; // 1 GiB, also the encrypted seed backup limit
         private const int MaxIterations = 64;
         private const int MaxParallelism = 64;
 
-        /// <summary>The largest total work (memory times passes, in KiB) a single derivation may require: eight
-        /// times the default of 256 MiB by 4, the only setting the app writes. The separate bounds alone would
-        /// still admit 4 GiB by 64 passes from a restored file, and an unlock can derive up to four keys.</summary>
+        /// <summary>Ceiling for one independent derivation. VaultImage separately reserves enough work for both
+        /// password forms and both independently salted slots before it allows an unlock.</summary>
         internal const long MaxWorkKib = 8L * 1024 * 1024; // 8 GiB of passes
 
         public void Validate()

@@ -16,6 +16,28 @@ namespace Xrypt.Engine.Files;
 /// </summary>
 public static class RestrictedFiles
 {
+    /// <summary>Reads a small local document from one handle. Check size before allocation and refuse a growing file.</summary>
+    public static string ReadBoundedText(string path, int maxBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        using FileStream input = File.OpenRead(path);
+        long size = input.Length;
+        if (size > maxBytes)
+        {
+            throw new IOException("The file exceeds the size limit.");
+        }
+
+        byte[] bytes = new byte[(int)size];
+        input.ReadExactly(bytes);
+        if (input.ReadByte() != -1)
+        {
+            throw new IOException("The file changed while it was being read.");
+        }
+
+        using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
+        return reader.ReadToEnd();
+    }
+
     public const UnixFileMode OwnerFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     public const UnixFileMode OwnerDirectory = OwnerFile | UnixFileMode.UserExecute;
 

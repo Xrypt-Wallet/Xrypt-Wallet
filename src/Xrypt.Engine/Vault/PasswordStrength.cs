@@ -6,13 +6,13 @@ public enum StrengthLevel { Empty, VeryWeak, Weak, Fair, Strong, VeryStrong }
 /// Estimates password entropy conservatively. It has no full dictionary model like zxcvbn, but on top of the
 /// character-pool estimate it discounts the patterns people actually choose: repeats ("aaaa"), sequences
 /// ("1234", "abcd", "dcba"), keyboard runs ("qwerty", "asdf") and a short list of very common passwords. Because
-/// the vault file can be attacked offline, the app rejects <see cref="StrengthLevel.VeryWeak"/> and shows the
-/// estimate for every other level.
+/// the vault file can be attacked offline, new passwords must reach <see cref="StrengthLevel.Fair"/>.
+/// This estimate is never applied when unlocking an existing vault.
 /// </summary>
 public static class PasswordStrength
 {
     /// <summary>The weakest level the app allows for a vault password.</summary>
-    public const StrengthLevel MinimumAccepted = StrengthLevel.Weak;
+    public const StrengthLevel MinimumAccepted = StrengthLevel.Fair;
 
     private static readonly string[] KeyboardRows = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
 

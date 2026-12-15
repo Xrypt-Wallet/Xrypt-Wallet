@@ -282,7 +282,7 @@ public class ScanCacheTests : IDisposable
         using (var current = Pw(Main))
         using (var next = Pw("unlock-screen-password-1"))
         {
-            Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next)); // with no session open
+            Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next, new AttemptLimiter(VaultPath + ".attempts.json")).IsRight); // with no session open
         }
 
         using (OpenVault s = Open("unlock-screen-password-1"))
@@ -304,7 +304,7 @@ public class ScanCacheTests : IDisposable
         using (var current = Pw(Main))
         using (var next = Pw("unlock-screen-password-2"))
         {
-            Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next));
+            Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next, new AttemptLimiter(VaultPath + ".attempts.json")).IsRight);
         }
 
         Assert.False(File.Exists(CachePath));
@@ -330,7 +330,7 @@ public class ScanCacheTests : IDisposable
         using (var current = Pw(Duress))
         using (var next = Pw("unlock-screen-password-3"))
         {
-            Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next)); // triggers the wipe
+            Assert.True(VaultStore.Load(VaultPath).ChangePassword(current, next, new AttemptLimiter(VaultPath + ".attempts.json")).IsRight); // triggers the wipe
         }
 
         byte[] after = File.ReadAllBytes(CachePath);

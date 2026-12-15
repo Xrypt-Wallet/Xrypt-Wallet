@@ -115,7 +115,7 @@ public class DeniabilityTests : IDisposable
         using (var dp = Pw("duress-password-456"))
         using (var np = Pw("coercer-chosen-pw"))
         {
-            Assert.True(VaultStore.Load(_path).ChangePassword(dp, np));
+            Assert.True(VaultStore.Load(_path).ChangePassword(dp, np, new AttemptLimiter(_path + ".attempts.json")).IsRight);
         }
 
         using (var mp = Pw("main-password-123"))
@@ -332,7 +332,7 @@ public class DeniabilityTests : IDisposable
         {
             using var dp = Pw("duress-password-456");
             using var np = Pw("coercer-chosen-pw");
-            Exception writeFailed = Assert.ThrowsAny<Exception>(() => mgr.ChangePassword(dp, np));
+            Exception writeFailed = Assert.ThrowsAny<Exception>(() => mgr.ChangePassword(dp, np, new AttemptLimiter(_path + ".attempts.json")));
             Assert.True(writeFailed is IOException or UnauthorizedAccessException, writeFailed.GetType().Name);
             Assert.Null(mgr.Unlock(np)); // the copy in memory was not switched to the new password
         }

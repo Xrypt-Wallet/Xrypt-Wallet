@@ -69,8 +69,10 @@ public sealed class AddressSafetyTests
     public void IsLookalikeWhenBothEndsMatch()
     {
         string known = Address('4', 8);
-        Assert.True(MoneroAddress.IsLookalike(Lookalike(known, MoneroAddress.LookalikeEnds), known));
+        Assert.True(MoneroAddress.IsLookalike(Lookalike(known, 4), known));
         Assert.True(MoneroAddress.IsLookalike(Lookalike(known, 8), known));
+        string onlyThree = known[..3] + (known[3] == 'z' ? 'y' : 'z') + known[4..^4] + (known[^4] == 'A' ? 'B' : 'A') + known[^3..];
+        Assert.False(MoneroAddress.IsLookalike(onlyThree, known));
 
         Assert.False(MoneroAddress.IsLookalike(known, known));                // the address itself
         Assert.False(MoneroAddress.IsLookalike(" " + known + " ", known));

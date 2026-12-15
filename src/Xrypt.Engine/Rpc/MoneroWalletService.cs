@@ -571,7 +571,15 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// account stays trusted and every other node is untrusted, including a local port held by another account. The
     /// launch applies the same rule: monero-wallet-rpc would trust any loopback node, so its config file says
     /// untrusted-daemon=1 unless the node is the user's own (<see cref="MoneroProcessManager.DaemonConnectionArguments"/>).</summary>
-    public async Task SetDaemonAsync(string daemonAddress, CancellationToken ct = default)
+    public Task SetDaemonAsync(string daemonAddress, CancellationToken ct = default) =>
+        SwitchDaemonAsync(daemonAddress, explicitlyUnchecked: false, ct);
+
+    /// <summary>Switches live only after the user explicitly waived certificate checks for this particular node.
+    /// Use the wallet launch path for a pinned or session-trusted certificate.</summary>
+    public Task SetDaemonWithoutCertificateCheckAsync(string daemonAddress, CancellationToken ct = default) =>
+        SwitchDaemonAsync(daemonAddress, explicitlyUnchecked: true, ct);
+
+    private async Task SwitchDaemonAsync(string daemonAddress, bool explicitlyUnchecked, CancellationToken ct)
     {
         if (!DaemonAddress.IsValid(daemonAddress))
         {
@@ -579,7 +587,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
 
         string address = daemonAddress.Trim();
-        await TrustedRpc.SetDaemonAsync(address, MoneroDiagnostics.IsOwnLocalNode(address), ct).ConfigureAwait(false);
+        await TrustedRpc.SetDaemonCoreAsync(address, MoneroDiagnostics.IsOwnLocalNode(address), explicitlyUnchecked, ct).ConfigureAwait(false);
         _daemon = address;
     }
 
@@ -607,15 +615,6 @@ public sealed class MoneroWalletService : IAsyncDisposable
         {
             return string.Empty; // this kind of wallet does not have that key
         }
-    }
-
-    /// <summary>Builds and broadcasts in one step, with no review and no address check beyond a blank one. The
-    /// program never calls it; it stays for compatibility (S2-15).</summary>
-    [Obsolete("Builds and broadcasts with no review. Use PrepareSendAsync and RelaySendAsync, after MoneroAddress.Problem and ChecksumProblem.")]
-    public async Task<TransferResult> SendAsync(string address, decimal xmr, uint priority, CancellationToken ct = default)
-    {
-        (string destination, ulong atomic, uint level) = ValidateSendArgs(address, xmr, priority);
-        return await TrustedRpc.TransferAsync(destination, atomic, level, ct).ConfigureAwait(false);
     }
 
     /// <summary>

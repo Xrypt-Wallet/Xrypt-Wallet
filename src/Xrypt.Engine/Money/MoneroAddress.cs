@@ -36,7 +36,7 @@ public static class MoneroAddress
 
         if (trimmed.Length != 95 && trimmed.Length != 106)
         {
-            return $"A Monero address is 95 characters (106 for integrated addresses); this one is {trimmed.Length}.";
+            return $"Expected 95 characters or 106 for an integrated address. This address has {trimmed.Length}.";
         }
 
         foreach (char c in trimmed)
@@ -118,12 +118,12 @@ public static class MoneroAddress
     }
 
     /// <summary>The number of characters at each end that <see cref="IsLookalike"/> compares, matching what people check by eye.</summary>
-    public const int LookalikeEnds = 3;
+    public const int LookalikeEnds = 4;
 
     /// <summary>
     /// Returns true for a different address whose first and last characters match those of <paramref name="known"/>.
-    /// Address poisoning relies on such lookalikes of addresses the victim pays regularly. Two unrelated addresses
-    /// share both ends by chance roughly once in a hundred million.
+    /// Address poisoning relies on such lookalikes of addresses the victim pays regularly. Network prefixes constrain the first characters,
+    /// so the eight positions are not eight independent Base58 draws.
     /// </summary>
     public static bool IsLookalike(string? candidate, string? known)
     {

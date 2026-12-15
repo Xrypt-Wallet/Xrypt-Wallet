@@ -731,7 +731,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
         if (PasswordStrength.Evaluate(NewPassword.Span).level < PasswordStrength.MinimumAccepted)
         {
-            ChangePasswordResult = "The new password is easy to guess: pick a longer or less predictable one.";
+            ChangePasswordResult = "Choose a longer password rated Fair or better.";
             return;
         }
 
@@ -781,7 +781,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                     using var cur = PinnedSecret.FromPassword(curChars);
                     using var next = PinnedSecret.FromPassword(nextChars);
                     VaultStore mgr = VaultStore.Load(AppServices.Instance.VaultPath);
-                    return _lockedGuard.Check(cur, c => mgr.ChangePassword(c, next));
+                    return mgr.ChangePassword(cur, next, _lockedGuard);
                 });
             DestroyIfDue(changed);
 
@@ -860,7 +860,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
 
             await _closing; // the last save of a lock belongs in the backup
-            byte[] bytes = File.ReadAllBytes(AppServices.Instance.VaultPath);
+            byte[] bytes = VaultImage.ReadFile(AppServices.Instance.VaultPath);
             VaultImage.Deserialize(bytes); // a damaged vault is never exported as a backup
 
             // Mode 0600 like the vault itself, written whole before it takes the name, and never over the vault.
@@ -927,7 +927,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 return; // canceled, or no picker supplied
             }
 
-            byte[] bytes = File.ReadAllBytes(source);
+            byte[] bytes = VaultImage.ReadFile(source);
             VaultImage.Deserialize(bytes); // validated before the live vault is touched
             await _closing; // the last save of a lock must not land on the restored file
 
