@@ -19,7 +19,7 @@ namespace Xrypt.Engine.Vault;
 /// Layout, with integers in little-endian order:
 /// <code>
 ///   magic     8F A7 5B 63            4 bytes
-///   version   0x01                   1 byte
+///   version   0x02                   1 byte
 ///   slotCount 0x02                   1 byte
 ///   check     CRC-16 of the other 18 header bytes  2 bytes
 ///   argonMem  uint32 (KiB)           4 bytes   (the KDF parameters are public
@@ -28,6 +28,7 @@ namespace Xrypt.Engine.Vault;
 ///   then SlotCount slots of exactly SlotBytes each:
 ///     salt      16 bytes
 ///     encBlob   (nonce 12 | tag 16 | ciphertext PaddedPlaintextBytes)
+///   checksum  first 16 bytes of SHA-256 over all preceding bytes (v2 only)
 /// </code>
 /// Each slot's plaintext is [uint32 realLength][JSON bytes][random padding], padded to
 /// <see cref="PaddedPlaintextBytes"/> so that all slots are the same size.
@@ -46,18 +47,21 @@ public sealed class VaultImage
     public const int MaxPayloadBytes = PaddedPlaintextBytes - 4;
 
     /// <summary>The size of a vault file.</summary>
-    public const int FileBytes = HeaderBytes + (SlotCount * SlotBytes);
+    public const int FileBytes = LegacyFileBytes + ChecksumBytes;
+    internal const int LegacyFileBytes = HeaderBytes + (SlotCount * SlotBytes);
+    private const int ChecksumBytes = 16;
 
     /// <summary>Bounds the read before allocating. Call Deserialize to validate the contents before use.</summary>
     public static byte[] ReadFile(string path)
     {
         using FileStream file = File.OpenRead(path);
-        if (file.Length != FileBytes)
+        long size = file.Length;
+        if (size is not (FileBytes or LegacyFileBytes))
         {
             throw new InvalidDataException("The vault file is damaged. Its size is incorrect.");
         }
 
-        byte[] image = new byte[FileBytes];
+        byte[] image = new byte[(int)size];
         try
         {
             file.ReadExactly(image);
@@ -75,7 +79,9 @@ public sealed class VaultImage
         return image;
     }
 
-    private const byte Version = 1;
+    private const byte LegacyVersion = 1;
+    private const byte Version = 2;
+    private byte _format = Version;
     private const int HeaderBytes = 4 + 1 + 1 + 2 + 4 + 4 + 4;
     private const int EncBlobBytes = VaultCipher.NonceSizeBytes + VaultCipher.TagSizeBytes + PaddedPlaintextBytes;
     private const int SlotBytes = VaultCipher.SaltSizeBytes + EncBlobBytes;
@@ -228,7 +234,7 @@ public sealed class VaultImage
     internal PinnedSecret? OpenSlotWithKey(int slotIndex, PinnedSecret key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        using PinnedSecret? decrypted = VaultCipher.TryDecrypt(key, _slots[slotIndex].AsSpan(VaultCipher.SaltSizeBytes, EncBlobBytes), AssociatedData(slotIndex));
+        using PinnedSecret? decrypted = OpenPayload(slotIndex, key);
         if (decrypted is null)
         {
             return null;
@@ -240,7 +246,7 @@ public sealed class VaultImage
 
     /// <summary>Returns a full copy of this file, slots included, for trying passwords without blocking whoever
     /// guards the original.</summary>
-    internal VaultImage Copy() => new(Argon, _slots.Select(s => (byte[])s.Clone()).ToArray());
+    internal VaultImage Copy() => new(Argon, _slots.Select(s => (byte[])s.Clone()).ToArray()) { _format = _format };
 
     /// <summary>Zeroes every slot of a copy that is no longer needed.</summary>
     internal void Clear()
@@ -296,10 +302,10 @@ public sealed class VaultImage
 
     public byte[] Serialize()
     {
-        byte[] buf = new byte[FileBytes];
+        byte[] buf = new byte[_format == Version ? FileBytes : LegacyFileBytes];
         int o = 0;
         Magic.CopyTo(buf, o); o += 4;
-        buf[o++] = Version;
+        buf[o++] = _format;
         buf[o++] = SlotCount;
         o += 2; // the header check goes here once the rest of the header is written
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(o), (uint)Argon.MemoryKib); o += 4;
@@ -310,6 +316,11 @@ public sealed class VaultImage
         {
             _slots[i].CopyTo(buf, o);
             o += SlotBytes;
+        }
+
+        if (_format == Version)
+        {
+            SHA256.HashData(buf.AsSpan(0, o)).AsSpan(0, ChecksumBytes).CopyTo(buf.AsSpan(o));
         }
 
         return buf;
@@ -325,16 +336,23 @@ public sealed class VaultImage
         }
 
         byte version = buf[4];
-        if (version != Version)
+        if (version is not (LegacyVersion or Version))
         {
             throw new InvalidDataException(version > Version
                 ? "This vault comes from a newer version of Xrypt. Update the app to open it."
                 : $"The vault format {version} is not supported.");
         }
 
-        if (buf.Length != FileBytes)
+        if (buf.Length != (version == Version ? FileBytes : LegacyFileBytes))
         {
-            throw new InvalidDataException("The vault file does not have the expected size.");
+            throw new InvalidDataException("The vault file is damaged. Its size is incorrect.");
+        }
+
+        // This is an accidental-damage check. Anyone able to edit the file can recompute it.
+        if (version == Version && !SHA256.HashData(buf.AsSpan(0, LegacyFileBytes)).AsSpan(0, ChecksumBytes)
+                .SequenceEqual(buf.AsSpan(LegacyFileBytes)))
+        {
+            throw new InvalidDataException("The vault file is damaged. The checksum does not match.");
         }
 
         if (buf[5] != SlotCount)
@@ -342,9 +360,7 @@ public sealed class VaultImage
             throw new InvalidDataException("The vault header gives an unexpected slot count.");
         }
 
-        // The Argon2 settings are not covered by the slots' tags, so a bit that changed on the disk would make the
-        // right password fail as if it were wrong. The check catches that here, before any password is tried and
-        // before an attempt is counted (the unlock loads the file first), so the file is reported as damaged.
+        // Keep checking the original header CRC, including when loading a legacy file.
         if (BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(6)) != HeaderCheck(buf))
         {
             throw new InvalidDataException("The vault header is damaged (its check value does not match). Restore the vault from a backup.");
@@ -374,11 +390,39 @@ public sealed class VaultImage
             o += SlotBytes;
         }
 
-        return new VaultImage(argon, slots);
+        return new VaultImage(argon, slots) { _format = version };
     }
 
-    /// <summary>Binds a slot's ciphertext to the file format and its position, so that slots cannot be swapped.</summary>
-    private static byte[] AssociatedData(int slotIndex) => [SlotDataPrefix[0], SlotDataPrefix[1], Version, (byte)slotIndex];
+    private byte[] AssociatedData(int slotIndex, ReadOnlySpan<byte> salt)
+    {
+        byte[] data = new byte[4 + VaultCipher.SaltSizeBytes + 12];
+        SlotDataPrefix.CopyTo(data, 0);
+        data[2] = Version;
+        data[3] = (byte)slotIndex;
+        salt.CopyTo(data.AsSpan(4, VaultCipher.SaltSizeBytes));
+        Span<byte> parameters = data.AsSpan(4 + VaultCipher.SaltSizeBytes);
+        BinaryPrimitives.WriteInt32LittleEndian(parameters, Argon.MemoryKib);
+        BinaryPrimitives.WriteInt32LittleEndian(parameters[4..], Argon.Iterations);
+        BinaryPrimitives.WriteInt32LittleEndian(parameters[8..], Argon.Parallelism);
+        return data;
+    }
+
+    // On migration we know only the key for the open slot. Keep its sibling opaque, with no flag
+    // revealing whether it is used. A legacy slot upgrades on its own next successful re-seal.
+    private PinnedSecret? OpenPayload(int slotIndex, PinnedSecret key)
+    {
+        ReadOnlySpan<byte> blob = _slots[slotIndex].AsSpan(VaultCipher.SaltSizeBytes, EncBlobBytes);
+        if (_format == Version)
+        {
+            PinnedSecret? result = VaultCipher.TryDecrypt(key, blob, AssociatedData(slotIndex, SlotSalt(slotIndex)));
+            if (result is not null)
+            {
+                return result;
+            }
+        }
+
+        return VaultCipher.TryDecrypt(key, blob, [SlotDataPrefix[0], SlotDataPrefix[1], LegacyVersion, (byte)slotIndex]);
+    }
 
     private static void EnsureFits(ReadOnlySpan<byte> plaintext)
     {
@@ -388,7 +432,7 @@ public sealed class VaultImage
         }
     }
 
-    private static byte[] Seal(PinnedSecret key, byte[] salt, int slotIndex, ReadOnlySpan<byte> plaintext)
+    private byte[] Seal(PinnedSecret key, byte[] salt, int slotIndex, ReadOnlySpan<byte> plaintext)
     {
         // The padded plaintext ([len][data][random pad]) is pinned because it holds the profile's secrets until
         // it is zeroed below, and a moved copy would escape that.
@@ -398,11 +442,12 @@ public sealed class VaultImage
         {
             BinaryPrimitives.WriteUInt32LittleEndian(padded, (uint)plaintext.Length);
             plaintext.CopyTo(padded.AsSpan(4));
-            byte[] sealedBlob = VaultCipher.Encrypt(key, padded, AssociatedData(slotIndex));
+            byte[] sealedBlob = VaultCipher.Encrypt(key, padded, AssociatedData(slotIndex, salt));
 
             byte[] slot = new byte[SlotBytes];
             salt.CopyTo(slot, 0);
             sealedBlob.CopyTo(slot, VaultCipher.SaltSizeBytes);
+            _format = Version;
             return slot;
         }
         finally
@@ -426,7 +471,7 @@ public sealed class VaultImage
                 bool isKeyHandedOver = false;
                 try
                 {
-                    decrypted = VaultCipher.TryDecrypt(key, _slots[i].AsSpan(VaultCipher.SaltSizeBytes, EncBlobBytes), AssociatedData(i));
+                    decrypted = OpenPayload(i, key);
                     if (decrypted is not null && result is null)
                     {
                         // The first four bytes give the payload length before the padding.

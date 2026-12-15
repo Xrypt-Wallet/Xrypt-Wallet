@@ -56,7 +56,7 @@ public sealed class MultiWalletVaultTests : IDisposable
     /// </summary>
     private static byte[] FileFromLayout(out string[] slotKeys)
     {
-        byte[] file = new byte[VaultImage.FileBytes];
+        byte[] file = new byte[VaultImage.LegacyFileBytes];
         byte[] header = [0x8F, 0xA7, 0x5B, 0x63, 0x01, 0x02, 0xD1, 0xA0]; // the last two bytes: CRC-16 of the rest, from an independent calculation
         header.CopyTo(file, 0);
         BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(8), (uint)FastArgon.MemoryKib);
@@ -137,13 +137,14 @@ public sealed class MultiWalletVaultTests : IDisposable
         byte[] both = File.ReadAllBytes(_path);
 
         // The last two bytes are the CRC-16 of the other header bytes, from an independent calculation.
-        byte[] header = [0x8F, 0xA7, 0x5B, 0x63, 0x01, 0x02, 0xD1, 0xA0];
-        Assert.Equal(524_396, VaultImage.FileBytes);
+        byte[] header = [0x8F, 0xA7, 0x5B, 0x63, 0x02, 0x02, 0x72, 0x2D];
+        Assert.Equal(524_412, VaultImage.FileBytes);
         Assert.Equal(VaultImage.FileBytes, single.Length);
         Assert.Equal(VaultImage.FileBytes, both.Length);
         Assert.Equal(header, single[..8]);
         Assert.Equal(header, both[..8]);
-        Assert.Equal(1, VaultImage.CurrentFormat);
+        Assert.Equal(2, VaultImage.CurrentFormat);
+        Assert.Equal(SHA256.HashData(both[..^16])[..16], both[^16..]);
     }
 
     [Fact]
@@ -173,6 +174,26 @@ public sealed class MultiWalletVaultTests : IDisposable
 
         using var wrong = Pw("not-a-password");
         Assert.Null(VaultStore.Load(_path).Unlock(wrong));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FirstSuccessfulUnlockMigratesEitherSlotWithoutLosingTheOther(bool decoyFirst)
+    {
+        byte[] original = FileFromLayout(out _);
+        File.WriteAllBytes(_path, original);
+        using var bad = Pw("not the password");
+        Assert.Null(VaultStore.Load(_path).Unlock(bad));
+        Assert.Equal(original, File.ReadAllBytes(_path));
+        using var first = Pw(decoyFirst ? DuressPw : MainPw);
+        using var second = Pw(decoyFirst ? MainPw : DuressPw);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(first));
+        byte[] upgraded = File.ReadAllBytes(_path);
+        Assert.Equal(2, upgraded[4]);
+        Assert.Equal(SHA256.HashData(upgraded[..^16])[..16], upgraded[^16..]);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(second));
+        Assert.NotNull(VaultStore.Load(_path).Unlock(first));
     }
 
     [Fact]

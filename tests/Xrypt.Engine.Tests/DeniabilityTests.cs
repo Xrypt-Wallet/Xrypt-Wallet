@@ -34,6 +34,66 @@ public class DeniabilityTests : IDisposable
         WipeOtherSlotOnUnlock = wipe,
     };
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecoveryRequiresConsentAndPasswordAndHonorsWipe(bool wipe)
+    {
+        CreateVault(withDecoy: true, decoyWipes: wipe);
+        var limiter = new AttemptLimiter(_path + ".attempts.json");
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        using var wrong = Pw("not the password");
+        byte[] previous = File.ReadAllBytes(_path);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        Assert.Equal(previous, File.ReadAllBytes(VaultStore.RecoveryPath(_path)));
+        Assert.False(VaultStore.CanRecover(_path));
+        Assert.Throws<IOException>(() => VaultStore.RecoverSession(_path, main, limiter));
+
+        byte[] damaged = File.ReadAllBytes(_path);
+        damaged[HeaderBytes] ^= 1;
+        File.WriteAllBytes(_path, damaged);
+        Assert.Throws<InvalidDataException>(() => VaultStore.Load(_path));
+        Assert.True(VaultStore.CanRecover(_path));
+        Assert.Equal(0, limiter.Failures);
+
+        var refused = VaultStore.RecoverSession(_path, wrong, limiter);
+        Assert.Null(refused.Session);
+        Assert.Equal(CheckVerdict.Wrong, refused.Check.Verdict);
+        Assert.Equal(1, limiter.Failures);
+        Assert.Equal(damaged, File.ReadAllBytes(_path));
+
+        var result = VaultStore.RecoverSession(_path, wipe ? duress : main, limiter);
+        using OpenVault? session = result.Session;
+        Assert.True(result.Check.IsRight);
+        Assert.NotNull(session);
+        Assert.False(VaultStore.CanRecover(_path));
+        Assert.Equal(!wipe, VaultStore.Load(_path).CheckPassword(main));
+        Assert.Equal(!wipe, File.Exists(VaultStore.RecoveryPath(_path)));
+        Assert.Equal(1, limiter.Failures);
+    }
+
+    [Fact]
+    public void PasswordChangeRetiresRecoveryAndDamageInRecoveryIsRejected()
+    {
+        CreateVault(withDecoy: false);
+        using var main = Pw("main-password-123");
+        using var replacement = Pw("another secure passphrase");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        string recovery = VaultStore.RecoveryPath(_path);
+        Assert.True(File.Exists(recovery));
+        var guard = new AttemptLimiter(_path + ".attempts.json");
+        Assert.True(VaultStore.Load(_path).ChangePassword(main, replacement, guard).IsRight);
+        Assert.False(File.Exists(recovery));
+        Assert.NotNull(VaultStore.Load(_path).Unlock(replacement));
+        File.WriteAllBytes(_path, []);
+        Assert.True(VaultStore.CanRecover(_path));
+        File.WriteAllBytes(recovery, []);
+        Assert.False(VaultStore.CanRecover(_path));
+        Assert.Throws<InvalidDataException>(() => VaultStore.RecoverSession(_path, replacement, guard));
+        Assert.Equal(0, guard.Failures);
+    }
+
     private void CreateVault(bool withDecoy, bool decoyWipes = false)
     {
         using var mp = Pw("main-password-123");

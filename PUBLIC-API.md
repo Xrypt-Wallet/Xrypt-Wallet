@@ -107,11 +107,22 @@ other part byte for byte. `Delete(vaultPath)` overwrites the file and then delet
 
 ### VaultImage and OpenedSlot
 
-The on-disk container: a 20-byte header (four random-looking magic bytes, format `CurrentFormat` = 1, the slot count
-and the Argon2id parameters), then two equal slots holding `PaddedPlaintextBytes` (256 KiB, of which
-`MaxPayloadBytes` is payload) each, the real one at a position chosen at random when the vault is created and kept
-from then on, `FileBytes` in all. Any other magic, format, size or header
-is refused. `CreateEmpty`, `WriteSlot` (fresh salt), `FillRandom`, `TryUnlock` (payload and slot index), and
+`CurrentFormat` is 2. `FileBytes` is 524,412. `ReadFile` accepts exactly the v1 or v2 size and `Deserialize`
+validates the contents before key derivation. An invalid checksum raises `InvalidDataException`. The layout is
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 20 | Magic, version, slot count, CRC-16 and Argon2 memory, passes and lanes |
+| 20 | 262,188 | Slot 0, salt, nonce, tag and 256 KiB of ciphertext |
+| 262,208 | 262,188 | Slot 1, same layout |
+| 524,396 | 16 | First 16 bytes of SHA-256 over all preceding bytes, absent in v1 |
+
+A v1 image stays unchanged until re-sealed. A successful writable unlock migrates the file and the opened slot.
+The other slot retains its original associated data until its next re-seal. `VaultStore.CanRecover(path)` checks
+eligibility. Only after explicit user selection, call `VaultStore.RecoverSession(path, password, limiter)` and
+handle the returned check and session as at unlock.
+
+`CreateEmpty`, `WriteSlot` (fresh salt), `FillRandom`, `TryUnlock` (payload and slot index), and
 `TryOpen`, which returns an `OpenedSlot` (payload and derived key, for `ResealSlot` with a fresh nonce). Both slots
 are tried on every open, so the work is the same whichever slot matches. Dispose an `OpenedSlot` promptly.
 

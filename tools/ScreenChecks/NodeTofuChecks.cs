@@ -33,15 +33,30 @@ internal static partial class Program
     private static void CheckNodeTofu(string outDir)
     {
         var failed = new List<string>();
-        CheckTofuSessionLine(failed);
-        CheckTofuFieldLines(failed);
-        CheckTofuChangedForSession(failed);
-        CheckTofuSwitchAndAddWait(failed);
-        CheckTofuOffer(failed);
-        CheckTofuOfferInBothProfiles(failed);
-        CheckTofuSecureWallet(failed);
-        CheckTofuFailover(failed);
-        CheckTofuScreens(outDir, failed);
+        // NodeWalletOn creates a Direct wallet. Make the target route match even in an isolated run.
+        AppSettings settings = AppServices.Instance.Settings;
+        bool tor = settings.UseBuiltInTor;
+        string proxy = settings.ProxyAddress;
+        try
+        {
+            settings.UseBuiltInTor = false;
+            settings.ProxyAddress = string.Empty;
+            CheckTofuSessionLine(failed);
+            CheckTofuFieldLines(failed);
+            CheckTofuChangedForSession(failed);
+            CheckTofuSwitchAndAddWait(failed);
+            CheckTofuOffer(failed);
+            CheckTofuOfferInBothProfiles(failed);
+            CheckTofuSecureWallet(failed);
+            CheckTofuFailover(failed);
+            CheckTofuScreens(outDir, failed);
+        }
+        finally
+        {
+            settings.UseBuiltInTor = tor;
+            settings.ProxyAddress = proxy;
+        }
+
         Expect(failed.Count == 0,
             "First use of https nodes ok: a start on a node not pinned yet runs under the certificate it read and offers to pin it or use it without checking, closable and back at the next start; Manage shows the certificate read, the not pinned, not checked and changed lines, and a pin, a skip or a removal saves and restarts only when the pin differs from the running one; Switch and Add wait for a choice; a failover reads a backup first; a secure wallet keeps nothing; both profiles alike; readable in every theme.",
             "First use of https nodes: " + string.Join("; ", failed));

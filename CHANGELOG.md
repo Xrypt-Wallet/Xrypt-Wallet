@@ -5,6 +5,10 @@ release notes.
 
 ## 1.0.9 (unreleased)
 
+**Back up your wallet seeds before upgrading.** The first writable unlock upgrades the vault to format 2.
+Xrypt 1.0.8 cannot read the new file. Read-only files stay unchanged. Xrypt checks for damage before trying
+passwords and can restore the previous encrypted copy. Restoring may lose recent changes.
+
 - Vault files created with custom Argon2 settings above 1 GiB of memory or 2 GiB of work per derivation are refused.
   Xrypt’s default settings are unchanged.
 - New vault and duress passwords must be rated Fair or better. Existing passwords still unlock the vault.

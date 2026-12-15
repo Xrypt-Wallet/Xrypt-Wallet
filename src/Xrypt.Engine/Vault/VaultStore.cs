@@ -24,7 +24,7 @@ public sealed record UnlockResult(WalletProfile Profile)
 /// single-profile vault. The one known exception is a decoy whose wipe-on-duress flag has not fired yet (see
 /// <see cref="WalletProfile.WipeOtherSlotOnUnlock"/>).
 /// </summary>
-public sealed class VaultStore
+public sealed partial class VaultStore
 {
     /// <summary>The message for a new password that would also open the other slot (see <see cref="RejectCollision"/>).</summary>
     internal const string CollisionMessage = "This vault cannot use that new password. Choose a different one.";
@@ -402,7 +402,7 @@ public sealed class VaultStore
 
                 RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
                 using PinnedSecret newKey = SealUnderNewPassword(candidate, match.Slot.SlotIndex, newPassword, match.Profile);
-                Persist(candidate, wipes: match.Wiped);
+                Persist(candidate, wipes: match.Wiped, passwordChange: true);
                 _image = candidate;
                 SettlePendingWipe(candidate);
                 if (match.Wiped)
@@ -508,7 +508,7 @@ public sealed class VaultStore
             }
 
             current.SealSlot(slotIndex, newKey, newSalt, content);
-            Persist(current, wipes: appliedPendingWipe);
+            Persist(current, wipes: appliedPendingWipe, passwordChange: true);
             _image = current;
             SettlePendingWipe(current);
             AfterWrite(appliedPendingWipe);
@@ -785,10 +785,10 @@ public sealed class VaultStore
     /// <paramref name="candidate"/>. Every operation that proves knowledge of a slot password passes through here,
     /// so wipe-on-duress fires on any use of the duress password and not only on unlock.
     /// </summary>
-    private Opened? OpenWithPolicy(PinnedSecret password, out VaultImage candidate)
+    private Opened? OpenWithPolicy(PinnedSecret password, out VaultImage candidate, VaultImage? recovery = null)
     {
         ArgumentNullException.ThrowIfNull(password);
-        candidate = LoadCandidate();
+        candidate = recovery ?? LoadCandidate();
 
         // A wipe that could not be written yet is applied before any password is tried, so the password of the profile
         // it destroys opens nothing, here or in a store loaded later, just as after a wipe that reached the disk.
@@ -802,6 +802,7 @@ public sealed class VaultStore
         try
         {
             WalletProfile profile = SlotContent.Deserialize(slot.Plaintext.Span, out _);
+            AttemptLimiter.VerifiedSlot();
 
             bool hasWipeFlag = profile.WipeOtherSlotOnUnlock;
             if (hasWipeFlag)
@@ -947,7 +948,7 @@ public sealed class VaultStore
     /// <summary>Writes <paramref name="image"/> in place of the vault file. <paramref name="wipes"/> is set when the
     /// write carries a duress wipe: the version it displaces still holds the wiped profile, so it is overwritten at once
     /// even where the folder flush fails (see <see cref="AtomicReplace.Replace"/>).</summary>
-    private void Persist(VaultImage image, bool wipes)
+    private void Persist(VaultImage image, bool wipes, bool passwordChange = false)
     {
         byte[] data = image.Serialize();
         string tmp = _path + ".tmp";
@@ -973,6 +974,27 @@ public sealed class VaultStore
         // The atomic replace keeps a crash during the write from damaging the live vault, and the version it
         // displaces is overwritten in place instead of being left in free space. A failed swap still leaves a
         // complete vault.
+        if (!wipes)
+        {
+            try
+            {
+                if (passwordChange)
+                {
+                    // A recovery copy must never preserve a revoked password.
+                    DiscardRecovery(_path);
+                }
+                else if (File.Exists(_path))
+                {
+                    SaveRecovery();
+                }
+            }
+            catch
+            {
+                DiscardTemporary(_path);
+                throw;
+            }
+        }
+
         AtomicReplace.Replace(tmp, _path, requireDurable: !wipes);
     }
 

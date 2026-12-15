@@ -64,34 +64,39 @@ garbage.
 
 ### File layout
 
-`wallets.dat` is always 524,396 bytes: a 20-byte header and two slots of equal size.
+Format 2 uses 524,412 bytes for `wallets.dat`. A 20-byte header and two equal slots are followed by a 16-byte checksum.
+Format 1 has the same layout without the checksum (524,396 bytes).
 
-- **Header.** Four magic bytes (`8F A7 5B 63`, random values that name nothing), the format number (1), the
+- **Header.** Four magic bytes (`8F A7 5B 63`, random values that name nothing), the format number (2), the
   slot count (2), a 16-bit check value over the rest of the header, and the Argon2id memory, iterations and lanes as
   little-endian 32-bit numbers.
 - **Slots.** Each is a 16-byte salt, a 12-byte nonce, a 16-byte GCM tag and 256 KiB of ciphertext. The plaintext
   is the payload length, the payload (JSON) and random padding up to 256 KiB, so every slot has the same size
   whatever it holds. A slot nobody uses is random bytes of the same size.
-- **Associated data.** Each slot's tag also covers four bytes: two fixed random bytes (`BD 7B`), the format
-  number and the slot's index. A slot moved to the other position, or into a file of another format, no longer
-  opens. Nothing ties a slot to the version of the file, though: a slot taken from an older copy of the same
-  vault and written back into its own position still opens, so someone with an older copy and write access can
-  bring back a slot from before a password change or a duress wipe. The older copy is the leak in that case.
+- **Associated data.** Each new slot's GCM tag covers the prefix `BD 7B`, version 2, the one-byte slot index,
+  the 16-byte salt and the three little-endian Argon2 parameters in header order. The old four-byte associated
+  data (prefix, version 1, index) is accepted for legacy slots. Each slot upgrades when its own password opens it
+  and a rewrite succeeds. No public flag indicates which slots have upgraded.
+- **Checksum.** The first 16 bytes of SHA-256 over the header and both slots detect accidental damage before
+  password verification. A failed checksum does not advance the slowdown or auto-destroy counters.
 - **Refused files.** A file with any other magic, format number, slot count or size, a header check value that
   does not match, or Argon2 settings out of range, is refused before any key is derived.
 
 `wallets.cache` (see [Remember sync progress](#remember-sync-progress)) has a 12-byte header of its own, which
 starts with four other random magic bytes (`6D 3B 97 C6`).
 
-The Argon2 parameters in the header are not covered by the slots' tags, so the header carries a 16-bit check
-value (a CRC, not a secret) that catches a bit changed by a failing disk. A header that fails it is refused as
-damaged before any password is tried and without counting an attempt, so a damaged file cannot use up the tries
-toward auto-destroy. The check does not stop someone who edits the header and recomputes it: that makes both
-passwords fail as if they were wrong, and putting the original numbers back restores both. Until then each try,
-the right password included, counts as a wrong one toward the slowdown and auto-destroy, as with a slot changed on
-disk, so someone who could write the file once can make your own tries set off auto-destroy (they could also
-simply delete it). The program cannot refuse such a header without counting, because any settings in range may be
-a vault's own. An open wallet refuses to
+The checksum and header CRC are public. Someone who can write the file can recompute both, roll back a copy
+or alter a salt so that even the correct password fails and counts toward auto-destroy. Legacy files have only
+the header CRC. Damage to a legacy slot can still look like a wrong password before migration.
+
+On a normal save, Xrypt keeps the prior encrypted generation as `wallets.dat.replaced-recovery`.
+A person with both files can see which slots changed. A password change retires this copy, and duress wipes
+and auto-destroy include it with the other replaced copies. Independent backups remain outside Xrypt's control.
+If the current vault is damaged, the unlock screen can offer the previous copy. Restoring requires a valid password
+for that copy, uses the usual attempt limiter and can lose recent changes. The damaged file is retained under
+a dated name unless a wipe applies. Xrypt refuses to force-open a damaged file.
+
+An open wallet refuses to
 save into a vault whose header or parameters changed under it, so such a change is never made permanent. A vault
 is refused if Argon2 would use more than 1 GiB of memory or 8 GiB of total work across two slots and both
 password forms. Each slot uses its own salt.
@@ -211,7 +216,7 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   folder could not be flushed, since overwriting it before the save is on disk could cost both versions, and a
   write that carries a duress wipe removes it, and overwrites the version that write replaces, at once), backup and
   sync-client activity, and file-system
-  journals show that an unlock happened, never with which password. A duress unlock also shreds the
+  journals can show that an unlock happened. A duress unlock also shreds the
   `wallets.dat.replaced-*` copies. A copy of the vault taken before and after an unlock still shows which slot
   changed, which is the opened one.
 - **A wipe flag read before it fires.** With wipe-on-duress on, someone who decrypts the decoy offline,
@@ -251,8 +256,9 @@ screen, the current password asked for a password change counts with the lock sc
   not checked at all and the screen says "The vault could not be opened.". The same holds while an
   `attempts.json` that exists cannot be read (another program holds it, a read error, changed access rights):
   the file is left as it is and read again at the next try. A file that reads but is damaged counts as if the
-  free tries were used up, and keeps a stricter slowdown and an auto-destroy count it can still read. An error
-  that is not a wrong password (a locked or damaged vault) neither counts nor waits. The same wrong password typed again on the lock
+  free tries were used up, and keeps a stricter slowdown and an auto-destroy count it can still read. A locked or damaged
+  vault detected before key derivation does not cost an attempt. A verification failure after derivation begins
+  counts unless the slot already verified. The same wrong password typed again on the lock
   screen counts again: the program keeps nothing of a refused password there, because a digest of it in
   memory would let whoever captures that memory test guesses far faster than Argon2id allows.
 - **Slowdown.** Standard gives 3 free tries, then 5 s doubling up to 640 s, then 15 minutes each. Strict

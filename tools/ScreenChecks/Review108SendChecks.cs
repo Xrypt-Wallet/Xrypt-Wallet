@@ -28,7 +28,7 @@ internal static partial class Program
 
     private static void CheckReview108(string outDir)
     {
-        CheckIntegratedReview();
+        CheckIntegratedReview(outDir);
         CheckSavedContactBadgeAndRequestWords(outDir);
         CheckRequestNamingAContactIsCalledOut();
         CheckReviewKeepsContactAndRequestApart(outDir);
@@ -39,9 +39,9 @@ internal static partial class Program
         CheckKeyboardOnlyStagenetSend(outDir);
     }
 
-    private static void CheckIntegratedReview()
+    private static void CheckIntegratedReview(string outDir)
     {
-        const string integrated = "4DrvGduF3ynBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVPkQhNkvcj1x1ziWUt9";
+        const string integrated = "5E4xMUpChatBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVPkQhNkvcj1x1zLZFQa";
         string standard = SampleAddress('5', 7493);
         foreach (int height in new[] { 560, 760 })
         {
@@ -67,6 +67,14 @@ internal static partial class Program
                 vm.CancelSendCommand.Execute(null);
                 ReviewOf(vm, [integrated]);
                 Settle();
+                if (height == 760)
+                {
+                    window.Width = 1080;
+                    window.Height = 900;
+                    Settle();
+                    SaveFrame(window, outDir, "send-integrated");
+                }
+
                 bool reset = vm.IntegratedWarningPending && !vm.CanSendReviewedPayment
                              && FindIn<AddressText>(window, "SendConfirm.Recipient")?.Address == integrated;
                 Expect(complete && held && refused && acknowledged && reset,

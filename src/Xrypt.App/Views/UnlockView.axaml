@@ -118,6 +118,12 @@
                 <TextBlock Classes="mono" Text="Unlocking…" FontSize="12"
                            Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" IsVisible="{Binding Busy}"/>
             </Panel>
+            <StackPanel IsVisible="{Binding CanRecover}" Spacing="8" Margin="0,10,0,0">
+                <TextBlock Text="Enter your password to restore the previous copy. Recent changes may be missing."
+                           TextWrapping="Wrap" TextAlignment="Center"/>
+                <Button AutomationProperties.AutomationId="Unlock.Recover" Command="{Binding RecoverCommand}"
+                        Content="Restore previous copy and unlock" HorizontalAlignment="Center" IsEnabled="{Binding CanType}"/>
+            </StackPanel>
         </StackPanel>
 
         <!-- Vault protection and lock details -->

@@ -949,6 +949,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 // keeps the old vault, and that could be a copy kept by an earlier restore, or, after an
                 // interrupted restore, the live vault under a second name.
                 kept = VaultStore.UnusedReplacedPath(vaultPath);
+                VaultStore.DiscardRecovery(vaultPath);
                 File.Replace(tmp, vaultPath, kept);
             }
             else

@@ -118,6 +118,8 @@ public class VaultImageTests
         byte[] bytes = VaultImage.CreateEmpty(FastArgon).Serialize();
         bytes[12]++;
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(6), VaultImage.HeaderCheck(bytes));
+        Assert.Throws<InvalidDataException>(() => VaultImage.Deserialize(bytes));
+        System.Security.Cryptography.SHA256.HashData(bytes.AsSpan(0, bytes.Length - 16)).AsSpan(0, 16).CopyTo(bytes.AsSpan(^16));
         VaultImage image = VaultImage.Deserialize(bytes);
         Assert.NotEqual(FastArgon, image.Argon);
     }

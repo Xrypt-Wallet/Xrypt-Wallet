@@ -73,6 +73,46 @@ public readonly record struct PasswordCheck(CheckVerdict Verdict, TimeSpan Wait)
 /// </summary>
 public sealed class AttemptLimiter
 {
+    // Keep progress local to this check, including callbacks that switch threads. Never retain the password,
+    // the guard or the attempt in a captured execution context.
+    private sealed class VerificationProgress
+    {
+        internal bool Started;
+        internal bool Verified;
+    }
+
+    private static readonly AsyncLocal<VerificationProgress?> CurrentVerification = new();
+
+    internal static void BeginningDerivation()
+    {
+        if (CurrentVerification.Value is { } state)
+        {
+            state.Started = true;
+        }
+    }
+
+    internal static void VerifiedSlot()
+    {
+        if (CurrentVerification.Value is { } state)
+        {
+            state.Verified = true;
+        }
+    }
+
+    private void FinishInterrupted(UnlockAttempt attempt, VerificationProgress progress, Exception error)
+    {
+        // A session guard also cancels in-flight changes when the profile locks or its key changes.
+        if (_parent is not null || progress.Verified ||
+            (!progress.Started && error is IOException or UnauthorizedAccessException or InvalidDataException))
+        {
+            attempt.Abandoned();
+        }
+        else
+        {
+            attempt.Failed();
+        }
+    }
+
     /// <summary>The maximum number of refused-password digests kept; the oldest is dropped first.</summary>
     internal const int RefusedCap = 64;
 
@@ -456,8 +496,8 @@ public sealed class AttemptLimiter
 
     /// <summary>
     /// Runs a complete attempt around <paramref name="verify"/>, which returns true for the right password. A wait
-    /// or a repeated password is refused without calling it. An exception from it (a locked or damaged file, out of
-    /// memory) says nothing about the password, so the attempt is taken back uncounted and the exception propagates.
+    /// or a repeated password is refused without calling it. Unreadable or damaged files detected before
+    /// derivation do not count. A failure after verification also cannot make a correct password wrong.
     /// </summary>
     public PasswordCheck Check(PinnedSecret password, Func<PinnedSecret, bool> verify)
     {
@@ -468,15 +508,22 @@ public sealed class AttemptLimiter
             return RefusedCheck(begun);
         }
 
+        var progress = new VerificationProgress();
+        VerificationProgress? previous = CurrentVerification.Value;
+        CurrentVerification.Value = progress;
         bool isRight;
         try
         {
             isRight = verify(password);
         }
-        catch
+        catch (Exception ex)
         {
-            attempt.Abandoned();
+            FinishInterrupted(attempt, progress, ex);
             throw;
+        }
+        finally
+        {
+            CurrentVerification.Value = previous;
         }
 
         return Conclude(attempt, isRight);
@@ -492,15 +539,22 @@ public sealed class AttemptLimiter
             return RefusedCheck(begun);
         }
 
+        var progress = new VerificationProgress();
+        VerificationProgress? previous = CurrentVerification.Value;
+        CurrentVerification.Value = progress;
         bool isRight;
         try
         {
             isRight = await verify(password).ConfigureAwait(false);
         }
-        catch
+        catch (Exception ex)
         {
-            attempt.Abandoned();
+            FinishInterrupted(attempt, progress, ex);
             throw;
+        }
+        finally
+        {
+            CurrentVerification.Value = previous;
         }
 
         return Conclude(attempt, isRight);

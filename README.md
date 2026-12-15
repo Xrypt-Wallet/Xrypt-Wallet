@@ -8,8 +8,8 @@ Xrypt is a desktop Monero (XMR) wallet for Windows, Linux and macOS, built aroun
 profiles behind two passwords. The second password, the duress password, opens a decoy profile that cannot be
 told from a real one, either from the file or from inside the decoy.
 
-The vault is sealed with AES-256-GCM under an Argon2id key. All Monero cryptography is done by the official
-`monero-wallet-rpc`, which Xrypt drives over a loopback connection and never reimplements. A built-in Tor
+The vault is sealed with AES-256-GCM under an Argon2id key. Monero key derivation, transaction signing and proofs use the official
+`monero-wallet-rpc` on loopback. Xrypt also checks address checksums locally. A built-in Tor
 client, installed only after its signature verifies, carries node traffic and fails closed. Clipboard and
 lookalike-address checks, and the optional Enhanced Security mode on Windows, make the common wallet malware
 techniques harder to use.
@@ -314,7 +314,7 @@ send some back, lock and unlock. A full walkthrough is in [STAGENET-TESTING.md](
    [Seed backups](#seed-backups)). Optionally add a seed passphrase (Monero's seed offset, typed twice). The
    words then open this wallet only together with it, so a stolen or photographed seed opens an empty wallet.
    Write the passphrase down apart from the words. It cannot be recovered, and without it the funds are gone.
-3. **Vault password.** The meter refuses passwords that are easy to guess (common words, sequences, repeats). A
+3. **Vault password.** New passwords, including duress passwords, must be rated Fair or better. A
    long passphrase of unrelated words is both strong and memorable.
 4. **Duress password** (optional). See [Set up the duress password](#set-up-the-duress-password).
 5. **Create the vault.** Unlock, and the wallet opens while it scans in the background.
@@ -323,6 +323,15 @@ A freshly generated wallet scans only from the moment it was created (minus a da
 nothing older to find, so its first sync is fast.
 
 <p align="center"><img src="docs/screenshots/create-vault-seed.png" width="60%" alt="Writing down the recovery seed" /></p>
+
+### Upgrading an existing vault
+
+Back up your seeds before opening a vault with 1.0.9. The first successful unlock on writable storage
+upgrades the file to format 2. Older versions of Xrypt cannot read it. Checksum errors do not use up password attempts.
+If the previous encrypted copy is available, enter its password and select **Restore previous copy and unlock**.
+Recent changes may be missing. A password change retires the recovery copy.
+
+<img src="docs/screenshots/unlock-recovery.png" width="540" alt="Unlock offering to restore the previous encrypted copy after a checksum error" />
 
 ### Seed backups
 
@@ -379,6 +388,11 @@ so the decoy can hold several wallets too, and nothing in it mentions the other 
 program behaves the same for both. What an examiner can still learn is set out in [SECURITY.md](SECURITY.md#limits).
 
 ### Receive and send
+
+For a 106-character integrated address, check the payment ID with the recipient or ask for a subaddress.
+To proceed with the integrated address, select **Use integrated address** on the review screen before **Send now**.
+
+<img src="docs/screenshots/send-integrated.png" width="540" alt="Payment review asking for confirmation of an integrated address" />
 
 **Receive.** The Receive tab shows an address as text and as a QR code. Copy address puts it on the clipboard,
 which clears after 30 seconds. New subaddress (with an optional label, such as "Alice") gives a fresh, unlinkable

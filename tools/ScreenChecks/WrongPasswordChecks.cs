@@ -46,6 +46,53 @@ internal static partial class Program
     private static ViewModelBase GateWaiting() =>
         new SettingsGateViewModel(AppServices.Instance.VaultPath, guard: GuardAfter(4, Slowdown.Strict)) { Error = "Wrong password." };
 
+    private static void CheckVaultRecovery(string outDir)
+    {
+        AppServices app = AppServices.Instance;
+        string saved = app.VaultPath;
+        string root = Directory.CreateTempSubdirectory("xrypt-recovery-check-").FullName;
+        Window? window = null;
+        OpenVault? opened = null;
+        try
+        {
+            string path = app.VaultPath = Path.Combine(root, "wallets.dat");
+            var guard = new AttemptLimiter(Path.Combine(root, "attempts.json"));
+            guard.Configure(Slowdown.Standard, 10);
+            const string password = "sample recovery password";
+            using var main = PinnedSecret.FromPassword(password.ToCharArray());
+            var vault = VaultStore.Create(path, main, new WalletCredentials { Mnemonic = "sample" },
+                argon: new VaultCipher.Argon2Parameters(19_456, 2, 1));
+            vault.Unlock(main);
+            byte[] damaged = File.ReadAllBytes(path);
+            damaged[20] ^= 1;
+            File.WriteAllBytes(path, damaged);
+
+            var vm = new UnlockViewModel(guard: guard);
+            vm.Unlocked += session => opened = session;
+            window = new MainWindow { DataContext = new MainWindowViewModel(vm), Width = 1080, Height = 760 };
+            window.Show();
+            Settle();
+            vm.Password.Set(password);
+            Run(vm.UnlockCommand.ExecuteAsync(null), 60);
+            Settle();
+            bool offered = vm.CanRecover && guard.Failures == 0 && !guard.DestroyPending && opened is null
+                           && Find<Button>(window, "Unlock.Recover").IsEffectivelyVisible;
+            SaveFrame(window, outDir, "unlock-recovery");
+            vm.Password.Set(password);
+            Run(vm.RecoverCommand.ExecuteAsync(null), 60);
+            bool recovered = opened is not null && guard.Failures == 0 && VaultStore.Load(path).CheckPassword(main);
+            Expect(offered && recovered, "Damaged vault: recovery offered and unlocked with no penalty.",
+                $"Vault recovery: offered={offered}, recovered={recovered}, failures={guard.Failures}");
+        }
+        finally
+        {
+            app.VaultPath = saved;
+            opened?.Dispose();
+            window?.Close();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void CheckWrongPasswords()
     {
         string vaultPath = AppServices.Instance.VaultPath;

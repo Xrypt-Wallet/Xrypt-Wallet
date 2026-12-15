@@ -72,6 +72,20 @@ public sealed class Desktop109Tests
             MoneroProcessManager.ConfigFileLines(["--proxy", "[::1]:9050", "--untrusted-daemon"])));
     }
 
+    [Theory]
+    [InlineData(8)]
+    [InlineData(20)]
+    [InlineData(262208)]
+    [InlineData(300000)]
+    [InlineData(VaultImage.FileBytes - 1)]
+    public void ChangesToParametersSaltsCiphertextOrChecksumAreDamage(int offset)
+    {
+        byte[] bytes = VaultImage.CreateEmpty(VaultCipher.Argon2Parameters.Default).Serialize();
+        bytes[offset] ^= 1;
+        Assert.Contains("damaged", Assert.Throws<InvalidDataException>(() => VaultImage.Deserialize(bytes)).Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => VaultImage.Deserialize(bytes[..^1]));
+    }
+
     [Fact]
     public void BoundReadsBeforeAllocating()
     {

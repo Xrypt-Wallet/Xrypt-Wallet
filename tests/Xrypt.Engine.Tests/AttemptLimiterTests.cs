@@ -302,7 +302,30 @@ public class AttemptLimiterTests : IDisposable
     }
 
     [Fact]
-    public void CheckErrorNeitherCountsNorDelays()
+    public async Task VerificationFailuresAreCountedOnceDerivationStarts()
+    {
+        var guard = CreateLimiter();
+        using PinnedSecret pw = Pw("test-password");
+        Assert.Throws<InvalidDataException>(() => guard.Check(pw, _ => throw new InvalidDataException()));
+        Assert.Equal(0, guard.Failures);
+
+        static bool Derive(PinnedSecret password, Exception error)
+        {
+            using var key = VaultCipher.DeriveKey(password, new byte[VaultCipher.SaltSizeBytes], new(19_456, 2, 1));
+            throw error;
+        }
+
+        Assert.Throws<InvalidDataException>(() => guard.Check(pw, secret => Derive(secret, new InvalidDataException())));
+        await Assert.ThrowsAsync<IOException>(() => guard.CheckAsync(pw, secret => Task.Run(() => Derive(secret, new IOException()))));
+        Assert.Equal(2, guard.Failures);
+        Assert.Throws<IOException>(() => guard.Check(pw, _ => throw new IOException()));
+        Assert.Equal(2, CreateLimiter().Failures);
+        Assert.Throws<InsufficientMemoryException>(() => guard.Check(pw, _ => throw new InsufficientMemoryException()));
+        Assert.Equal(3, guard.Failures);
+    }
+
+    [Fact]
+    public void PreReadFailureNeitherCountsNorDelays()
     {
         var guard = CreateLimiter();
         Assert.True(TryWrongOnce(guard, "wrong-1"));
@@ -313,11 +336,6 @@ public class AttemptLimiterTests : IDisposable
         {
             using PinnedSecret pw = Pw("locked-file-" + i);
             Assert.Throws<IOException>(() => guard.Check(pw, _ => throw new IOException("The vault file is locked by another program.")));
-        }
-
-        using (PinnedSecret pw = Pw("out-of-memory"))
-        {
-            Assert.Throws<InsufficientMemoryException>(() => guard.Check(pw, _ => throw new InsufficientMemoryException()));
         }
 
         Assert.Equal(2, guard.Failures);

@@ -30,6 +30,11 @@ public sealed partial class UnlockViewModel : ViewModelBase
     [ObservableProperty]
     private string _error = string.Empty;
 
+    [ObservableProperty] private bool _canRecover;
+
+    [RelayCommand]
+    private Task RecoverAsync() => CanRecover ? TryUnlockAsync(recover: true) : Task.CompletedTask;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanType))]
     private bool _busy;
@@ -86,7 +91,9 @@ public sealed partial class UnlockViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private async Task UnlockAsync()
+    private Task UnlockAsync() => TryUnlockAsync(recover: false);
+
+    private async Task TryUnlockAsync(bool recover)
     {
         if (IsWaiting || Busy || Held)
         {
@@ -119,9 +126,15 @@ public sealed partial class UnlockViewModel : ViewModelBase
             {
                 // Ownership of the password characters is taken first (FromPassword zeroes them), so a Load that
                 // throws on a missing or damaged vault cannot leave the password on the heap. An unreadable vault
-                // is not a wrong password: Load runs before the count, and an error while opening returns the
-                // attempt (see AttemptLimiter.Check).
+                // is detected before a password attempt. See AttemptLimiter.Check for errors during verification.
                 using var pw = PinnedSecret.FromPassword(chars);
+                if (recover)
+                {
+                    var result = VaultStore.RecoverSession(AppServices.Instance.VaultPath, pw, _guard);
+                    session = result.Session;
+                    return result.Check;
+                }
+
                 var mgr = VaultStore.Load(AppServices.Instance.VaultPath);
                 return _guard.Check(pw, p => (session = mgr.OpenSession(p)) is not null);
             });
@@ -153,6 +166,7 @@ public sealed partial class UnlockViewModel : ViewModelBase
             Xrypt.Engine.Logging.Log.Error("Unlock failed", ex);
             // A counter that cannot be written reveals nothing about counting here, because the lock screen
             // shows no count.
+            CanRecover = (recover || ex is InvalidDataException) && VaultStore.CanRecover(AppServices.Instance.VaultPath);
             Error = ex is InvalidDataException or FileNotFoundException or IOException and not IOException { Message: AttemptLimiter.CannotSave }
                 ? ex.Message
                 : "The vault could not be opened.";

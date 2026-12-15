@@ -66,6 +66,7 @@ public static class VaultCipher
     public static PinnedSecret DeriveKey(PinnedSecret password, ReadOnlySpan<byte> salt, Argon2Parameters p)
     {
         p.Validate();
+        AttemptLimiter.BeginningDerivation();
         try
         {
             return DeriveWithArgon2(password, salt, p);
