@@ -1166,7 +1166,9 @@ uses where no restart is needed) follows the same rules. To a pinned `https://` 
 (`ssl_allowed_fingerprints`) with `ssl_allow_any_cert` false. `ssl_allow_any_cert` true goes only to a node you
 chose to use without checking, a node on this computer, and an `.onion` or `.i2p` node. The switch without a check
 reads your choice from the open wallet's own record (its node or a backup marked not to be checked) and refuses any
-other node, so no caller of the engine can send `ssl_allow_any_cert` for a node you did not choose to leave unchecked. An `https://` node on
+other `https://` node on another computer, so no caller of the engine can send `ssl_allow_any_cert` to such a node
+you did not choose to leave unchecked. The exceptions above (a node on this computer, an `.onion` or `.i2p` node, and
+an `http://` node, which is never sent it) switch as before, a failover to one of them included. An `https://` node on
 another computer whose certificate has not been read yet is refused for a live switch, because only a launch reads
 a certificate first. This was probed with monero-wallet-rpc 0.18.5.4, which applies the pin to the running wallet,
 connects under the right one and refuses another certificate.

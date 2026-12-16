@@ -186,6 +186,19 @@ public sealed class SetDaemonTrustTests
         MoneroWalletService.RequireCertificateOptOut(secrets, node);
         MoneroWalletService.RequireCertificateOptOut(secrets, " HTTPS://node.example.org:18089 ");
         Assert.Throws<InvalidOperationException>(() => MoneroWalletService.RequireCertificateOptOut(secrets, "https://other.example.org:18089"));
+        // The documented exceptions switch as before without any opt-out: they are never read first, so a failover to an
+        // http://, loopback, .onion or .i2p backup is not refused (only clearnet https needs the user's choice).
+        var plain = new Xrypt.Engine.Vault.WalletCredentials { DaemonAddress = "http://start.example.org:38081" };
+        foreach (string exception in new[]
+                 {
+                     "http://node.example.org:18081", "https://127.0.0.1:18089", "https://localhost:18089",
+                     "https://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:18089", "https://node.b32.i2p:18089",
+                 })
+        {
+            MoneroWalletService.RequireCertificateOptOut(plain, exception);
+        }
+
+        Assert.Throws<InvalidOperationException>(() => MoneroWalletService.RequireCertificateOptOut(plain, "https://203.0.113.7:18089"));
         Assert.False(typeof(MoneroWalletService).GetMethods().Any(m => m.Name == nameof(MoneroWalletService.SetDaemonWithoutCertificateCheckAsync)
             && m.GetParameters()[0].ParameterType == typeof(string)), "an overload that takes the address alone is back");
     }

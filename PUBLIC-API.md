@@ -412,9 +412,10 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   first. `SetDaemonPinnedAsync(daemon, pin)` switches to an `https://` node under a pin (`NodePin`): wallet-rpc is
   sent `ssl_allowed_fingerprints` with `ssl_allow_any_cert` false and refuses any other certificate, as after a
   pinned launch (probed with monero-wallet-rpc 0.18.5.4). `SetDaemonWithoutCertificateCheckAsync(secrets, daemon)`
-  switches without a certificate check only when `secrets` (the open wallet's `WalletCredentials`) records that the
-  user chose to use that node unchecked (`IsUnchecked`, set by `MarkUnchecked`), and throws `InvalidOperationException`
-  otherwise; `RequireCertificateOptOut(secrets, daemon)` applies the same rule. `ssl_allow_any_cert` true is sent only
+  switches without a certificate check. For an `https://` node on another computer it requires that `secrets` (the
+  open wallet's `WalletCredentials`) records that the user chose to use that node unchecked (`IsUnchecked`, set by
+  `MarkUnchecked`), and throws `InvalidOperationException` otherwise; an `http://`, loopback, `.onion` or `.i2p` node
+  needs no such record; `RequireCertificateOptOut(secrets, daemon)` applies the same rule. `ssl_allow_any_cert` true is sent only
   for such a node, an `https://` node on this computer and an `.onion` or `.i2p` node. The node is trusted only when it is on
   this computer and every listener on its port runs under the program's own account, and the launch follows the same
   rule, writing `untrusted-daemon=1` into monero-wallet-rpc's session config file (never onto its command line) for any

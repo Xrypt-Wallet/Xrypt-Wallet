@@ -587,13 +587,16 @@ public sealed class MoneroWalletService : IAsyncDisposable
         return SwitchDaemonAsync(daemonAddress, NodeTrust.NotChecked, ct);
     }
 
-    /// <summary>Throws unless <paramref name="secrets"/> records the user's choice to use <paramref name="daemonAddress"/>
-    /// without checking its certificate: the rule <see cref="SetDaemonWithoutCertificateCheckAsync"/> applies.</summary>
-    /// <exception cref="InvalidOperationException">The wallet holds no opt-out for this node.</exception>
+    /// <summary>Throws when <paramref name="daemonAddress"/> is an <c>https://</c> node on another computer (one whose
+    /// certificate a launch reads first, <see cref="NodeTrust.ReadsFirst"/>) and <paramref name="secrets"/> does not record
+    /// the user's choice to use it without checking its certificate: the rule
+    /// <see cref="SetDaemonWithoutCertificateCheckAsync"/> applies. The documented exceptions (an <c>http://</c> node, a
+    /// node on this computer, an <c>.onion</c> or <c>.i2p</c> node) are never checked and need no choice.</summary>
+    /// <exception cref="InvalidOperationException">The wallet holds no opt-out for this clearnet https node.</exception>
     public static void RequireCertificateOptOut(WalletCredentials secrets, string daemonAddress)
     {
         ArgumentNullException.ThrowIfNull(secrets);
-        if (!secrets.IsUnchecked(daemonAddress))
+        if (NodeTrust.ReadsFirst(daemonAddress) && !secrets.IsUnchecked(daemonAddress))
         {
             throw new InvalidOperationException("This node's certificate is checked. Pin it, or choose to use it without a check, first.");
         }

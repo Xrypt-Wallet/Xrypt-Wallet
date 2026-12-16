@@ -98,7 +98,7 @@ format 1.
 - Engine callers pass the unlock limiter to `VaultStore.ChangePassword` and handle its `PasswordCheck` result, as
   for `VaultStore.RecoverSession`. The other password methods of the engine are still counted by the caller.
 - `MoneroWalletService.SetDaemonWithoutCertificateCheckAsync` takes the open wallet's `WalletCredentials` and refuses
-  a node that wallet has not marked to use without a check (PUBLIC-API.md).
+  an `https://` node on another computer that wallet has not marked to use without a check (PUBLIC-API.md).
 - Removed the obsolete engine method `MoneroWalletService.SendAsync`. Validate the address and checksum, call
   `PrepareSendAsync`, review the payment, then broadcast with `RelaySendAsync`.
 - Simplified desktop status labels and prompts. The spendable balance appears in Coins.
