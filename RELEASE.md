@@ -93,7 +93,17 @@ that one public key, or when any file in the repository looks like a secret key.
    `--files <folder>` also checks every other file in the folder against `SHA256SUMS`.
 4. Upload `SHA256SUMS.asc` to the draft.
 5. Download `SHA256SUMS` and `SHA256SUMS.asc` from the draft again into a new folder and run the check once more, so
-   what is published is what was checked. Press Publish only on `OK`.
+   what is published is what was checked.
+6. Run the Release workflow by hand from the default branch, at the commit the draft was built from, with `version`
+   set to the draft's tag and `check_draft` ticked. It builds nothing and changes nothing. It fails, in red, when the
+   run's commit is not on the default branch, when there is not exactly one draft for that tag, when the draft was
+   built from another commit (the check uses this commit's `release-key/` and verify script), or when the draft has
+   no `SHA256SUMS.asc` or one that does not verify over `SHA256SUMS` with the pinned key. It checks that signature
+   only: that the draft's files match `SHA256SUMS` is step 5's check.
+
+**Rule: the signature is verified before the Publish button.** Press Publish only when step 5 printed `OK` and the
+`draft-signature` job of step 6 passed. The workflow never offers or presses Publish, and a draft without a verified
+`SHA256SUMS.asc` is not ready, whatever else it holds.
 
 **Expiry.** Before the key expires, extend it (`gpg --quick-set-expire <fingerprint> 2y`), export the public key
 again, run `tools/set-release-key.sh` with it and commit. The fingerprint does not change, so only
@@ -209,6 +219,15 @@ has already held every version and content hash to the committed lock files. CI 
 the release after publishing, so a pack that is not the pinned one stops the release. After raising the SDK in
 `global.json`, run `bash tools/runtime-packs.sh update` and review the new hashes in the same change. The script needs
 `openssl`, which is present on the GitHub runners and in Git for Windows.
+
+A manual run with `check_draft` and the draft's `version` only checks the draft, and the plan job builds and drafts
+nothing in such a run. Its `draft-signature` job (which asks for write access, because only an account with push access
+sees a draft and its files; it changes nothing) fetches `SHA256SUMS` and `SHA256SUMS.asc` from the draft and runs
+`tools/verify-release-signature.sh` on them, and fails visibly when the signature is missing or does not verify. It
+runs only from a commit on the default branch, and only when the draft's `target_commitish` is that commit, because
+it trusts that commit's `release-key/` and verify script. It is the last check before Publish ([Signing the
+checksums](#signing-the-checksums), step 6). `check_draft` without a `version` is an error, and so is a manual run
+from a tag whose `version` names another tag.
 
 Publishing a draft creates its tag, which starts the workflow again. That run finds the existing release and builds
 nothing. Its `signature` job (read-only) downloads `SHA256SUMS` and `SHA256SUMS.asc` from the published release,

@@ -3,22 +3,120 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
-## 1.0.9 (unreleased)
+## 1.0.9
 
-**Back up your wallet seeds before upgrading.** The first writable unlock upgrades the vault to format 2.
-Xrypt 1.0.8 cannot read the new file. Read-only files stay unchanged. Xrypt checks for damage before trying
-passwords and can restore the previous encrypted copy. Restoring may lose recent changes.
+Still a beta and unaudited. This release fixes issues confirmed in 1.0.8. It moves the vault to a checksummed format
+that tells a damaged file from a wrong password and keeps a recovery copy, authenticates the wallet backend and a live
+node switch, tightens the Browser link and the installers, and raises the floor for new passwords.
 
-- Vault files created with custom Argon2 settings above 1 GiB of memory or 2 GiB of work per derivation are refused.
-  Xrypt’s default settings are unchanged.
-- New vault and duress passwords must be rated Fair or better. Existing passwords still unlock the vault.
-- The desktop app asks before sending to an integrated address.
-- Engine callers must pass the unlock limiter to `VaultStore.ChangePassword` and handle its `PasswordCheck` result.
+**Export a seed backup of every wallet before upgrading.** The first successful unlock on writable storage upgrades
+the vault to format 2. Xrypt 1.0.8 and earlier cannot read a format 2 file. A vault on read-only media stays
+format 1.
 
+### Fixed
+- A damaged vault file is told apart from a wrong password. Format 2 adds a checksum over the whole file, checked
+  before any password is tried. A file that fails it is reported as damaged, never counts toward the wrong-password
+  slowdown or auto-destroy, and is never opened by force. In a format 1 file, damage to a slot can still look like a
+  wrong password until the first unlock upgrades it.
+- A correct password on a slot whose contents cannot be read (written by a newer version) no longer counts as a
+  wrong password.
+- A restore of the recovery copy with a duress password that wipes, when the restore could not be written, no longer
+  leaves a copy from which the wiped profile could be restored, and the wiped slot in the damaged vault file is
+  overwritten too, since the pending wipe does not survive a restart.
+- A file that is not a vault at all, whatever its fifth byte, is treated as damaged and the recovery copy is
+  offered; only a real vault of a newer format asks to update Xrypt.
+- A save no longer fails while another program holds the recovery copy open.
+- After a duress wipe the folder holds a recovery copy again, written from the wiped vault, so it shows the same
+  files as after a normal unlock. The cases that still differ are listed in SECURITY.md under Limits.
+- A node switch on a running wallet no longer tells monero-wallet-rpc to accept any certificate from an `https://`
+  node. A pinned node is sent its pin, and an `https://` node on another computer whose certificate has not been
+  read is refused for a live switch and takes the restart that reads it. Only a node you chose not to check, a node
+  on this computer and an `.onion` or `.i2p` node go unchecked. The desktop program already restarted for pinned and
+  first-read nodes and still does.
+- monero-wallet-rpc's own RPC is served over TLS under a certificate made for each session, the only one the
+  program accepts, so a program that takes the backend's port gets no request. Digest credentials are still
+  required. The key and certificate are shredded with the credentials file once the backend is up.
+- On Windows the port-owner check refuses another program listening on all addresses beside the backend, as Linux
+  and macOS already did.
+- *Check spent outputs again*, which sends every key image to the node, runs only when the program on the node's
+  port is `monerod`, not any program of your account.
+- The Browser link's pairing question expires after 60 seconds and is cleared at a lock, an idle lock and a switch
+  of wallet or profile. It is asked only while a wallet is open.
+- A `monero:` link, which any program can send, fills nothing in Send until *Open it* is clicked, also when the form
+  is empty.
+- The native host of the Browser link answers only when a browser started it. On Windows the parent must be
+  `chrome.exe`, `msedge.exe`, `brave.exe` or `firefox.exe` with its maker's valid signature, so an unsigned Chromium
+  build is refused; on Linux and macOS the parent's file name is compared. The extension is unchanged.
+- On Linux and macOS the Browser link's channel serves only Xrypt's own program file, and the native host and a
+  second launch send only to a copy running from their own file. Two copies of Xrypt installed in different places
+  no longer hand links to each other.
+- A flood of Browser link requests no longer starts a program for each: the running program accepts at most 20
+  requests a second, and one native host at a time starts the program. The host that starts it holds
+  `host-start.lock` in the data folder, a lock that a thread ending cannot abandon, and lets go when the start fails.
+- On Linux the Browser link accepts Chrome, Chromium, Edge and Brave under their Linux program names, and Chromium on
+  macOS (docs/BROWSER-LINK.md lists them).
+- On Linux, after Xrypt or the browser is updated while it runs, the Browser link stays refused but says why:
+  "Xrypt or the browser was updated since it started. Restart it to use the Browser link."
+- An extension not yet allowed gets one fixed answer whether a wallet is open or not.
+- A site with an internationalized name is shown in its ASCII and Unicode forms, and a name that mixes alphabets in
+  one label is refused. Latin with Han, kana or Hangul in one label is accepted.
+- The Tor and monero-wallet-rpc installers refuse a validly signed release list that is older, by version or by
+  signature time, than one verified on this computer before (kept in `verified-release.json` in the install
+  folder).
+- An installed binary is hashed through a handle held open through its trial run and again after it is moved into
+  place, and `install.json` records that hash.
+- The log is opened without following a link at its name (`O_NOFOLLOW` on Linux and macOS; a symbolic link or
+  junction is refused on Windows).
+- The 24-hour wait before a weaker wrong-password setting applies can no longer be cut short by moving the clock
+  forward while Xrypt runs. After a restart the remaining wait still follows the clock.
+- The lookalike warning compares four characters at each end of an address instead of three. The odds given in
+  SECURITY.md were wrong and are corrected.
+- A wallet-rpc answer with `null` where a list belongs is reported as an error instead of stopping the program, and
+  a proxy or node value that begins with `--` is refused instead of being written as an option.
+- A prepared payment or sweep that comes back without its transaction hash or key, and a broadcast answered without
+  a transaction hash, are reported as errors instead of being taken for success.
+- The port-owner check on Linux names every process that holds a listening socket, not only the first one found.
+- A password change is held to the same total key derivation work as an unlock, so a vault file with hostile
+  settings cannot make it run for twice as long.
+- On Linux and macOS the `wallet` and `ringdb` folders of a session are created `0700` themselves, whatever the
+  umask.
+
+### Added
+- A recovery copy of the vault, `wallets.dat.replaced-recovery`: the version before the last save. When the vault is
+  damaged, the unlock screen offers *Restore previous copy and unlock*, which needs a password of that copy, counts
+  like any unlock and can lose recent changes. A password change retires the copy.
+- The payment review asks before sending to an integrated address (106 characters): a note suggests a subaddress,
+  and *Send now* stays off until *Use integrated address* is pressed.
+- `MoneroWalletService.SetDaemonPinnedAsync(address, pin)` and `MoneroRpcClient.SetDaemonAsync(address, trusted,
+  trust)` for a live switch under a pin (PUBLIC-API.md).
+
+### Changed
+- New and changed passwords, the duress password included, must be rated Fair or better (about 40 bits by the
+  meter's estimate; the floor was Weak, 28 bits). Existing passwords still unlock and are not forced to change.
+- A vault file whose Argon2 settings ask for more than 1 GiB of memory, or more than 2 GiB of memory times passes,
+  is refused, which bounds the work of one unlock. Xrypt's own settings (256 MiB, 4 passes) are unchanged.
+- Engine callers pass the unlock limiter to `VaultStore.ChangePassword` and handle its `PasswordCheck` result, as
+  for `VaultStore.RecoverSession`. The other password methods of the engine are still counted by the caller.
+- `MoneroWalletService.SetDaemonWithoutCertificateCheckAsync` takes the open wallet's `WalletCredentials` and refuses
+  a node that wallet has not marked to use without a check (PUBLIC-API.md).
+- Removed the obsolete engine method `MoneroWalletService.SendAsync`. Validate the address and checksum, call
+  `PrepareSendAsync`, review the payment, then broadcast with `RelaySendAsync`.
 - Simplified desktop status labels and prompts. The spendable balance appears in Coins.
-- Updated the address warning to compare four characters at each end.
-- Removed the obsolete engine method `MoneroWalletService.SendAsync`. Validate the address and checksum,
-  call `PrepareSendAsync`, review the payment, then broadcast with `RelaySendAsync`.
+- README.md and SECURITY.md say that the vault key is sealed in memory on Windows only, that the Argon2 library's
+  copy of a password cannot be zeroed, that no revocation check is made for downloads and why, and that the one
+  cryptographic primitive written for the program is a Keccak-256 for address checksums.
+- The release workflow can check a draft before it is published: a manual run with `check_draft` from the default
+  branch, at the commit the draft was built from, fails unless the draft holds a `SHA256SUMS.asc` that verifies over
+  `SHA256SUMS` with the release key (RELEASE.md). It checks that signature only.
+
+### Known limitation
+- The parent check of the Browser link compares only a file name on Linux and macOS, and on every system a program
+  running as you can start the real browser with an extension of its own. The pairing question remains the step a
+  person answers.
+- `verified-release.json` is not signed, so a program running as you can edit or delete it.
+- The checksum of the vault detects damage, not tampering: someone who can write the file can recompute it.
+- *Check for updates* is not authenticated. A hostile network can hide a newer version or name one that does not
+  exist. It installs nothing, because nothing is downloaded.
 
 ## 1.0.8
 
@@ -173,8 +271,7 @@ certificate.
 
 ## 1.0.5
 
-Still a beta and unaudited. This release fixes the findings of two outside code reviews of 1.0.4 that held up
-when checked, recolors the Dreamland, Regal and Sinister themes, and shows a theme on its own for a moment after it
+Still a beta and unaudited. This release fixes issues confirmed in 1.0.4, recolors the Dreamland, Regal and Sinister themes, and shows a theme on its own for a moment after it
 is saved.
 
 ### Fixed
@@ -211,8 +308,7 @@ is saved.
 
 ## 1.0.4
 
-Still a beta and unaudited. This release fixes six findings of one outside code review of 1.0.3 and the findings of a
-second one that held up when checked, and adds three themes.
+Still a beta and unaudited. This release fixes issues confirmed in 1.0.3 and adds three themes.
 
 ### Fixed
 - A seed backup file is written only where no other ordinary account on the computer can read it. A file that
@@ -296,8 +392,7 @@ second one that held up when checked, and adds three themes.
 
 ## 1.0.3
 
-Still a beta and unaudited. 1.0.2 was not released on its own, so its changes are part of this release and are
-listed here too.
+Still a beta and unaudited. The review of 1.0.2 continued into 1.0.3. Its changes shipped here without a separate 1.0.2 release.
 
 Before this release the code had a full internal security review. It covered the memory of the running program and
 of its wallet backend, what a disk and the operating system keep, the vault and its duress design, the wrong-password

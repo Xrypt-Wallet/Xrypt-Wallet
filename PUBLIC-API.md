@@ -52,10 +52,17 @@ which slot opened.
   Changes are saved through it.
 - `ChangePassword(current, new, limiter)` re-seals whichever slot `current` opens under `new`.
   Supply the same persistent limiter used for unlock. The result is a `PasswordCheck`. Handle `DestroyDue` as
-  at unlock. An empty new password or one that opens the other slot raises `ArgumentException`.
+  at unlock. An empty new password or one that opens the other slot raises `ArgumentException`. The test of
+  `current` runs inside `limiter.Check`, so this call cannot be used as an uncounted password test. A vault whose
+  Argon2 settings need more than 1 GiB of passes per key raises `InvalidOperationException` before any derivation
+  and before the count, since a change derives up to eight keys and is held to the same 8 GiB total as an unlock.
 - `CheckPassword(password)` is true when the password opens either slot (both are tried, as for an unlock). It only
   checks. No policy runs and nothing is written, so it never fires wipe-on-duress. Use it to confirm a change while no
   profile is open, and `OpenVault.CheckPassword` while one is.
+- `CanRecover(path)` is true when the vault at `path` is damaged and the recovery copy beside it
+  (`<vault>.replaced-recovery`, the version before the last save) reads as a vault and is not a link. `RecoverSession(path, password,
+  limiter)` restores that copy and opens it, with the test of `password` inside `limiter.Check`; it returns the
+  `PasswordCheck` and, when the password is right, the `OpenVault`. Call it only after the user chose to restore.
 - `UnusedReplacedPath(vaultPath)` and `UnusedReplacedPath(vaultPath, now)` return a name no file has yet for keeping
   the vault a restore replaces: `<vault>.replaced-yyyyMMdd-HHmmss`, with `-2`, `-3` and so on added while the name is
   taken (`IOException` past `-999`). `File.Replace` overwrites an existing backup name, so never pass it one that a
@@ -64,9 +71,16 @@ which slot opened.
 Wipe-on-duress fires on `Unlock`, `OpenSession` and `ChangePassword` (never on `CheckPassword`, which only checks)
 when the opened profile carries `WipeOtherSlotOnUnlock`. The other
 slot becomes random bytes, the flag is cleared (re-sealed with the key already derived, with no extra Argon2 time),
-and the `<vault>.replaced-*` copies beside the vault are shredded, except one that is the live vault under a second
-name, which is only unlinked. It is silent and best-effort on unlock, and a failed write never changes what the caller
-sees.
+and the `<vault>.replaced-*` copies beside the vault are shredded, the recovery copy among them, except one that is
+the live vault under a second name, which is only unlinked. After a wipe on `Unlock` or `OpenSession` the vault is
+written once more as a normal write, which keeps the wiped vault as the new recovery copy. It is silent and
+best-effort on unlock, and a failed write never changes what the caller sees.
+
+Only `ChangePassword` and `RecoverSession` count a wrong password inside the engine. `Unlock`, `OpenSession`,
+`CheckPassword` and the `OpenVault` password methods do not: a caller runs them inside `AttemptLimiter.Check` or
+`CheckAsync`, as the program does, or they are uncounted. The test `EveryPublicVaultPasswordMethodIsKnown` lists
+every public method of the assembly that takes a vault password, so a new one fails that test until it is placed in
+one group or the other.
 
 `VaultFullException` (an `IOException`) means the profile no longer fits. Nothing is written in that case.
 
@@ -84,7 +98,7 @@ zeroed as soon as it finishes and the atomic replace leaves the write complete o
 - `CheckPassword(password)` and `ChangePassword(current, new)` act on this slot only, and return false for the other
   slot's password too. False always means a wrong current password. A change interrupted by the session closing
   throws `ObjectDisposedException`, and one the slot keeps changing under throws `InvalidOperationException`, with the
-  password left as it was. `ChangePasswordAsync(current, new)` is the form for an interface. Like `SaveAsync`, it
+  password left as it was, as does a vault whose settings exceed the change bound of `VaultStore.ChangePassword`. `ChangePasswordAsync(current, new)` is the form for an interface. Like `SaveAsync`, it
   serializes the profile on the calling thread and derives and writes in the background.
 - A password change counts as a save of the profile as it was when called. An older save still
   waiting is dropped, and one written meanwhile is kept, with the slot sealed again as it left it.
@@ -118,9 +132,8 @@ validates the contents before key derivation. An invalid checksum raises `Invali
 | 524,396 | 16 | First 16 bytes of SHA-256 over all preceding bytes, absent in v1 |
 
 A v1 image stays unchanged until re-sealed. A successful writable unlock migrates the file and the opened slot.
-The other slot retains its original associated data until its next re-seal. `VaultStore.CanRecover(path)` checks
-eligibility. Only after explicit user selection, call `VaultStore.RecoverSession(path, password, limiter)` and
-handle the returned check and session as at unlock.
+The other slot retains its original associated data until its next re-seal. A damaged file is restored from the
+recovery copy with `VaultStore.CanRecover` and `RecoverSession` (above).
 
 `CreateEmpty`, `WriteSlot` (fresh salt), `FillRandom`, `TryUnlock` (payload and slot index), and
 `TryOpen`, which returns an `OpenedSlot` (payload and derived key, for `ResealSlot` with a fresh nonce). Both slots
@@ -129,7 +142,10 @@ are tried on every open, so the work is the same whichever slot matches. Dispose
 ### VaultCipher
 
 Argon2id key derivation with bounded parameters (`Argon2Parameters`, with `Default` and `Validate`, which refuses
-more than 1 GiB of memory or 8 GiB of work per derivation) and AES-256-GCM (`Encrypt`, `TryDecrypt`), plus `DeriveKey` and `RandomBytes`.
+more than 1 GiB of memory or 8 GiB of memory times passes for one derivation) and AES-256-GCM (`Encrypt`,
+`TryDecrypt`), plus `DeriveKey` and `RandomBytes`. A `VaultImage` is stricter: an unlock can derive four keys (two
+slots, each tried with the password as typed and in its composed form), so it refuses parameters whose memory times
+passes, times four, exceeds 8 GiB, which is 2 GiB for one derivation.
 
 ### WalletProfile, WalletCredentials, Contact
 
@@ -275,7 +291,10 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
 
 - `RestrictedFiles` provides owner-only file input and output: `EnsureDirectory` (`0700`, tightening an existing
   folder), `OpenWrite`, `WriteAllBytes` and `WriteAllText` (`0600`, and an existing file is tightened before it is
-  written), `AppendAllText`, `Tighten`, and `TightenTree` (the startup sweep, which never follows symbolic links). On
+  written), `AppendAllText` (the open itself refuses a link at the name: `O_NOFOLLOW` on Linux and macOS, and on
+  Windows the name is opened without following it and a symbolic link or junction is refused; a missing file is
+  created exclusively; another kind of reparse point and other Unix systems keep a check followed by the open),
+  `Tighten`, and `TightenTree` (the startup sweep, which never follows symbolic links). On
   Windows a file it creates gets a protected access list that admits only the user, SYSTEM and Administrators, and
   `Tighten` applies the same list to an existing file; `EnsureDirectory` and `TightenTree` do nothing extra there. The
   vault, settings and log writers all go through it.
@@ -388,14 +407,21 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   with what was frozen when they were taken, and `ThawUnlistedAsync(coins, keyImages)` thaws each coin of a
   `GetCoinsAsync` list that the backend holds frozen though the list does not name it and this backend did not freeze
   it, returning how many.
-- `SetDaemonAsync(daemon)` validates the address. Remote HTTPS nodes that need a certificate check require
-  a restart through the launch path. Use `SetDaemonWithoutCertificateCheckAsync` only for a node whose
-  certificate the user explicitly chose to ignore. The node is trusted only when it is on
+- `SetDaemonAsync(daemon)` validates the address and switches the running wallet to it. It refuses
+  (`InvalidOperationException`) an `https://` node on another computer, whose certificate only a launch can read
+  first. `SetDaemonPinnedAsync(daemon, pin)` switches to an `https://` node under a pin (`NodePin`): wallet-rpc is
+  sent `ssl_allowed_fingerprints` with `ssl_allow_any_cert` false and refuses any other certificate, as after a
+  pinned launch (probed with monero-wallet-rpc 0.18.5.4). `SetDaemonWithoutCertificateCheckAsync(secrets, daemon)`
+  switches without a certificate check only when `secrets` (the open wallet's `WalletCredentials`) records that the
+  user chose to use that node unchecked (`IsUnchecked`, set by `MarkUnchecked`), and throws `InvalidOperationException`
+  otherwise; `RequireCertificateOptOut(secrets, daemon)` applies the same rule. `ssl_allow_any_cert` true is sent only
+  for such a node, an `https://` node on this computer and an `.onion` or `.i2p` node. The node is trusted only when it is on
   this computer and every listener on its port runs under the program's own account, and the launch follows the same
   rule, writing `untrusted-daemon=1` into monero-wallet-rpc's session config file (never onto its command line) for any
   other node.
-  `RescanSpentAsync` sends every key image to the node and is refused unless `NodeIsLocal` and the node's listeners run
-  under the program's own account, checked at the call. `GetKeysAsync` and `GetPrivateKeysAsync` return the mnemonic
+  `RescanSpentAsync` sends every key image to the node and is refused unless `NodeIsLocal`, the node's listeners run
+  under the program's own account, and every process listening on its port runs one program file named `monerod`
+  (`monerod.exe` on Windows), checked at the call. Only the name is compared. `GetKeysAsync` and `GetPrivateKeysAsync` return the mnemonic
   and keys.
 - `BackendExited` reports that the wallet-rpc child died under an open wallet. `IsLocalTestChain` is true when the open
   wallet syncs from a private regtest chain on this computer (see `MoneroDiagnostics.IsLocalTestChainAsync`), so label
@@ -408,7 +434,11 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
 `MoneroProcessManager` is the lower level. It starts `monero-wallet-rpc` on a random loopback port with per-session
 random Digest credentials (written to a `0600` `--config-file` in a `0700` session directory, shredded once the server
 is ready, never on the command line; the node address, proxy and node flags go into the same file), puts `--log-file` and `--shared-ringdb-dir` in that directory, and sets the
-working directory to it. `StartFromSeedAsync`, `StartFromFilesAsync` and `StartServerAsync` start it, and `StopAsync`,
+working directory to it. The child serves its RPC over TLS (`--rpc-ssl enabled`) with a P-256 key and self-signed
+certificate made for the session, written `0600` beside the config file and shredded with it once the server is
+ready. `Endpoint` is therefore `https://127.0.0.1:<port>`, and the client the manager returns accepts only that
+certificate. The constructor that pins a server certificate is internal, so a `MoneroRpcClient` built by a caller
+for that endpoint fails the handshake; use the client the manager returns. `StartFromSeedAsync`, `StartFromFilesAsync` and `StartServerAsync` start it, and `StopAsync`,
 `KillNow` and `DisposeAsync` end it.
 
 - `EnsureBackendIsOurs()` throws unless the child is alive and owns every listener that could answer on its port
@@ -471,6 +501,13 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   `IssuedTo`, `IssuedBy`, `ValidUntil`, `Vouched` when a trusted authority vouches for it and the name), so the node
   receives no request. None of these handshakes downloads a certificate or revocation data (the chain is built from
   what the node sends and the certificates on this computer) or resumes an earlier TLS session.
+- `NodeTrust` says how a node's certificate is checked: `Pinned(pin)`, `NotChecked` or `ReadFirst` (`Kind` is a
+  `NodeTrustKind`, `Pin` the pin of a pinned trust). `For(address, storedPin, skipped)` gives the trust a launch
+  applies (a stored pin wins, then a skip, then read first for an address that `ReadsFirst`: an `https://` node that
+  can be pinned and is not on this computer). The default value of the type reads as pinned without a pin and is
+  refused everywhere. `MoneroRpcClient.SetDaemonAsync(address, trusted, trust)` is the live switch under a trust:
+  pinned sends the pin, not checked sends `ssl_allow_any_cert` for an `https://` node, and read first is refused
+  for a node that `ReadsFirst`. `SetDaemonAsync(address, trusted)` applies `For(address, null, false)`.
 - `NodePin` reads and checks pins: the SHA-256 of the DER leaf certificate as 64 lower-case hex digits
   (`IsPin`, `Of(certificate)`), `TryParse(text)` for a typed or pasted fingerprint (any case, with or without colons
   or white space, after an optional `...=` label), `CanPin(address)` for an `https://` node that is not an `.onion` or
@@ -498,7 +535,11 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   verifies its clearsigned OpenPGP signature against `MoneroSigningKeys.Trusted`, picks this platform's CLI archive
   from the signed list, downloads it from `OfficialDownloadBase`, requires the signed SHA-256, extracts only
   `monero-wallet-rpc`, runs `--version`, and moves it to `<installRoot>/v<version>/`, removing older versions. A version
-  below `MinimumVersion` is refused. Every failure is a `WalletRpcInstallException` with a message fit to show, and
+  below `MinimumVersion` is refused, and so is a validly signed list older, by version or by signature time, than the
+  newest one verified for this folder before. That record is `<installRoot>/verified-release.json` (its type is
+  internal); it is not signed, a record that cannot be read stops the install, and deleting it starts it again. The
+  binary is hashed through a handle held open through the trial run and again after the move, and `install.json`
+  records that hash. Every failure is a `WalletRpcInstallException` with a message fit to show, and
   leaves nothing installed. `InstallProgress(Stage, BytesDone, BytesTotal)` reports an `InstallStage`.
 - `FindInstalled(installRoot)` returns the installed binary or null. `FindInstalledVerified(installRoot)` returns the
   newest installed binary that still matches the SHA-256 in its `install.json`, with nothing else in its folder, or
@@ -525,7 +566,8 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
 - `TorInstaller(installRoot, proxyAddress?)`. `InstallAsync(progress?, ct)` returns an
   `InstalledTor(Path, Version, VersionLine)`. It asks Tor Project's update channel (`OfficialUpdateChannel`) which Tor
   Browser release is current, accepted only as a plain version number of at least `MinimumVersion` (15.0) and not older
-  than a Tor already installed, verifies that release's `sha256sums-signed-build.txt` (from `OfficialDistribution`)
+  than a Tor already installed or than the newest release verified for this folder before (`verified-release.json`,
+  as for `WalletRpcInstaller`, compared again by signature time once the list verifies), verifies that release's `sha256sums-signed-build.txt` (from `OfficialDistribution`)
   against its detached signature with `TorSigningKeys.Trusted`, downloads this platform's Tor Expert Bundle, requires
   the signed SHA-256, unpacks only what tor needs, runs `--version`, and moves it to `<installRoot>/v<version>/`. Every
   failure is a `TorInstallException` and leaves nothing installed. `FindInstalled(installRoot)` returns the installed
@@ -602,8 +644,10 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
   (the local channel).
   `Serialize(request)`, `Ok(id, body?)`, `Fail(id, error)`, `RebuildReply(reply, request)` (the reply as the browser
   gets it, with only the fields of that kind of request, each checked, or null when it is not a usable answer),
-  `TryReadId(json)`, `HostOf(origin)`, and `IsInsecureOrigin(origin)` (a plain http page off this computer, following
-  the browsers' rule).
+  `TryReadId(json)`, `HostOf(origin)`, `SiteForDisplay(origin, includeScheme)` (the host for a screen: an
+  internationalized name as its ASCII form followed by the Unicode form in brackets, and empty for a name that mixes
+  alphabets in one label or holds hidden characters, which `Parse` refuses as an `origin`), and
+  `IsInsecureOrigin(origin)` (a plain http page off this computer, following the browsers' rule).
 - `NativeMessaging` implements the browsers' framing (`ReadAsync` returns null at a clean end and throws
   `InvalidDataException` past `MaxIncomingBytes` or on a cut message, and `WriteAsync`). `CompanionWire` handles one
   line per message on the local channel (`ReadLineAsync(stream, maxBytes)`, `WriteLineAsync`).
@@ -612,14 +656,38 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
   `CreateServer(maxInstances, first)` (on Windows the first instance fails if the name is taken), `CreateClient()`,
   `RemoveLeftoverSocket()`, and `IsUsable` (false where a socket's path would be too long). Clients use
   `PipeOptions.CurrentUserOnly`, and on Windows the server's access list allows only the user and refuses network
-  logons. `CompanionClient.SendAsync(endpoint, request, connectTimeout, replyTimeout)` returns the reply, or null when
-  nothing listens, and on Windows lets the answering process take the foreground.
+  logons. `PeerRunsProgram(pipe, expectedProgram)` (Linux and macOS) is true when the process at the other end of a
+  connected socket runs as this user from that program file, read from the kernel (`SO_PEERCRED` and
+  `/proc/<pid>/exe`, or `LOCAL_PEERPID` and `proc_pidpath`); what cannot be read counts as another program.
+  `PeerRunsProgram(pipe, expectedProgram, out replaced)` also says whether the peer runs that program from a file an
+  update replaced since it started (`<path> (deleted)` on Linux), which still counts as another program.
+  `CompanionClient.SendAsync(endpoint, request, connectTimeout, replyTimeout)` returns the reply, or null when
+  nothing listens, throws `UnauthorizedAccessException` when the listener does not run from the caller's own program
+  file (`CompanionProgramReplacedException`, a subclass, when it runs from that file as it was before an update
+  replaced it), and on Windows lets the answering process take the foreground.
 - `NativeHost`: `TryIdentifyCaller(args, out looksLikeHostLaunch)` (Chrome's and Firefox's command lines, the
-  Browser link extension ids only), `new NativeHost(caller, forward, launchApp, startWait?, appRunning?)`,
+  Browser link extension ids only), `new NativeHost(caller, forward, launchApp, startWait?, appRunning?,
+  programReplaced?)`,
   `RunAsync(stdin, stdout)`, and `HandleAsync(message)`, which never throws and rebuilds replies with `RebuildReply`. A
   `pay` or `show` for a program that is not running starts it with `launchApp`, and one that is running but busy is
-  waited for. `BackgroundStarter.Launch(exe)` starts the program outside the browser's job or process group, and
+  waited for. `RunAsync` answers at most 20 messages a minute, then replies `too-many` and ends. A forward that throws
+  `CompanionProgramReplacedException` is answered with `ProgramReplacedSentence` and reported to `programReplaced`.
+  `RefuseAllAsync(stdin, stdout, error)` answers every message with one refusal and forwards nothing.
+  `OneStartAtATime(launchApp, guardPath)` wraps `launchApp` so that of the hosts a browser starts at once, the one
+  that opens the lock file `guardPath` without sharing starts the program and keeps the file open until its process
+  ends (a failed start lets go at once), and the others report a start under way and wait. Without a folder for the
+  file the host starts the program itself.
+  `BackgroundStarter.Launch(exe)` starts the program outside the browser's job or process group, and
   `AllowForeground(processId)` passes the foreground right.
+- `BrowserParent` checks the program that started the native host. `IsVerified(caller)` is true when the parent
+  process is a browser that may speak for that caller: on Windows `chrome.exe`, `msedge.exe` or `brave.exe` (Chrome)
+  or `firefox.exe` (Firefox), past the `cmd.exe` Chrome starts a host through, with a valid Authenticode signature
+  of its maker and the same file name in its signed version information; on Linux and macOS by the file name of the
+  parent's program alone, from one list per system (docs/BROWSER-LINK.md). `ParentWasReplaced(caller)` is true on
+  Linux when the parent is such a browser by name whose program file an update replaced; it is still refused.
+  `IsRequired(settingsPath)` is false only when the top level of that settings file holds
+  `"BrowserParentCheck": false` (`SettingName`); anything else, an unreadable file included, keeps the check on.
+  `Admits(caller, settingsPath)` combines the two. A parent that cannot be read counts as not a browser.
 - `CompanionAccess.Decide(request, connectedBrowsers, ...)` returns a `CompanionAccessDecision` for a request from a
   caller, with `BrowserKey`, `PairingKey` and `ExtensionIds` naming each caller's entries.
 - `BridgeRequestGate` holds the one receive-address allowance. `TryTake(owner, caller, host)` takes an allowance for

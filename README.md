@@ -54,15 +54,15 @@ where it stops.
 Reimplementing Monero's cryptography is the most dangerous thing a wallet can do, so Xrypt does not do it. It
 starts the official `monero-wallet-rpc` (downloaded and verified by you, or fetched and verified by the
 program, see [Getting started](#getting-started)) as a child process that listens on a random loopback port
-behind per-session credentials. It restores the wallet from its seed into a private temporary folder and talks
-JSON-RPC to it. That child process syncs against a `monerod` node, your own or a public one.
+over TLS, under a certificate and credentials made for that session. It restores the wallet from its seed into a
+private temporary folder and talks JSON-RPC to it. That child process syncs against a `monerod` node, your own or a public one.
 
 ```mermaid
 flowchart LR
     app["<b>Xrypt</b><br/>vault, duress logic, interface"]
     rpc["<b>monero-wallet-rpc</b><br/>official Monero build:<br/>keys, signing, addresses"]
     node[("<b>monerod</b><br/>a Monero node")]
-    app -- "JSON-RPC on 127.0.0.1<br/>per-session credentials" --> rpc
+    app -- "JSON-RPC over TLS on 127.0.0.1<br/>per-session certificate and credentials" --> rpc
     rpc -- "built-in Tor<br/>or your own proxy" --> node
 ```
 
@@ -89,7 +89,7 @@ address.
 | A photographed or stolen seed | A new wallet can get a seed passphrase (Monero's seed offset). Its 25 words then open it only together with the passphrase, and alone they open an empty wallet. |
 | A laptop left unlocked | Xrypt locks after the idle time you set and when the session locks or the computer sleeps (on by default, on Windows, Linux and macOS). Locking stops every wallet backend and zeroes the vault's key. |
 | Someone at the lock screen | Settings open only after a password of the vault, and with a wallet open, choosing another monero-wallet-rpc or tor takes that wallet's password, so nobody at the keyboard can hand a seed to a program of their own. |
-| A guessable password | The strength meter refuses common words, sequences, keyboard runs and repeats. |
+| A guessable password | A new or changed password, the duress password included, must be rated Fair or better by the strength meter (about 40 bits by its estimate), which discounts common words, sequences, keyboard runs and repeats. A vault made earlier keeps opening with the password it has. |
 
 ### Against malware
 
@@ -102,12 +102,12 @@ address.
 |---|---|
 | Information stealers that copy files and browser profiles, and cloud copies | They find the vault sealed and nothing else worth taking. No seed, private key or password is written in plain text unless you save a seed backup yourself, and the Browser link holds no key, seed or balance and stores nothing. A stolen vault can only be guessed at offline, at Argon2id's cost. With a seed passphrase, even a stolen seed backup opens an empty wallet, because the file says that a passphrase is needed but does not contain it. Saving a seed backup into a folder that a cloud service syncs asks first, and an encrypted seed backup, which opens only with its passphrase, is the one to keep there. |
 | Clipboard hijackers | For four seconds after an address or payment link is copied, Xrypt watches the clipboard. An address put in its place is cleared, and a warning stays until it is dismissed. Copies stay out of the Windows clipboard history and cloud clipboard and are cleared after 30 seconds. |
-| Address poisoning and lookalikes | Send and the confirmation call out an address that begins and ends like a contact's, one of the wallet's own, or one paid before, without being it. |
+| Address poisoning and lookalikes | Send and the confirmation call out an address that begins and ends with the same four characters as a contact's, one of the wallet's own, or one paid before, without being it. |
 | Screen capture, Recall, screen sharing | With [Enhanced Security](#enhanced-security) on, the window is left out of screenshots, recordings, Windows Recall and screen sharing. |
 | Hidden-VNC remote control | With Enhanced Security on, only input that Windows reports as coming from a device acts in Xrypt's window. Injected keys and clicks and faked window messages are dropped (Windows' own file dialogs are separate windows and take them), and Xrypt refuses to start on a hidden desktop. In every mode, no key press sends a payment, because *Send now* takes a click. |
 | Programs that read the window or its memory | With Enhanced Security on, the window answers no UI Automation requests, and other programs of your account cannot open Xrypt or its monero-wallet-rpc to read their memory. |
-| A fake or tampered monero-wallet-rpc or tor | *Download & install* checks the release's signature against a key pinned in the program (binaryFate's for Monero, the Tor Browser Developers' for Tor) and the download against its signed SHA-256, or installs nothing. Before every start, an installed copy must still match the hashes recorded at install. The backend is only ever started from a full path. |
-| An impostor on the wallet's port | monero-wallet-rpc listens on 127.0.0.1 only, on a random port, behind per-session credentials that never appear on a command line. Every call first checks that the port is still held by the process the program started, so no seed goes anywhere else. Web pages (cross-site requests, DNS rebinding) are refused. |
+| A fake or tampered monero-wallet-rpc or tor | *Download & install* checks the release's signature against a key pinned in the program (binaryFate's for Monero, the Tor Browser Developers' for Tor) and the download against its signed SHA-256, or installs nothing. A validly signed list older than one this computer verified before is refused as a possible replay. Before every start, an installed copy must still match the hashes recorded at install. The backend is only ever started from a full path. |
+| An impostor on the wallet's port | monero-wallet-rpc listens on 127.0.0.1 only, on a random port, over TLS under a certificate made for that session, which is the only one the program accepts, and behind per-session credentials that never appear on a command line. Every call first checks that the port is still held by the process the program started, so no seed goes anywhere else. Web pages (cross-site requests, DNS rebinding) are refused. |
 | A tampered browser connection | At every start an integrity check confirms that each browser connection still leads to this Xrypt, byte for byte, and warns when one does not. Payments that come from the browser are confirmed in the program, never in the browser. |
 
 No wallet can make an infected computer safe. A program running as you can still log what you type, read the
@@ -189,9 +189,9 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Browser link | A Chrome and Firefox extension that pays `monero:` links and addresses from web pages and gets fresh receive addresses through the program. It holds no key, seed or balance, stores nothing, and every payment is confirmed in Xrypt. |
 | Windows installers | A per-user setup program or `.msi` (no administrator rights) with a Start menu entry and an uninstaller. Neither touches the vault in `%APPDATA%`. The zip works as well. |
 | Price rates | Optional, off by default. The balance in USD, CAD, EUR or GBP beside XMR, from a chosen service (CoinGecko, Coinpaprika or Kraken), asked through the Tor or SOCKS route about every 5 minutes while a wallet is open. |
-| Check for updates | Settings can ask GitHub for the latest version. A false reply could hide an update or announce a nonexistent release. This check installs nothing. Nothing checks on its own, and nothing is downloaded. |
+| Check for updates | A button in Settings, under About, that asks GitHub once which release of this repository is the latest and says whether yours is it. Nothing checks on its own, and nothing is downloaded. The answer is not signed: a hostile network can hide a newer version or name one that does not exist, but it can install nothing. |
 | Themes | Settings, Appearance offers the dark theme (the default), a light theme, a Monero theme in black and orange, Dreamland in twilight purple and blue, Regal in white and gold, Sinister in black and gold, or the system's choice of dark or light. It is the same for every password. |
-| Cryptography | Monero wallet key derivation, signing and proofs use `monero-wallet-rpc`. Xrypt checks addresses with a local Keccak-256 implementation. The vault uses .NET AES-GCM and Konscious Argon2id. |
+| No custom key derivation, signing or proofs | Monero key derivation, signing and proofs are done by the official `monero-wallet-rpc`. The only cryptographic primitive written for the program is a Keccak-256 used to check address checksums, tested against Monero's own test vectors. The vault uses .NET's `AesGcm` and the Argon2id of the NuGet package `Konscious.Security.Cryptography.Argon2` 1.3.1. |
 
 ## Getting started
 
@@ -326,8 +326,12 @@ nothing older to find, so its first sync is fast.
 
 ### Upgrading an existing vault
 
-Back up your seeds before opening a vault with 1.0.9. The first successful unlock on writable storage
-upgrades the file to format 2. Older versions of Xrypt cannot read it. Checksum errors do not use up password attempts.
+Export a seed backup of every wallet before opening a vault with 1.0.9. The first successful unlock on writable
+storage upgrades the file to format 2, which adds a checksum. Xrypt 1.0.8 and earlier cannot read a format 2 file,
+so there is no way back to an older version except from the seeds. A vault on read-only media stays format 1.
+
+The checksum tells a damaged file from a wrong password. A damaged file is reported as damaged, never counts as a
+wrong password toward the slowdown or auto-destroy, and is never opened by force.
 If the previous encrypted copy is available, enter its password and select **Restore previous copy and unlock**.
 Recent changes may be missing. A password change retires the recovery copy.
 
@@ -388,6 +392,8 @@ so the decoy can hold several wallets too, and nothing in it mentions the other 
 program behaves the same for both. What an examiner can still learn is set out in [SECURITY.md](SECURITY.md#limits).
 
 ### Receive and send
+
+A `monero:` link opened from outside the program (a click in any application) fills nothing in Send until **Open it** is clicked.
 
 For a 106-character integrated address, check the payment ID with the recipient or ask for a subaddress.
 To proceed with the integrated address, select **Use integrated address** on the review screen before **Send now**.
@@ -674,6 +680,11 @@ was left at, and while a wallet catches up, the sync line estimates the time lef
 5. Optionally, Open them in Xrypt next to *monero: links* makes any browser hand those links to Xrypt (Windows, Linux),
    with or without the extension.
 
+The first time the extension reaches Xrypt, the program asks whether to allow it. That question needs an open
+wallet, expires after 60 seconds and goes away at a lock or a switch of wallet. Xrypt answers the Browser link only
+when a browser started the native host
+([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md#which-browsers-may-start-the-host)).
+
 A request that arrives while the vault is locked waits for the unlock, and the lock screen says only that one is
 waiting. The browser never gets a key, a seed, a balance or a wallet's name. When using the zip or tar copy,
 disconnect browsers and links in Settings before deleting or moving it.
@@ -766,14 +777,14 @@ network on the create screen resets generated seeds and heights.
 
 | Path | Contents | Secret |
 |---|---|---|
-| `%APPDATA%\Xrypt\wallets.dat` (Linux `~/.config/Xrypt/`, macOS `~/Library/Application Support/Xrypt/`) | The encrypted vault, the only persistent wallet data unless Remember sync progress is on. Settings, Restore from backup keeps the vault it replaced beside it as `wallets.dat.replaced-<date>`, and a duress wipe shreds those too. | Encrypted (AES-256-GCM, Argon2id) |
+| `%APPDATA%\Xrypt\wallets.dat` (Linux `~/.config/Xrypt/`, macOS `~/Library/Application Support/Xrypt/`) | The encrypted vault, the only persistent wallet data unless Remember sync progress is on. Each save keeps the version before it beside the vault as `wallets.dat.replaced-recovery`, which the unlock screen can restore when the vault is damaged. Settings, Restore from backup keeps the vault it replaced as `wallets.dat.replaced-<date>`. A duress wipe shreds all of those and writes a new recovery copy without the wiped profile. | Encrypted (AES-256-GCM, Argon2id) |
 | `...\Xrypt\wallets.cache` (only while Remember sync progress is on) | Each wallet's scan, kept between unlocks. Always 128 MiB, one 64 MiB part per password whatever it holds ([what it shows](SECURITY.md#remember-sync-progress)). | Encrypted (AES-256-GCM, keys from the vault) |
 | `...\Xrypt\settings.json` | Binary and tor paths, default node and network, refresh and auto-lock intervals, the Tor or proxy choice, hidden amounts, window size | No secrets, plain JSON |
 | `...\Xrypt\attempts.json` | The wrong-password count, the Slow down and auto-destroy settings, and a pending change to them | No secrets and no trace of what was typed |
 | `...\Xrypt\logs\` | Diagnostic log | Seeds, passwords and keys redacted, and nothing per wallet (no heights, nodes or send events) |
-| `%TEMP%\xrypt_*` (one per open wallet) | wallet-rpc's restored wallet files, its log and its ring database | Shredded (overwritten and deleted) at lock and exit, private to your user |
-| `%LOCALAPPDATA%\Xrypt\monero-cli\` (Linux `~/.local/share/Xrypt/monero-cli/`, macOS `~/Library/Application Support/Xrypt/monero-cli/`) | `monero-wallet-rpc`, only if Download & install put it there | Not secret (an official, signature-checked binary) |
-| `%LOCALAPPDATA%\Xrypt\tor\` (Linux `~/.local/share/Xrypt/tor/`, macOS `~/Library/Application Support/Xrypt/tor/`) | `tor` and its GeoIP files, and the bridge transport `lyrebird` with its `pt_config.json` in a `pluggable_transports` folder, only if Download & install in the Tor panel put them there | Not secret (Tor Project's signature-checked build) |
+| `%TEMP%\xrypt_*` (one per open wallet) | wallet-rpc's restored wallet files, its log and its ring database, and until it is up its credentials file and the TLS key and certificate of the session | Shredded (overwritten and deleted) at lock and exit, private to your user |
+| `%LOCALAPPDATA%\Xrypt\monero-cli\` (Linux `~/.local/share/Xrypt/monero-cli/`, macOS `~/Library/Application Support/Xrypt/monero-cli/`) | `monero-wallet-rpc`, only if Download & install put it there, and `verified-release.json`, the newest release verified here | Not secret (an official, signature-checked binary) |
+| `%LOCALAPPDATA%\Xrypt\tor\` (Linux `~/.local/share/Xrypt/tor/`, macOS `~/Library/Application Support/Xrypt/tor/`) | `tor` and its GeoIP files, and the bridge transport `lyrebird` with its `pt_config.json` in a `pluggable_transports` folder, only if Download & install in the Tor panel put them there, and `verified-release.json` as for monero-wallet-rpc | Not secret (Tor Project's signature-checked build) |
 | `%LOCALAPPDATA%\Xrypt\tor-data\` (Linux `~/.local/share/Xrypt/tor-data/`, macOS `~/Library/Application Support/Xrypt/tor-data/`) | Tor's own state (consensus cache, guard choice) while the built-in Tor is used | Not secret, but shows that Tor is used on this computer |
 | Browser connections and `monero:` links (only once turned on in Settings) | Native messaging host manifests and registry keys naming this Xrypt ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md#install)) | Not secret, but they show that Xrypt is installed |
 
@@ -918,12 +929,14 @@ and, for privacy, not the view key either.
 ## Planned work
 
 - Faster unlocks for old wallets without Remember sync progress (moving the stored restore height past spent history)
-- Reproducible builds
+- Reproducible builds, starting with the Linux archive (a pinned SDK image and fixed timestamps)
+- A second reviewer, or a recorded self-review checklist, for each release
+- A native Argon2, so the password copy the current library keeps can be erased (it needs a verified native build for each system)
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
 - Enhanced Security on Linux and macOS
 - The Browser link on the Chrome Web Store, signed and updated by the store
-- A professional third-party security audit
+- An independent, professional security audit
 
 ## License and credits
 

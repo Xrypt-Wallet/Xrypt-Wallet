@@ -33,7 +33,8 @@ Nothing is ever sent from the browser. A payment request only fills Xrypt's Send
 confirmation says that it came from outside Xrypt, from your browser and a named site, and that Xrypt cannot confirm
 who sent it), and *Send now* is pressed in the program as for any payment. If the Send form already holds a payment
 you started, or one that may have gone out and needs checking, a request does not replace it. It waits across the
-top of the window, and *Open it* puts it in the form.
+top of the window, and *Open it* puts it in the form. A `monero:` link handed to Xrypt by the system, which any
+program can send, always waits behind *Open it*, also when the form is empty.
 
 ## Install
 
@@ -67,7 +68,9 @@ top of the window, and *Open it* puts it in the form.
      `bridge@xrypt.invalid`.
 3. **Allow the extension once.** The first time the extension in a connected browser reaches Xrypt, the program
    comes forward with *A browser extension asks to connect*, naming the browser and the extension id, with *Allow*
-   and *Deny* (Allow ignores clicks for a moment after it appears). Until it is answered, the extension gets `busy`,
+   and *Deny* (Allow ignores clicks for a moment after it appears). The question is asked only while a wallet is
+   open. It expires after 60 seconds and is cleared at a lock, an idle lock and a switch of wallet or profile; using
+   the extension again asks again. Until it is answered, the extension gets `busy`,
    and after *Deny* it gets `not-connected`. The answer is kept in the settings and shown next to the browser in
    Settings. *Disconnect* forgets it, so connecting again asks again.
 4. **Optionally, let Xrypt open `monero:` links** (Windows and Linux). In Settings, Browser link, press *Open
@@ -97,20 +100,60 @@ flowchart LR
 
 - The browser starts Xrypt's own executable as the native messaging host only for the extension the manifest names
   (Chrome checks `allowed_origins`, Firefox `allowed_extensions`). The host checks the caller again from the command
-  line the browser gave it, and refuses anything else.
+  line the browser gave it, and refuses anything else. It also checks that a browser started it (see
+  [Which browsers may start the host](#which-browsers-may-start-the-host)).
 - The host carries one message at a time to the running program over a local channel that only your user account
   can open. That is a named pipe on Windows, and elsewhere a Unix socket in your private runtime folder
   (`/run/user/<uid>`) or in Xrypt's own `0700` data folder. Both ends check that the other side runs as the same user,
-  and on Windows the pipe also refuses connections from the network. Where the data folder's path is too long for a
+  and on Windows the pipe also refuses connections from the network. On Linux and macOS both ends also check the
+  program at the other end: the running program serves only a caller that runs from Xrypt's own program file (the
+  native host and a second launch are that file), and the host connects only to a program running from the same file
+  as itself. Where the system does not let the peer's program be read (a hidden `/proc`), nothing is answered. Where the data folder's path is too long for a
   socket, the Browser link and links stay off and the program says so. The channel is never moved to the shared
   temporary folder.
 - For *Pay* or *Open Xrypt* while the program is not running, the host starts it and then passes the request on.
   Status and *New address* never start it. A copy that is running but busy or still starting is waited for, never
-  started a second time.
+  started a second time. When several hosts run at once (the extension starts one for each message), one of them
+  starts the program and the others wait for it: the first to open `host-start.lock` in Xrypt's data folder without
+  sharing holds it until it ends (the system closes it however the host ends), and a host whose start fails lets go
+  at once so the next one tries. The lock belongs to the open file, not to a thread, so it cannot be left abandoned.
 - The host passes on only the fields each kind of reply has (listed below), each checked, and drops anything else
   the channel brings back.
 - A second launch of Xrypt (a `monero:` link that Windows or Linux hands to it) uses the same channel to pass the link
   to the copy already running.
+
+### Which browsers may start the host
+
+Xrypt answers the Browser link only when a browser started the native host. The extension id on the host's command
+line is text any program can pass, so the host looks at its parent process before it reads a message, and ends
+without answering when the parent is not a browser it knows. The extension then reports that it could not connect.
+
+| System | Chrome extension | Firefox add-on | What is checked |
+|---|---|---|---|
+| Windows | `chrome.exe`, `msedge.exe`, `brave.exe` (Chrome, Edge, Brave) | `firefox.exe` | The parent's file name, past the `cmd.exe` Chrome starts a host through; a valid Authenticode signature by Google LLC, Microsoft Corporation, Brave Software, Inc. or Mozilla Corporation, matching the name; and the same file name in the file's signed version information. No revocation lookup is made and nothing is fetched. |
+| Linux | `chrome`, `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge`, `microsoft-edge-stable`, `msedge`, `brave`, `brave-browser` | `firefox`, `firefox-bin`, `firefox-esr`, and `xdg-desktop-portal` (the snap of Firefox starts hosts through it) | The file name of the parent's program only, exactly (case counts). |
+| macOS | `Google Chrome`, `Microsoft Edge`, `Brave Browser`, `Chromium` | `firefox`, `firefox-bin` | The file name of the parent's program only, exactly (case counts). |
+
+- An unsigned Chromium build is refused on Windows, since its `chrome.exe` carries no signature by Google. Any
+  browser not in the table (Vivaldi, Opera) is refused on every system.
+- **After an update (Linux).** A browser updated while it runs reads `<path> (deleted)` in `/proc/<pid>/exe`, and so
+  does a running Xrypt whose program file was replaced. A deleted path never counts as a match, so the Browser link
+  stays refused, but the host no longer ends without a word: it answers each message with "Xrypt or the browser was
+  updated since it started. Restart it to use the Browser link." and writes that once to Xrypt's log and to the
+  browser's log of the host. Restart whichever was updated (or both).
+- Connect still writes only Chrome's and Firefox's registrations ([Paths it writes](#paths-it-writes)). The table says
+  which parents the host accepts, not which browsers Connect sets up.
+- What the check does not stop: on Linux and macOS a program running as you can name its own file `chrome` or
+  `firefox`. On Windows a program running as you can start the host with a browser process named as its parent
+  (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), so there the check is defence in depth, like the `settings.json` switch
+  below, not a boundary against a program running as you. On every system a program running as you can start the real browser with an extension of its own that
+  claims the id (Firefox lets an unpacked add-on choose its id). The *Allow* question in Xrypt is still the step a
+  person answers.
+- The extension did not change for this, so there is no new version of it to install.
+- **For testing only:** the check is on by default, and a top-level `"BrowserParentCheck": false` in Xrypt's
+  `settings.json` turns it off. A missing, unreadable or damaged file, or any other value, keeps it on. No screen and
+  no request changes it; only an edit of the file does, which the end-to-end runs make because they start the host
+  from a test program and not from a browser. Do not turn it off on a computer you use.
 
 ## Protocol, version 1
 
@@ -157,11 +200,11 @@ A refusal is `{"v":1,"id":...,"ok":false,"error":{"code":...,"message":...}}` wi
 
 | Code | Meaning |
 |---|---|
-| `bad-request`, `too-large`, `unsupported-version`, `unknown-type` | The request itself was refused. |
+| `bad-request`, `too-large`, `unsupported-version`, `unknown-type` | The request itself was refused. An `origin` whose internationalized name mixes alphabets in one label (Latin with Cyrillic or Greek, or Cyrillic with Greek; Latin with Han, kana or Hangul is accepted), or holds hidden characters, is a `bad-request`. |
 | `not-running`, `no-vault`, `locked` | The program is not running, has no vault, or is locked. |
 | `not-ready` | The wallet is still starting, or the program is busy. |
 | `busy` | A payment is being confirmed in the program, or another screen covers the wallet. |
-| `too-many` | More than 6 payment requests, 5 new addresses, 10 *show*, 10 *copy*, 3 pairing questions or 60 *status* requests a minute from one sender (Chrome, Firefox, a link). |
+| `too-many` | More than 6 payment requests, 5 new addresses, 10 *show*, 10 *copy*, 3 pairing questions or 60 *status* requests a minute from one sender (Chrome, Firefox, a link); more than 20 messages a minute through one native host, which then ends; or more than 20 requests a second to the program over all connections. |
 | `failed` | The request failed. |
 | `not-connected` | This browser is not connected in Xrypt's Settings. |
 
@@ -192,10 +235,22 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   the site that made it). A frame inside the page with no web address of its own (srcdoc, about:blank or data:) names
   no site, since another site's frame embedded in the page can write one.
 - **Other extensions.** The native host answers only the Browser link's id (Chrome checks the origin, Firefox the
-  add-on id, and the host checks both again). An unpacked extension carrying the Browser link's public key gets the same
+  add-on id, and the host checks both again), and only when a browser started it
+  ([Which browsers may start the host](#which-browsers-may-start-the-host)). An unpacked extension carrying the Browser link's public key gets the same
   Chrome id, so this keeps out other installed extensions, not a copy someone loads on purpose.
 - **Other people on the computer.** The local channel is limited to your user account. A server or client running as
   anyone else is refused, and on Windows so is your own account connecting from another computer.
+- **Another program on the channel (Linux and macOS).** The running program serves only Xrypt's own program file, and
+  the host and a second launch send only to a copy running from their own file, so a program of your account that
+  connects to the socket, or removes it and listens in its place, is not answered. Two copies of Xrypt installed in
+  different places do not hand links to each other. A program that injects code into a real copy as it starts
+  (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`) is not stopped by this.
+- **A lookalike site name.** A site with an internationalized name is shown in both forms, the ASCII one (`xn--...`)
+  first and the Unicode one after it in brackets. A name that mixes alphabets in one label (Latin and Cyrillic, Latin
+  and Greek, Cyrillic and Greek) is refused; Latin with Han, kana or Hangul (`e家.example`) is accepted, as the
+  Unicode restriction levels (UTS #39, highly restrictive) allow. A name written
+  wholly in one alphabet that looks like another (all Cyrillic letters that read as Latin) is not refused; its
+  `xn--` form, shown first, is the sign to look for.
 - **A compromised browser tab.** Browser content runs sandboxed. It cannot open the channel, and nothing the program
   sends back is a secret.
 - **An address swapped by something else.** A payment request is only ever a proposal in the Send tab, with where it
@@ -219,11 +274,17 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   starts is noticed and reported, but one that joins it after Xrypt has started is not.
 - **Floods.** At most 6 payment requests, 5 new addresses, 10 *show*, 10 *copy*, 3 pairing questions and 60 *status*
   requests a minute are accepted from each sender (Chrome, Firefox, a link). Links, which any program can send, do
-  not use up a browser's allowance. A pairing question asked again while it shows changes nothing, so it neither
-  raises the window nor restarts the hold on Allow, and the window comes forward at most every two seconds. A message
+  not use up a browser's allowance. One native host answers at most 20 messages a minute, the running program
+  accepts at most 20 requests a second over all connections, and only one host at a time starts the program. The
+  20-a-second limit is one budget shared by browsers and `monero:` links, so a program flooding links can hold a
+  browser's requests back for that second; this is accepted, since it delays and reveals nothing. A pairing question asked again while it shows changes nothing, so it neither
+  raises the window nor restarts the hold on Allow, and the window comes forward at most every two seconds. An
+  extension not yet allowed gets one fixed sentence whether a wallet is open or not, so its reply tells nothing about
+  the program's state. A message
   over 64 KiB from the browser, or a request over 16 KiB on the local channel, is refused.
 - **Someone at the locked computer.** While Xrypt is locked, its lock screen says only that a payment request is
-  waiting, not where it came from. A request waits at most 10 minutes.
+  waiting, not where it came from. A request waits at most 10 minutes. The pairing question is never shown on the
+  lock screen: it needs an open wallet and is cleared at a lock.
 
 ### What it does not protect against
 
@@ -270,4 +331,6 @@ input later, close Xrypt and start it once with `Xrypt.exe --no-enhanced-securit
   (`src/Xrypt.Engine/Browser/BrowserRegistration.cs`).
 - The end-to-end runs exercise the real native host. The Linux headless run and the Windows run of the published exe
   ask for status, a receive address and payments (one into an empty form, one held behind *Open it* over a form the
-  user changed, one while locked), and check what happens on the program's own screens.
+  user changed, one while locked), and check what happens on the program's own screens. Both write
+  `"BrowserParentCheck": false` into the settings file of their own test profile, because they start the host
+  themselves ([Which browsers may start the host](#which-browsers-may-start-the-host)).

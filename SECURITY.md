@@ -36,9 +36,9 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 |---|---|---|
 | A copied vault file | Sealed with AES-256-GCM under an Argon2id key. | A weak password, guessed offline at Argon2id's cost. |
 | Coercion | A duress password opens a decoy that looks like a real profile. | Copies of the vault taken at different times, a wipe flag read offline, and observation beyond the file. |
-| The local wallet RPC | Loopback only, per-session credentials, and a port-ownership check before every call. | On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
-| Download certificates | Online revocation checks are disabled to avoid contacting certificate authorities outside the selected route. | A revoked certificate may still be accepted. Xrypt separately verifies signed hashes for wallet-rpc and Tor downloads. |
-| Memory | Windows seals the vault key in memory between uses. On Linux and macOS a process memory capture can read it even when the pages are locked. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
+| The local wallet RPC | Loopback only, TLS under a certificate made for each session that the program pins, per-session credentials, and a port-ownership check before every call. | A program running as you, which can read the session's files while the backend starts. On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
+| Download certificates | No revocation check is made, online or offline, and no missing certificate is fetched, so the TLS handshake for a download never leaves the chosen route (Tor or the user's proxy). What gets installed is decided by signatures: Tor and monero-wallet-rpc are installed only when their checksum list verifies with the publisher key built into Xrypt and the download matches the signed checksum. *Check for updates* connects under the same rule and downloads nothing. | A revoked but unexpired certificate is accepted. Whoever holds it can see or block a download, but cannot change what is installed without the publisher's signing key. For *Check for updates*, they can hide a newer version or name one that does not exist. |
+| Memory | The vault key is sealed in RAM on Windows; on Linux and macOS the pool is locked in RAM but readable by a whole-process capture. Password fields avoid strings. | Seeds and keys of the open profile, the memory of monero-wallet-rpc, and the Argon2 library's own copy of a password, which the program cannot zero (not observed after collection). |
 | Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
 | Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
@@ -90,16 +90,28 @@ or alter a salt so that even the correct password fails and counts toward auto-d
 the header CRC. Damage to a legacy slot can still look like a wrong password before migration.
 
 On a normal save, Xrypt keeps the prior encrypted generation as `wallets.dat.replaced-recovery`.
-A person with both files can see which slots changed. A password change retires this copy, and duress wipes
-and auto-destroy include it with the other replaced copies. Independent backups remain outside Xrypt's control.
+A person with both files can see which slots changed. A password change retires this copy, and auto-destroy removes
+it with the other replaced copies. A duress wipe shreds it as well and then writes a new one from the wiped vault, so
+the folder shows the same files as after a normal unlock and no copy keeps the wiped profile. A copy that cannot be
+refreshed because another program holds it open does not stop a save: the older copy stays until the next save.
+Independent backups remain outside Xrypt's control.
 If the current vault is damaged, the unlock screen can offer the previous copy. Restoring requires a valid password
 for that copy, uses the usual attempt limiter and can lose recent changes. The damaged file is retained under
-a dated name unless a wipe applies. Xrypt refuses to force-open a damaged file.
+a dated name unless a wipe applies. A restore with a duress password that wipes still leaves a recovery copy, with the
+wiped slot replaced by random bytes and the copy's earlier modification time. When such a restore cannot be written,
+the copy that held the wiped profile is shredded, so a later attempt cannot restore that profile, and the wiped slot
+in the damaged file itself is overwritten in place with random bytes (same size and modification time), because the
+pending wipe is kept in memory only and would not survive a restart. Xrypt refuses to force-open a damaged file, and
+it offers the recovery copy only for a file that starts with the vault's magic bytes or is no vault at all: a file of
+a newer vault format is never replaced.
 
 An open wallet refuses to
 save into a vault whose header or parameters changed under it, so such a change is never made permanent. A vault
 is refused if Argon2 would use more than 1 GiB of memory or 8 GiB of total work across two slots and both
-password forms. Each slot uses its own salt.
+password forms. A password change is held to the same 8 GiB before its first derivation: it derives at most eight
+keys (an unlock's four, the new password's three forms on the other slot, and the new key), so a vault whose settings
+need more than 1 GiB of passes per key (the default 256 MiB and 4 passes is exactly that) cannot have its password
+changed, and the change stops with a message without counting an attempt. Each slot uses its own salt.
 Xrypt creates every vault with 256 MiB and 4 passes, and a save or a password change keeps the settings the
 header holds, so a vault restored from a copy made with other settings keeps them. Creating a vault
 never replaces a file that appeared while its keys were being derived.
@@ -159,8 +171,10 @@ has to be indistinguishable from the inside as well.
   open wallet changes that profile's password only, whichever it is. A duress unlock does the same key
   derivation work as a normal one.
 - Wipe-on-duress fires whenever the duress password opens the vault (an unlock, or a change of its
-  password), then clears its own flag by re-sealing with the key already derived, which takes no extra
-  time. The vault then holds a single profile. A check that only asks whether a password belongs to the
+  password), then clears its own flag by re-sealing with the key already derived, which needs no extra key
+  derivation. It is not free, though (see Limits): the wipe adds two vault writes flushed to disk, a recovery copy and
+  a shred, milliseconds against the seconds of Argon2, which a careful timing can measure. The vault then holds a
+  single profile. A check that only asks whether a password belongs to the
   vault (in front of Settings, or to turn Enhanced Security off) opens nothing and writes nothing, in the
   same way for both passwords, so a duress password typed there does not wipe.
 - The log records nothing that differs between the two profiles (no nodes, restore heights or send events).
@@ -216,9 +230,18 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   folder could not be flushed, since overwriting it before the save is on disk could cost both versions, and a
   write that carries a duress wipe removes it, and overwrites the version that write replaces, at once), backup and
   sync-client activity, and file-system
-  journals can show that an unlock happened. A duress unlock also shreds the
-  `wallets.dat.replaced-*` copies. A copy of the vault taken before and after an unlock still shows which slot
-  changed, which is the opened one.
+  journals can show that an unlock happened. A duress unlock that wipes also shreds the
+  `wallets.dat.replaced-*` copies, then writes the vault once more as a normal unlock does, which puts back a
+  recovery copy without the wiped profile. Dated copies that a restore kept stay gone. On Linux and macOS, in a
+  folder that cannot be flushed, the recovery copy is not put back, and a wipe written as the program closes leaves
+  none, so those cases still differ from a normal unlock. Three more differences remain. A duress unlock that wipes
+  writes the vault twice where a normal unlock writes it once, which a file-system journal could show. The extra work
+  (the second vault write, each flushed to disk, the recovery copy and the shred of the earlier copies) makes such an
+  unlock measurably slower, by milliseconds against the seconds the key derivation takes, so someone who times unlocks
+  closely could tell it apart. And at the
+  first unlock of a format 1 vault, a normal unlock leaves the 524,396-byte format 1 file as the recovery copy,
+  while a duress unlock that wipes leaves a 524,412-byte format 2 copy. A copy of the vault taken before and after
+  an unlock still shows which slot changed, which is the opened one.
 - **A wipe flag read before it fires.** With wipe-on-duress on, someone who decrypts the decoy offline,
   without the program ever opening it, can read `wipeOther: true` and infer that a second profile exists.
   The instruction has to be readable with the duress password. Once the program opens the decoy, the flag
@@ -273,6 +296,12 @@ screen, the current password asked for a password change counts with the lock sc
   count. The same person can copy `wallets.dat` and guess at the copy for less, which the count never covers
   either. A wipe that could not be written yet is applied before the test, so the test never answers for a wiped
   slot.
+- **Where the count is applied.** The engine counts inside two of its own calls: a password change made while no
+  profile is open, and a restore of the recovery copy. Every other password test (unlock, the Settings gate, a
+  password asked again in an open wallet) is counted by the program around the engine's call, not inside it. A test
+  lists every public engine method that takes a vault password, so a new one cannot be added without being placed
+  in one group or the other. Other software that calls the uncounted engine methods directly gets no slowdown from
+  them, as with a copy of the vault guessed at elsewhere.
 - **Turning protection down waits 24 hours.** A milder slowdown, auto-destroy turned off, or a higher count
   is kept as a pending change that applies a day later and can be canceled. Turning protection up applies
   at once. A decoy holder therefore cannot simply switch it off first.
@@ -303,7 +332,7 @@ screen, the current password asked for a password change counts with the lock sc
   window) can set it off. Keep the seeds on paper.
 
 The count is a file beside the vault. Anyone with access to the data folder can edit or delete it, or
-restore an older `attempts.json`, and a clock moved forward ends a wait and the 24-hour period early. Above
+restore an older `attempts.json`, and moving the clock forward can shorten a wait. The 24-hour protection change requires both the UTC deadline and elapsed time while Xrypt is running. After a restart the remaining delay depends on the wall clock. Above
 all, none of this slows down guessing at a copy of `wallets.dat` taken elsewhere (a backup, a cloud sync, a
 removed drive, old blocks on an SSD). The program never runs there, and only the strength of the password
 and the cost of Argon2id protect the copy. `attempts.json` moves with `wallets.dat`: when moving the vault
@@ -384,17 +413,27 @@ credentials made for each session. They are passed through a private configurati
 the proxy and the node's trust and TLS settings go into the same file, so only the port is visible there. The file is
 shredded once the server is up, and its line is written from bytes made for it and then cleared, never built
 as text in a buffer the runtime shares and reuses without clearing. This keeps web pages (cross-site POSTs,
-DNS rebinding) and other local users from driving the open wallet.
+DNS rebinding) and other local users from driving the open wallet. The session folder's `wallet` and `ringdb`
+folders are created `0700` themselves, whatever the umask.
 
-Digest authentication cannot authenticate the server, because monero sends no `rspauth`. Before any seed is
+Digest authentication cannot authenticate the server, because monero sends no `rspauth`. The backend therefore
+serves its RPC over TLS only (`--rpc-ssl enabled`, never the mode that also answers plain HTTP), with a P-256 key
+and a self-signed certificate that the program makes for each session. The program's client accepts that one
+certificate and no other, whatever its name, dates or chain, so a program that took the port cannot complete the
+handshake and receives no request. Digest is still required on top. The key and the certificate are written to
+the session folder like the credentials file (`0600`) and shredded with it once the server is up; the backend
+keeps serving from its memory. Until then a program running as you can read them, as it can read the credentials
+file, and such a program can do more than that already.
+
+Before any seed is
 sent, before each call after that (including the calls that restore a wallet's subaddresses and check its
-keys), and before and after a new seed is generated, the program checks that every listener that could answer
+keys), and before and after a new seed is generated, the program also checks that every listener that could answer
 on that port belongs to the process it started and that the process is still running (Linux, Windows, macOS).
 
-- On Windows, a listener of another program on every address (`0.0.0.0`) beside the backend's own
-  `127.0.0.1` listener does not count, because a connection to `127.0.0.1` reaches the more specific listener,
-  and Windows lets another account bind the wildcard beside it. Linux counts such a listener and refuses (its
-  kernel refuses that bind in the first place).
+- A listener of another program on every address (`0.0.0.0`) beside the backend's own `127.0.0.1` listener is
+  refused on all three systems. Windows lets another account bind the wildcard beside it, and the program does
+  not rely on the more specific listener winning. Other software that holds the same port on all addresses
+  therefore stops a launch on that port, and the launch tries another one.
 - IPv6 listeners do count. One on `::ffff:127.0.0.1`, or a dual-stack one on `::`, also takes a connection
   to `127.0.0.1`.
 - While the program waits for the backend to come up (before that check), it reads at most 64 KiB of an
@@ -404,14 +443,14 @@ on that port belongs to the process it started and that the process is still run
 - The waiting requests use a connection of their own, which is closed once the backend answers. Every request
   after the check goes over a connection made after it, while the backend holds the port, so a program that
   accepted a waiting request and then gave the port back receives nothing secret on that connection.
-- The check is a snapshot of the listener tables. .NET sends a request body before its Digest answer, so a
-  program that takes the port between the check and a request would see that request. Seed requests are
-  checked right before they are sent.
+- The check is a snapshot of the listener tables. .NET sends a request body before its Digest answer, so
+  without TLS a program that took the port between the check and a request would see that request. With the
+  session certificate pinned, such a program fails the handshake before any request is sent. Seed requests are
+  still checked right before they are sent.
 - The check fails closed. If ownership cannot be confirmed (a system other than these three, an unreadable
   listener table, a program that is missing) nothing is sent.
-- On macOS every listener on the port counts, including one on all addresses beside the backend's own, so that
-  case refuses where Windows does not (Linux refuses it too). It reads one list of all accounts' sockets, so a listener of another account
-  is seen.
+- On macOS every listener on the port counts, including one on all addresses beside the backend's own. It reads
+  one list of all accounts' sockets, so a listener of another account is seen.
 - A port found taken that way (another backend starting at the same moment, as happens when several wallets
   open at unlock, or any other program) makes the launch try a new port, up to three in all. Whatever held
   the port has been sent nothing.
@@ -693,6 +732,11 @@ The data folder is `0700`, and everything the program writes in it (vault, setti
 is `0600`, whatever the umask. A folder above it that the program has to create inside your home folder (a
 missing `~/.config` on a new account) is `0700` too, so another account cannot swap the data folder through it. An existing data folder is tightened at startup. A link is never followed to
 change a mode, so a data folder that is a link to a folder of your own keeps the mode you gave that folder.
+The files the program appends to (the logs) are opened without following a link at their name: with `O_NOFOLLOW` on
+Linux and macOS, and on Windows by opening the name itself and refusing a symbolic link or a junction, so nothing
+can swap a link in between a check and the open. A new log file is created exclusively, which also fails on a link.
+Another kind of Windows reparse point, such as a cloud placeholder, and other Unix systems keep the earlier check
+followed by the open.
 Vault exports and history exports are also written `0600` when the save dialog returns a local path, and a seed
 backup is written only through a local path, set to `0600` and read back. Without this, a umask of `022` (the
 common default) would leave the vault and any seed backup readable by every account on the computer. On Windows the per-user profile access lists on `%APPDATA%` give the same
@@ -812,8 +856,17 @@ in Settings) does what a careful person does by hand, and installs nothing unles
    `~/.local/share/Xrypt/monero-cli` on Linux). It replaces an older copy, but never a newer one already on
    disk, and never installs a release older than the built-in minimum (`WalletRpcInstaller.MinimumVersion`).
    The signature must carry a creation time. One dated more than a day ahead of this computer's clock, before
-   its key was made, or past its own or its key's expiry is refused. An older list that is validly signed is
-   still accepted; the minimum version above keeps that from installing an old release.
+   its key was made, or past its own or its key's expiry is refused.
+4. The install folder keeps `verified-release.json`: the highest version and the newest signature time that a
+   verified list has shown on this computer. A validly signed list that is older on either count is refused as a
+   possible replay, also when the newer install is gone. A record that cannot be read stops the install and says
+   which file to delete. The record is not signed. A program running as you can edit or delete it, and such a
+   program can already change what is installed.
+5. The extracted binary is hashed through a handle that stays open through the trial run, and `install.json`
+   records that hash. On Windows the open handle keeps other programs from writing, renaming or deleting the file
+   in between. Linux and macOS do not enforce that, so there the hash is taken just before the run. On every system
+   the file is hashed again after it is moved into place, and a file that changed is removed and nothing is
+   installed.
 
 This trusts the copy of binaryFate's key in the Xrypt release you are running (check that release against its
 `SHA256SUMS`) and that key itself. A build signed with it is accepted, and one that is not signed with it is
@@ -832,8 +885,10 @@ monero-wallet-rpc installer and installs nothing unless every step succeeds.
 
 1. It asks Tor Project's update channel (`aus1.torproject.org`) which Tor Browser release is current. That
    answer is not signed, so it is used only to pick a folder. It must be a plain version number (ASCII
-   digits and dots only), not older than the built-in minimum (`TorInstaller.MinimumVersion`, 15.0), and not older than
-   a Tor already installed.
+   digits and dots only), not older than the built-in minimum (`TorInstaller.MinimumVersion`, 15.0), not older than
+   a Tor already installed, and not older than the newest release whose checksum list verified on this computer
+   before (`verified-release.json` in the install folder, as for monero-wallet-rpc, with the same limit). Once the
+   list of step 2 verifies, its signature time is compared with that record too, and an older one is refused.
 2. It fetches that release's `sha256sums-signed-build.txt` and its detached signature from
    `dist.torproject.org`, and checks the signature against the Tor Browser Developers key, which ships inside
    the program (exported unchanged from Tor Project's own WKD). Only the current signing subkey
@@ -848,7 +903,12 @@ monero-wallet-rpc installer and installs nothing unless every step succeeds.
    bridge transport: `tor/pluggable_transports/lyrebird` (`lyrebird.exe` on Windows) and that folder's
    `pt_config.json`, nothing else from it (not `conjure-client`). Entry names are compared exactly, and no path from
    inside the archive decides where a file is written. It runs tor once with `--version` and lyrebird with
-   `-version`, which must answer with its version line, and installs them in your user profile
+   `-version`, which must answer with its version line. Every file is hashed before those runs.
+   On Windows only, tor and lyrebird are also held open through the runs, as the monero-wallet-rpc binary is, so they
+   cannot be overwritten meanwhile; on Linux and macOS the share mode holds nothing. The libraries beside tor are
+   hashed before the run but never held, on any system. After the move every file is hashed again, and a change
+   (a library swapped during the run, or tor itself on Linux and macOS) removes them and installs nothing. It installs
+   them in your user profile
    (`%LOCALAPPDATA%\Xrypt\tor` on Windows, `~/.local/share/Xrypt/tor` on Linux), with lyrebird and its
    `pt_config.json` in a `pluggable_transports` folder beside tor, restricted to your account.
 5. Its `install.json` records the SHA-256 of every file, lyrebird and `pt_config.json` included (`transports`).
@@ -898,8 +958,10 @@ never on GitHub, in CI or in the repository, which holds only the public key (`r
 its fingerprint (`release-key/FINGERPRINT`). The program does not embed the key and the archives do not carry it, but
 the README.md and SECURITY.md in every archive print the fingerprint, so a copy of an older release can confirm a new
 one. The release workflow never signs. It refuses to draft a release while no key is published, the maintainer signs
-the draft's `SHA256SUMS` and adds the signature before publishing, and the run that publishing starts checks the
-published signature against the pinned fingerprint and fails loudly when it is missing or wrong. That check cannot
+the draft's `SHA256SUMS` and adds the signature before publishing. A manual run of the workflow with `check_draft`
+checks the draft's signature against the pinned key before Publish is pressed and fails when it is missing or wrong
+(the rule is in [RELEASE.md](RELEASE.md#signing-the-checksums)), and the run that publishing starts checks the
+published signature the same way and fails loudly. That last check cannot
 undo a publish. [README.md](README.md#verify-a-download) shows how to check a download yourself.
 
 ## Network and Tor
@@ -1036,7 +1098,10 @@ address, so it is told `untrusted-daemon=1` for every node that is not your own 
 with the node address, not on the command line). The trust is decided
 then and is not checked again while the wallet stays open: if your monerod stops and another account takes its
 port, wallet-rpc keeps treating that node as trusted until the next node switch or unlock. *Check spent outputs
-again* is still checked at the moment it runs. A node another account runs (a monerod system service, for example) is still
+again* is still checked at the moment it runs, and it asks for more: every process listening on the node's port
+must run one program file named `monerod` (`monerod.exe` on Windows), so a development server or another tool of
+your own account on that port does not receive the key images. Only the file's name is compared. A program of your
+account that is named `monerod` passes, and such a program can already read the wallet's session. A node another account runs (a monerod system service, for example) is still
 reached directly, and is treated like a remote node for these purposes.
 
 ### One reading of a node address
@@ -1091,9 +1156,20 @@ without `--daemon-ssl-allow-any-cert`, and accepts the node only when it shows t
 through Tor or a proxy alike. The program's own checks (Test, Add to backups, the sync line and the watch for a silent
 node) apply the same rule. Only the certificate the node shows is compared, not the chain above it or the name in it,
 which is how wallet-rpc checks a pin, so a certificate from a public authority is pinned by the node's own
-certificate and never by the authority's. monero-wallet-rpc reads a pin only when it starts, so pinning another
+certificate and never by the authority's. Pinning another
 certificate than the one the wallet's backend runs under, removing a pin, and any move to or from a pinned node restart
-the wallet's backend (it resumes where it stopped, without a rescan). A live node switch never carries a pin.
+the wallet's backend (it resumes where it stopped, without a rescan), so every certificate decision takes the
+launch path.
+
+A node switch made on a running backend (`set_daemon`, which the engine offers to other callers and the program
+uses where no restart is needed) follows the same rules. To a pinned `https://` node it sends the pin
+(`ssl_allowed_fingerprints`) with `ssl_allow_any_cert` false. `ssl_allow_any_cert` true goes only to a node you
+chose to use without checking, a node on this computer, and an `.onion` or `.i2p` node. The switch without a check
+reads your choice from the open wallet's own record (its node or a backup marked not to be checked) and refuses any
+other node, so no caller of the engine can send `ssl_allow_any_cert` for a node you did not choose to leave unchecked. An `https://` node on
+another computer whose certificate has not been read yet is refused for a live switch, because only a launch reads
+a certificate first. This was probed with monero-wallet-rpc 0.18.5.4, which applies the pin to the running wallet,
+connects under the right one and refuses another certificate.
 
 When a pinned node shows another certificate, nothing syncs from it, since wallet-rpc refuses it too. The sync line
 says the certificate changed, a closable notice gives the new fingerprint, and after about a minute the wallet moves to
@@ -1142,9 +1218,16 @@ listening, but someone who can intercept the connection can impersonate the node
 that is not pinned is treated the same way, without being asked: nothing crosses a network to reach it, and another
 account on its port is what the owner check above is for, so it is never read first, and Manage can still pin it. A
 `.onion` node reached through Tor (the built-in Tor, or your own SOCKS proxy) is encrypted and authenticated by Tor
-itself, and is not offered a pin. The short-lived backends that only make a new seed, or check that a seed or keys
-typed for a new wallet open, do not read a certificate first either: they read the wallet's address and stop, and a
-pinned node keeps its pin there. The check before a secure wallet opens reads the stored wallet's node first like the
+itself, and is not offered a pin. The short-lived helper backends that only make a new seed, or check that a seed or
+keys typed for a new wallet open, do not read a certificate first either, so for a node not pinned yet they start
+with `--daemon-ssl-allow-any-cert`, like a node you chose not to check. They do reach the node you entered: making a
+seed asks it for the chain height, and a check may start a scan before it reads the address and stops. What they get
+from it stays in a throwaway wallet that is deleted: the seed and the address are made or read on this computer, and
+the restore height of a new seed comes from the program's own reading of the node, not from the helper. So someone who
+can intercept that connection learns that a wallet is being made or checked and from which height, which the real
+backend, pinned or read first, tells the node anyway, and can answer the helper wrongly to no effect. A pinned node
+keeps its pin there, and a node you chose not to check stays unchecked; only a node not yet read is reached unchecked
+(`MoneroProcessManager.LaunchTrust`). The check before a secure wallet opens reads the stored wallet's node first like the
 secure wallet itself.
 
 The program's own checks follow the backend: a pinned node, and the wallet's node under the certificate read at its
@@ -1231,7 +1314,9 @@ age, and a figure older than an hour is not shown.
 
 ## Check for updates
 
-A false response can hide a release or report a version that does not exist. The check only reads version information.
+The answer is not signed. A hostile network, or whoever holds a certificate for the address, can hide a newer
+version or name one that does not exist. It can install nothing, because the check only reads a version and nothing
+is downloaded. Verify a release itself as [README.md](README.md#verify-a-download) describes.
 
 Nothing checks for updates on its own. Each press of *Check for updates* (Settings, under About) sends one `GET`
 over https to a fixed address, `api.github.com/repos/Xrypt-Wallet/Xrypt-Wallet/releases/latest`, and reads only
@@ -1287,8 +1372,10 @@ same four characters as a contact's, one of this wallet's addresses, or one paid
 - A payment cannot be reviewed until the account's addresses have been read once after an unlock or a switch.
 - Every recipient that looks like a known address is named on the confirmation, and *Send now* looks once more,
   so a lookalike that only became known after the review stops the click once (and holds the button again).
-- Eight independent Base58 characters have 58^8 possible combinations. Monero prefixes depend on the network and
-  address type, so that figure cannot predict the chance of a match. Check the full address.
+- Four characters at each end are compared. Eight independent Base58 characters have 58^8 combinations, about
+  1.3 x 10^14 (the three at each end compared before 1.0.9 gave 58^6, about 3.8 x 10^10). The first characters of
+  an address depend on the network and the address type and are not random, so a real match, and the work of
+  grinding one, is less than those figures say. Check the full address.
 - Paying a lookalike once does not make it trusted. Only contacts and this wallet's own addresses count as known.
   A contact's address is checked for its shape when saved, not for its checksum, so a mistyped one is kept and
   counts as known (paying it is refused at *Review*, which checks the checksum). Contact names and notes are shown
@@ -1296,6 +1383,10 @@ same four characters as a contact's, one of this wallet's addresses, or one paid
 - On the Send form and in the review, the warning sets the address beside the known one (a recipient's at its
   own row, or under its own heading), with the characters that differ in bold and underlined (not by color
   alone), and the first and last six characters of every recipient are set apart in the form and in the review.
+
+An integrated address (106 characters, a primary address with a payment ID in it) is still accepted, since old
+payment requests use one. The review then shows a note asking for a subaddress where possible, and *Send now* stays
+off until *Use integrated address* is pressed, which also closes the note.
 
 Neither check stops malware that changes what Xrypt itself shows, or a lookalike of an address Xrypt has never
 seen. Compare the whole address when it matters.
@@ -1435,9 +1526,12 @@ A key tied to this computer (its TPM, Windows Hello) would do the
 same against a stolen seed but would also lose the funds with the computer, and Xrypt does not do that.
 
 **Weak passwords.** Argon2id raises the cost of each guess, but a short or common password can still be guessed
-offline by anyone with a copy of the vault. Use a long passphrase with high entropy. The program refuses the
-weakest passwords (common words, sequences, keyboard runs, repeats), but its estimator is a heuristic, not a full
-dictionary model (`zxcvbn` would be better).
+offline by anyone with a copy of the vault. Use a long passphrase with high entropy. A new or changed vault
+password, the duress password included, must be rated Fair or better, which the program's estimate puts at 40 bits
+or more; up to 1.0.8 the floor was Weak, 28 bits. A vault made earlier still opens with a weaker password and is
+not made to change it. The estimate discounts common words, sequences, keyboard runs and repeats, but it is a
+heuristic, not a full dictionary model (`zxcvbn` would be better), so a password it rates Fair can still be easy to
+guess. The floor is applied by the program's screens, not by the engine.
 
 **What you export or share.** History CSV exports are plain text and list every payment; the sheet before the export asks which rows and columns to write, and leaves the notes out unless they are chosen, and a transaction ID in the file lets anyone holding it find the payment on the chain. A payment proof (a
 transaction key) proves one payment and nothing else. A reserve proof tells whoever checks it how much was proven
@@ -1462,7 +1556,10 @@ open a payment request for review or bring the window forward. It never reads th
 sender names itself ("chrome", "firefox" or "link"), and a program running as you can claim any of these, so this
 limits what an install that never used the Browser link exposes but does not authenticate anyone.
 
-The first time a connected browser's extension reaches the program, the program asks *A browser extension asks
+Pairing requires an open wallet. The question expires after 60 seconds and is cleared when the wallet leaves the
+screen: at a lock, an idle lock, a switch to another wallet or profile, or when Settings or another screen opens. A
+repeated request does not extend it, and *Allow* pressed after it expired records nothing.
+The first time a connected browser's extension reaches the open wallet, the program asks *A browser extension asks
 to connect*, naming the browser and the extension id, with Allow and Deny (Allow is held for a moment, like
 *Send now*). It remembers the answer until that browser is disconnected. This makes a first contact visible,
 including an unpacked copy carrying the same key (it has the same id, so the question looks the same, and if you
@@ -1483,6 +1580,53 @@ temporary add-on, or an unsigned one in Firefox Developer Edition or Nightly, ca
 [docs/BROWSER-LINK.md](docs/BROWSER-LINK.md)). For such an add-on the *Allow* question is the only barrier, and an
 earlier *Allow* for Firefox also covers it.
 
+**The native host answers only when a browser started it.** The extension id on the host's command line is text any
+program can pass, so the host also checks its parent process before it reads a message, and exits when the check
+fails.
+
+- On Windows the parent, looking past the `cmd.exe` through which Chrome starts a host, must be `chrome.exe`,
+  `msedge.exe` or `brave.exe` for the Chrome extension and `firefox.exe` for Firefox. The file must carry a valid
+  Authenticode signature (checked without a revocation lookup and without fetching anything) whose signer is Google
+  LLC, Microsoft Corporation, Brave Software, Inc. or Mozilla Corporation, matching the file name, and the file's
+  signed version information must carry that same file name, so another signed program of the same maker does not
+  pass. An unsigned Chromium build is refused.
+- On Linux and macOS only the file name of the parent's program is compared, exactly (case counts), from one list per
+  system:
+
+  | Extension | Linux | macOS |
+  |---|---|---|
+  | Chrome | `chrome`, `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `microsoft-edge`, `microsoft-edge-stable`, `msedge`, `brave`, `brave-browser` | `Google Chrome`, `Microsoft Edge`, `Brave Browser`, `Chromium` |
+  | Firefox | `firefox`, `firefox-bin`, `firefox-esr`, `xdg-desktop-portal` (through which the snap of Firefox starts a host) | `firefox`, `firefox-bin` |
+
+  There is no signature to check. Any other browser (Vivaldi, Opera) is refused.
+- On Linux a browser updated while it runs reads `<path> (deleted)` in `/proc/<pid>/exe`. Such a parent is refused
+  like any other program, but the host then answers each message with "Xrypt or the browser was updated since it
+  started. Restart it to use the Browser link." and notes it once in the log, instead of ending without a word. The
+  same sentence comes back when Xrypt itself was updated while it runs: the host, started from the new file, refuses
+  the running program, whose file reads as deleted. A deleted path never counts as a match.
+- What remains: on Linux and macOS a program running as you can name its own file `chrome` or `firefox` and pass. On
+  Windows a program running as you can start the host with a browser process named as its parent
+  (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), so there the check is defence in depth, like the `settings.json` switch
+  below, and not a boundary against a program running as you. On every system a program running as you can start the
+  real browser with an extension of its own that claims the id (Firefox lets an unpacked add-on choose its id). The
+  *Allow* question above is still the step a person answers.
+- The check is on by default. Only a top-level `"BrowserParentCheck": false` in `settings.json` turns it off, and a
+  missing, unreadable or damaged file, or any other value, keeps it on. It exists for the automated browser link
+  tests. No screen and no request changes it, and a program that can edit `settings.json` can do more than that
+  already.
+
+On Linux and macOS the channel itself also checks the program at the other end, since the system's own check
+compares only the user. The running program serves a connection only when the peer (read from the kernel:
+`SO_PEERCRED` and `/proc/<pid>/exe` on Linux, `LOCAL_PEERPID` and `proc_pidpath` on macOS) runs as you from
+Xrypt's own program file, which the native host and a second launch do. The native host and a second launch in
+turn send only to a listener that runs from their own file. Whatever cannot be read counts as another program, so
+where `/proc` is hidden the Browser link and `monero:` hand-offs stop working. Two copies of Xrypt installed in
+different places therefore no longer hand links to each other. A program that removes the socket and listens in its
+place is refused. This does not stop a program running as you from injecting code into a real copy of Xrypt as it
+starts (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`), which then passes as Xrypt. On Windows the pipe's access list admits
+only your local logons and the running program serves every caller it admits, while the native host and a second
+launch send only to a listener that runs from their own file, as before.
+
 ### What the browser gets
 
 The native host passes back only the fields each kind of reply has, after checking them. Replies carry the state
@@ -1490,8 +1634,15 @@ The native host passes back only the fields each kind of reply has, after checki
 subaddress with its network. They never carry a wallet's name, balance or history, the program's version, or the
 network or kind of the wallet on screen. At most 6 payment requests, 5 new addresses, 10 *show*, 10 *copy*,
 3 pairing questions and 60 *status* requests a minute are accepted from each sender (Chrome, Firefox, a link).
-Links, which any program can send, do not use up a browser's allowance. A pairing question asked again while it
-shows changes nothing, so it neither raises the window nor restarts the hold on *Allow*. A `monero:` link
+Each native host handles up to 20 messages a minute and then ends. The extension starts a host for every message,
+so that limit alone does not bound a flood: the running program also accepts at most 20 requests a second over all
+connections and answers the rest *too-many*, and of the hosts started while the program is not running, one starts
+it (it holds `host-start.lock` in the data folder open without sharing until it ends, or lets go at once when the
+start fails) and the others wait for it. Links and browsers have separate per-sender limits. A pairing
+question asked again while it
+shows changes nothing, so it neither raises the window nor restarts the hold on *Allow*. An extension not yet allowed
+gets one fixed sentence whether a wallet is open (the question shows) or not (it cannot), so the reply tells it
+nothing about the program's state. A `monero:` link
 hand-off gets one reply, `{"ok":true}`, whatever became of it (locked, a payment being confirmed, a watch-only
 wallet). The program tells the user the rest, so a program sending links cannot read which state the program is in
 or which kind of wallet is open. A browser gets the same refusal (*busy*) for a payment being confirmed and for a
@@ -1501,6 +1652,18 @@ request gets the answer given while another screen covers the wallet (*waiting*)
 and it waits for the next wallet you open.
 
 ### Requests in the program
+
+A `monero:` link, which any program on the computer can send, fills nothing until *Open it* is clicked, even when
+Send is empty. A request from a connected browser still opens in an empty form.
+
+A site with an internationalized name is shown in both forms, the ASCII one (`xn--...`) first and the Unicode one
+after it in brackets. A name with a label that mixes alphabets (Latin and Cyrillic letters in one label, Latin and
+Greek, or Cyrillic and Greek, for example), or with hidden characters, is refused with a message. Latin with Han,
+kana or Hangul in one label is accepted (`e家.example`, `日本語example.jp`), as the Unicode restriction levels
+(UTS #39, highly restrictive) allow, since Japanese and Korean names mix them and none of those letters looks like
+another. The check works on ranges of characters and is
+conservative. It does not catch a name written wholly in one alphabet that looks like another: a wholly Cyrillic
+name that reads like a Latin one is accepted, and its `xn--` form, shown first, is what gives it away.
 
 A request's own words (a description, a recipient name) are cleaned of anything that changes how text reads (line
 breaks, right-to-left overrides, invisible characters) and shown in quotes after where the request came from. A
