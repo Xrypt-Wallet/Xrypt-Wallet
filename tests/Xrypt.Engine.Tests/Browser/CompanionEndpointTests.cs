@@ -69,13 +69,9 @@ public sealed class CompanionEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task OnWindowsSendRefusesAForeignServerBeforeWriting()
+    public async Task SendRefusesAForeignServerBeforeWriting()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
+        // On Linux and macOS this needs the check of the peer's program (CurrentUserOnly compares the user alone).
         CompanionEndpoint endpoint = CompanionEndpoint.ForDataDirectory(_data);
         await using var server = endpoint.CreateServer(maxInstances: 1);
         Task<byte[]?> read = Task.Run(async () =>
@@ -91,7 +87,7 @@ public sealed class CompanionEndpointTests : IDisposable
             }
         });
 
-        string expectedWrongExe = Path.Combine(_data, "different-program.exe");
+        string expectedWrongExe = Path.Combine(_data, OperatingSystem.IsWindows() ? "different-program.exe" : "different-program");
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             CompanionClient.SendAsync(endpoint, "{\"v\":1}"u8.ToArray(), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), expectedWrongExe));
 

@@ -28,6 +28,9 @@ internal sealed class CompanionHandler
     /// <summary>The shortest interval between two raises of the window, whoever asks.</summary>
     private static readonly TimeSpan FrontGap = TimeSpan.FromSeconds(2);
 
+    /// <summary>The one reply to an extension not yet allowed, in every app state.</summary>
+    internal const string PairingSentence = "Xrypt is asking whether to allow this extension. Open a wallet in Xrypt if none is open, allow it there, then try again.";
+
     private long _lastFront = long.MinValue / 2;
     private readonly Func<long> _now;
 
@@ -69,7 +72,9 @@ internal sealed class CompanionHandler
                     BringToFront(); // raised only for a new question; repeats while it is shown raise nothing
                 }
 
-                return Fail(r.Id, CompanionErrors.Busy, "Xrypt is asking whether to allow this extension. Allow it in the app, then try again.");
+                // One fixed sentence whether or not the question could show (it needs an open wallet), so an extension
+                // not yet allowed learns nothing about the app's state from the reply.
+                return Fail(r.Id, CompanionErrors.Busy, PairingSentence);
         }
 
         switch (r.Type)

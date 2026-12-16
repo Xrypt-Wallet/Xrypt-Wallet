@@ -8,6 +8,7 @@ using Xrypt.App.Views;
 using Xrypt.App;
 using Xrypt.Engine.Browser;
 using Xrypt.Engine.Files;
+using Xrypt.Engine.Logging;
 using Xrypt.Engine.Memory;
 using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
@@ -101,6 +102,23 @@ internal static partial class Program
         Settle();
         try
         {
+            wallet.SendAddress = string.Empty;
+            shell.Deliver(wallet, new OutsidePayment(RequestLink('5'), CompanionCaller.Link, string.Empty));
+            bool needsChoice = shell.HasHeldRequest && wallet.SendAddress.Length == 0;
+            Thread.Sleep(WalletViewModel.ConfirmHoldTime + TimeSpan.FromMilliseconds(300));
+            Settle();
+            bool stillBlank = wallet.SendAddress.Length == 0; // nothing fills it while the question waits
+            shell.OpenHeldRequestCommand.Execute(null);
+            bool filledOnClick = !shell.HasHeldRequest && wallet.SendAddress.Length > 0;
+            wallet.SendOutcome = SendOutcome.NeedsCheck;
+            shell.Deliver(wallet, new OutsidePayment(RequestLink('5'), CompanionCaller.Link, string.Empty));
+            bool keepsCheckReason = shell.HeldRequestNote.Contains("may have left already", StringComparison.Ordinal);
+            shell.DismissHeldRequestCommand.Execute(null);
+            wallet.SendOutcome = SendOutcome.None;
+            Expect(needsChoice && stillBlank && filledOnClick && keepsCheckReason,
+                "Link ok: a monero: link fills Send only after Open it, and a payment that may have left keeps its reason.",
+                $"Link: held={needsChoice}, blank while held={stillBlank}, filled on click={filledOnClick}, check reason kept={keepsCheckReason}");
+            wallet.SendAddress = string.Empty;
             wallet.SendAddress = SampleAddress('4', 31);
             var request = new OutsidePayment(RequestLink('5'), CompanionCaller.Link, string.Empty);
             Button open = Find<Button>(window, "Shell.OpenHeldRequest");
@@ -186,6 +204,7 @@ internal static partial class Program
             // Connected and not yet allowed, the question comes up and asking in a loop is turned away.
             settings.AllowedExtensions.Remove(chromeKey);
             var asking = new MainWindowViewModel(new UnlockViewModel());
+            asking.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
             int raised = 0;
             var pairing = new CompanionHandler(asking, () => raised++);
             var answers = Enumerable.Range(0, 5).Select(i => Ask(pairing, new CompanionRequest("s" + i, CompanionRequestType.Status, CompanionCaller.Chrome))).ToList();
@@ -196,6 +215,7 @@ internal static partial class Program
             // the two-second gap between raises, which on its own kept the count at one above.
             long clock = 0;
             var again = new MainWindowViewModel(new UnlockViewModel());
+            again.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
             int raisedAgain = 0;
             var repeating = new CompanionHandler(again, () => raisedAgain++, () => clock);
             Ask(repeating, new CompanionRequest("r1", CompanionRequestType.Status, CompanionCaller.Chrome));
@@ -204,6 +224,92 @@ internal static partial class Program
             clock = 60_000;
             Ask(repeating, new CompanionRequest("r2", CompanionRequestType.Status, CompanionCaller.Chrome));
             bool repeatQuiet = raisedAgain == 1 && again.HasPairAsk && !again.PairAskHeld;
+            // The pairing question needs an open wallet, so it never shows on the lock screen.
+            var lockedForPairing = new MainWindowViewModel(new UnlockViewModel());
+            bool quietOnLock = !lockedForPairing.AskToPair(CompanionCaller.Chrome) && !lockedForPairing.HasPairAsk;
+            // The reply to the extension is one fixed sentence whether the question shows (a wallet open) or not (locked).
+            string lockedReply = Ask(new CompanionHandler(new MainWindowViewModel(new UnlockViewModel()), () => { }),
+                new CompanionRequest("s0", CompanionRequestType.Status, CompanionCaller.Chrome));
+            quietOnLock = quietOnLock && lockedReply == answers[0] && lockedReply.Contains(CompanionHandler.PairingSentence, StringComparison.Ordinal);
+
+            // It lasts 60 seconds: at 59 it still shows, and Allow works; at 60 it is gone, and Allow records nothing. The click
+            // hold is let pass first, or Allow would be ignored for that reason alone and the expiry would go untested.
+            long now = 0;
+            MainWindowViewModel Timed()
+            {
+                var shell = new MainWindowViewModel(new UnlockViewModel()) { Clock = () => now };
+                shell.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
+                now = 0;
+                shell.AskToPair(CompanionCaller.Chrome);
+                Thread.Sleep(WalletViewModel.ConfirmHoldTime + TimeSpan.FromMilliseconds(300));
+                return shell;
+            }
+
+            var early = Timed();
+            now += SteadyClock.DelayTicks(59_000);
+            early.ExpirePairAsk(); // what the one-second timer runs
+            bool shownAt59 = early.HasPairAsk;
+            early.AllowExtensionCommand.Execute(null);
+            bool allowedAt59 = settings.AllowedExtensions.Remove(chromeKey);
+            var late = Timed();
+            now += SteadyClock.DelayTicks(60_000);
+            late.ExpirePairAsk();
+            bool goneAt60 = !late.HasPairAsk;
+            var lateClick = Timed();
+            now += SteadyClock.DelayTicks(60_000);
+            lateClick.AllowExtensionCommand.Execute(null); // a click before the timer ran
+            bool nothingAfter60 = !lateClick.HasPairAsk && !settings.AllowedExtensions.Contains(chromeKey);
+
+            // It goes at a lock (manual and idle share LockAsync), at a lock of the system, and when another wallet or
+            // profile takes the screen.
+            var locking = new MainWindowViewModel(new UnlockViewModel());
+            var lockingProfile = ProfileViewModel.ForPreview(SampleProfile());
+            locking.AttachProfile(lockingProfile);
+            locking.AskToPair(CompanionCaller.Chrome);
+            Run(lockingProfile.LockAsync());
+            bool clearedAtLock = !locking.HasPairAsk && locking.Current is UnlockViewModel;
+            var system = new MainWindowViewModel(new UnlockViewModel());
+            system.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
+            system.AskToPair(CompanionCaller.Chrome);
+            system.LockForSystem();
+            Settle();
+            bool clearedAtSystemLock = !system.HasPairAsk;
+            var switching = new MainWindowViewModel(new UnlockViewModel());
+            var switchingProfile = ProfileViewModel.ForPreview(SampleProfile());
+            switching.AttachProfile(switchingProfile);
+            switching.AskToPair(CompanionCaller.Chrome);
+            switchingProfile.Switch(switchingProfile.Profile.Wallets.First(w => w.Id != switchingProfile.Active!.WalletId).Id);
+            bool clearedAtSwitch = !switching.HasPairAsk;
+            switching.AskToPair(CompanionCaller.Chrome);
+            switching.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
+            bool clearedAtProfile = !switching.HasPairAsk;
+            var unlockScreen = new MainWindowViewModel(new UnlockViewModel());
+            unlockScreen.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
+            unlockScreen.AskToPair(CompanionCaller.Chrome);
+            unlockScreen.ShowUnlockForCheck(GuardAfter(0, Slowdown.Standard));
+            bool clearedForUnlock = !unlockScreen.HasPairAsk && !unlockScreen.AskToPair(CompanionCaller.Chrome) && !unlockScreen.HasPairAsk;
+            Expect(quietOnLock && shownAt59 && allowedAt59 && goneAt60 && nothingAfter60 && clearedAtLock && clearedAtSystemLock
+                   && clearedAtSwitch && clearedAtProfile && clearedForUnlock,
+                "Pairing ok: the question needs an open wallet (one reply sentence either way), lasts 60 seconds, and goes at a lock, a system lock, a wallet or profile switch and the lock screen.",
+                $"Pairing: locked={quietOnLock}, shown at 59s={shownAt59}, allowed at 59s={allowedAt59}, gone at 60s={goneAt60}, Allow after 60s records nothing={nothingAfter60}, " +
+                $"lock={clearedAtLock}, system lock={clearedAtSystemLock}, wallet switch={clearedAtSwitch}, profile={clearedAtProfile}, lock screen={clearedForUnlock}");
+
+            // No request of any type, from a browser or a link, changes the native host's parent check (only an edit of
+            // settings.json does).
+            settings.AllowedExtensions.Add(chromeKey);
+            bool checkBefore = settings.BrowserParentCheck;
+            var every = new CompanionHandler(shell, () => { });
+            foreach (CompanionCaller via in new[] { CompanionCaller.Chrome, CompanionCaller.Firefox, CompanionCaller.Link })
+            {
+                foreach (CompanionRequestType type in Enum.GetValues<CompanionRequestType>())
+                {
+                    Ask(every, new CompanionRequest("c", type, via, uri, "https://shop.example"));
+                }
+            }
+
+            Expect(checkBefore && settings.BrowserParentCheck,
+                "Parent check ok: no Browser link request of any type changes the native host's parent check.",
+                $"Parent check: before={checkBefore}, after={settings.BrowserParentCheck}");
 
             Expect(sameForLinks && sameRefusal && limited && firstRaised && repeatQuiet,
                 "Browser link replies ok: a link gets one reply whatever became of it, a browser gets one refusal for confirming and watch-only, pairing requests are limited, and asking again while the question shows raises nothing.",

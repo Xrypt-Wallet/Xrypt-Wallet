@@ -42,6 +42,15 @@ internal static partial class Program
             return 2;
         }
 
+        // The native host is started by this test, not by a browser, so the check of the program that started it is turned
+        // off by editing settings.json, the only way to turn it off. The file states what a new install starts with (the
+        // built-in Tor), and the app writes the value back on every save. The app has no data folder of its own for a test
+        // (it always uses %APPDATA%\Xrypt, which must be empty above), so the switch is turned back on at the end, however
+        // the run ends, and the account is not left with the check off.
+        Directory.CreateDirectory(profile);
+        File.WriteAllText(Path.Combine(profile, "settings.json"),
+            """{ "UseBuiltInTor": true, "ProxyAddress": "", "BrowserParentCheck": false }""");
+
         string appDir = Path.GetDirectoryName(exe)!;
         HashSet<string> appDirBefore = Directory.EnumerateFileSystemEntries(appDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -145,6 +154,7 @@ internal static partial class Program
 
         // Last, whatever happened above, the registrations are removed as an uninstall removes them.
         problems.AddRange(CheckUninstallCleanup(exe, log));
+        problems.AddRange(RestoreBrowserParentCheck(profile, log));
 
         if (problems.Count > 0)
         {
@@ -162,6 +172,30 @@ internal static partial class Program
             Console.WriteLine("monero-wallet-rpc came from the installer of the app: " + scenario.InstallResult);
         }
         return 0;
+    }
+
+    /// <summary>Turns the native host's parent check back on in the settings.json this run wrote (the app keeps the value
+    /// on every save), so the profile the run leaves behind has the check of a normal install.</summary>
+    private static IEnumerable<string> RestoreBrowserParentCheck(string profile, Action<string> log)
+    {
+        string path = Path.Combine(profile, "settings.json");
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return [];
+            }
+
+            var settings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            settings["BrowserParentCheck"] = true;
+            File.WriteAllText(path, settings.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            log("settings.json: BrowserParentCheck turned back on");
+            return [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return [$"settings.json: BrowserParentCheck could not be turned back on ({ex.GetType().Name}); turn it on by hand"];
+        }
     }
 
     /// <summary>Checks the result of "Download &amp; install": one version folder under the install root with

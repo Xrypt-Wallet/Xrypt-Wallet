@@ -13,6 +13,7 @@ namespace Xrypt.App.Browser;
 internal sealed class CompanionServer : IAsyncDisposable
 {
     private const int MaxConnections = 4;
+    private readonly RateLimit _requests = new(20, TimeSpan.FromSeconds(1));
 
     /// <summary>The time allowed for the request, which is one short line sent right after connecting.</summary>
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(3);
@@ -27,6 +28,7 @@ internal sealed class CompanionServer : IAsyncDisposable
 
     private readonly CompanionEndpoint _endpoint;
     private readonly Func<CompanionRequest, Task<byte[]>> _handle;
+    private readonly Func<PipeStream, bool> _acceptPeer;
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _slots = new(MaxConnections, MaxConnections);
     private readonly object _pipesLock = new();
@@ -35,11 +37,18 @@ internal sealed class CompanionServer : IAsyncDisposable
     private int _disposed;
 
     /// <param name="handle">Answers one validated request and moves the work to the UI thread itself.</param>
-    public CompanionServer(CompanionEndpoint endpoint, Func<CompanionRequest, Task<byte[]>> handle)
+    /// <param name="acceptPeer">Decides whether a connected caller is served (checks pass their own). By default, on Linux
+    /// and macOS only a caller running this program's file is served: the native host and a second launch are this
+    /// program. On Windows the pipe's access list admits this user's local logons and every caller is served.</param>
+    public CompanionServer(CompanionEndpoint endpoint, Func<CompanionRequest, Task<byte[]>> handle, Func<PipeStream, bool>? acceptPeer = null)
     {
         _endpoint = endpoint;
         _handle = handle;
+        _acceptPeer = acceptPeer ?? DefaultAcceptPeer;
     }
+
+    private static bool DefaultAcceptPeer(PipeStream pipe) =>
+        OperatingSystem.IsWindows() || CompanionEndpoint.PeerRunsProgram(pipe, Environment.ProcessPath);
 
     /// <summary>Raised once when the channel cannot open because another program holds its name, which may
     /// mean something is trying to answer in Xrypt's place.</summary>
@@ -328,6 +337,12 @@ internal sealed class CompanionServer : IAsyncDisposable
     {
         try
         {
+            if (!_acceptPeer(pipe))
+            {
+                Log.WarnOnce("browser-link-foreign-peer", "A program other than Xrypt connected to the browser link channel and was not answered.");
+                return; // nothing is read from it and nothing is written
+            }
+
             byte[]? line;
             using (var read = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
@@ -337,6 +352,22 @@ internal sealed class CompanionServer : IAsyncDisposable
 
             if (line is null)
             {
+                return;
+            }
+
+            bool accepted;
+            lock (_requests)
+            {
+                accepted = _requests.TryTake();
+            }
+
+            if (!accepted)
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(WriteTimeout);
+                byte[] refusal = CompanionProtocol.Fail(CompanionProtocol.TryReadId(line),
+                    new CompanionError(CompanionErrors.TooMany, "Too many requests. Try again shortly."));
+                await CompanionWire.WriteLineAsync(pipe, refusal, limit.Token).ConfigureAwait(false);
                 return;
             }
 

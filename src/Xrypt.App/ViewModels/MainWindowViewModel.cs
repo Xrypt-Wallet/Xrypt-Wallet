@@ -19,8 +19,8 @@ public sealed record OutsidePayment(string Uri, CompanionCaller Via, string Orig
     public string Source => Via == CompanionCaller.Link
         ? "a monero: link"
         : CompanionProtocol.IsInsecureOrigin(Origin)
-            ? "your browser (" + Origin + ", not encrypted)"
-            : "your browser" + (CompanionProtocol.HostOf(Origin) is { Length: > 0 } host ? " (" + host + ")" : string.Empty);
+            ? "your browser (" + CompanionProtocol.SiteForDisplay(Origin, includeScheme: true) + ", not encrypted)"
+            : "your browser" + (CompanionProtocol.SiteForDisplay(Origin) is { Length: > 0 } host ? " (" + host + ")" : string.Empty);
 
     /// <summary>Gets who the request's own words are attributed to, as the quote block names them ("shop.example"): the page
     /// the Browser link reports, or the link itself. The page is a claim of the browser extension, not something Xrypt
@@ -28,8 +28,8 @@ public sealed record OutsidePayment(string Uri, CompanionCaller Via, string Orig
     public string Speaker => Via == CompanionCaller.Link
         ? "A monero: link"
         : CompanionProtocol.IsInsecureOrigin(Origin)
-            ? Origin + " (not encrypted)"
-            : CompanionProtocol.HostOf(Origin) is { Length: > 0 } host ? host : "Your browser";
+            ? CompanionProtocol.SiteForDisplay(Origin, includeScheme: true) + " (not encrypted)"
+            : CompanionProtocol.SiteForDisplay(Origin) is { Length: > 0 } host ? host : "Your browser";
 }
 
 /// <summary>The outcome of a payment request from outside.</summary>
@@ -452,6 +452,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
         ClearSessionNotices(); // nothing of the previous profile reaches this one
         _givenToBrowser.Clear();
+        ClearPairAsk();
         _profile = profile;
         profile.ActiveChanged += vm =>
         {
@@ -471,6 +472,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
             // The wallets leave the screen now, not after their backends stop; until then the
             // screen would remain usable, and a change made on it could no longer be saved.
+            ClearPairAsk();
             _profile = null;
             _closing = EndedThenHoldAsync(closing, profile);
             AppServices.Instance.AttemptLimiter.ForgetRefused(); // the counter of the session goes with the profile
@@ -564,6 +566,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
+        ClearPairAsk();
         switch (oldValue)
         {
             case CreateWalletViewModel create:
@@ -820,6 +823,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return PaymentOffer.SecureWallet; // never into the Send form of a secure wallet
         }
 
+        // Any local program can open a monero: link. Require a choice even for an empty form.
+        // A payment that may have left keeps its own reason, so the note still says to check it first.
+        if (payment.Via == CompanionCaller.Link && wallet.CanSpend && !wallet.ShowSendConfirm && !wallet.Sending)
+        {
+            Hold(wallet, payment, wallet.SendOutcome == SendOutcome.NeedsCheck ? PaymentOffer.CheckLastPayment : PaymentOffer.Held);
+            return PaymentOffer.Held;
+        }
+
         PaymentOffer offer = wallet.ApplyPaymentRequest(payment);
         if (offer is PaymentOffer.FormInUse or PaymentOffer.CheckLastPayment)
         {
@@ -1009,8 +1020,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// plain https (an allowance applies to one origin, so the question names it).</summary>
     private static string SiteShown(string origin) =>
         Uri.TryCreate(origin, UriKind.Absolute, out Uri? u) && !(u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort)
-            ? CompanionProtocol.HostOf(origin) is { Length: > 0 } ? origin : string.Empty
-            : CompanionProtocol.HostOf(origin);
+            ? CompanionProtocol.SiteForDisplay(origin, includeScheme: true)
+            : CompanionProtocol.SiteForDisplay(origin);
 
     /// <summary>Holds a browser request for a new address until the user answers (see <see
     /// cref="BridgeRequestGate"/>).</summary>
@@ -1078,6 +1089,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     public bool HasPairAsk => PairAskNote.Length > 0;
 
+    private DispatcherTimer? _pairTimer;
+    private long _pairStarted;
+    private DateTime _pairStartedUtc;
+
+    private void ClearPairAsk()
+    {
+        _pairTimer?.Stop();
+        _pairTimer = null;
+        _pairKey = null;
+        PairAskNote = string.Empty;
+    }
+
+    internal void ExpirePairAsk()
+    {
+        if (_pairKey is not null && (_profile is null || Current is not WalletViewModel ||
+            SteadyClock.ElapsedSince(_pairStarted, _pairStartedUtc, Clock(), DateTime.UtcNow) >= TimeSpan.FromMinutes(1)))
+        {
+            ClearPairAsk();
+        }
+    }
+
     private ClickHold? _pairAskHold;
 
     private ClickHold PairAskHold => _pairAskHold ??= new ClickHold(() => OnPropertyChanged(nameof(PairAskHeld)));
@@ -1093,7 +1125,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// window and does not restart the hold on the button.</summary>
     internal bool AskToPair(CompanionCaller via)
     {
-        if (CompanionAccess.PairingKey(via) is not { } key)
+        ExpirePairAsk();
+        if (_profile is null || Current is not WalletViewModel || CompanionAccess.PairingKey(via) is not { } key)
         {
             return false;
         }
@@ -1103,8 +1136,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return false;
         }
 
+        ClearPairAsk();
         _pairKey = key;
         _pairVia = via;
+        _pairStarted = Clock();
+        _pairStartedUtc = DateTime.UtcNow;
+        _pairTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _pairTimer.Tick += (_, _) => ExpirePairAsk();
+        _pairTimer.Start();
         PairAskHold.Start();
         PairAskNote = $"A browser extension asks to connect: {via} extension {CompanionAccess.ExtensionIds(via)}. "
                       + "Click Allow only if you used the Xrypt Browser link in that browser a moment ago. It can then request the state of the app, "
@@ -1119,8 +1158,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
         if (_pairKey is not null && _pairVia == via)
         {
-            _pairKey = null;
-            PairAskNote = string.Empty;
+            ClearPairAsk();
         }
 
         if (_receiveGate.AskedCaller == via)
@@ -1139,6 +1177,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
     private void AnswerPairing(bool allow)
     {
+        ExpirePairAsk();
         if (allow && PairAskHeld)
         {
             return; // it has only just appeared
@@ -1147,16 +1186,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         AppSettings s = AppServices.Instance.Settings;
         if (_pairKey is not { } key || CompanionAccess.BrowserKey(_pairVia) is not { } browser || !s.ConnectedBrowsers.Contains(browser))
         {
-            _pairKey = null; // a browser disconnected in the meantime, so nothing is remembered for a connection that is gone
-            PairAskNote = string.Empty;
+            ClearPairAsk();
             return;
         }
 
         s.AllowedExtensions.Remove(key);
         s.RefusedExtensions.Remove(key);
         (allow ? s.AllowedExtensions : s.RefusedExtensions).Add(key);
-        _pairKey = null;
-        PairAskNote = string.Empty;
+        ClearPairAsk();
         TrySaveSettings();
         ShowNotice(allow
             ? "The extension is allowed. Use it again in the browser. Disconnecting the browser in Settings withdraws this."
@@ -1193,6 +1230,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         bool replacing = _heldPayment is not null;
         (_heldPayment, _heldWallet, _heldSince) = (payment, wallet, Environment.TickCount64);
         HeldOpenHold.Start();
+        if (why == PaymentOffer.Held)
+        {
+            HeldRequestNote = "Open this payment request? The link will replace the details in Send."
+                              + (replacing ? " This link replaced an earlier request." : string.Empty);
+            return;
+        }
+
         string reason = why == PaymentOffer.CheckLastPayment
             ? "the Send tab holds a payment that may have left already"
             : "the Send form holds a payment you began";

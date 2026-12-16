@@ -143,6 +143,7 @@ internal static partial class Program
 
             // The question from Firefox stays when Chrome goes.
             var other = new MainWindowViewModel(new UnlockViewModel());
+            other.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
             settings.ConnectedBrowsers.Clear();
             settings.ConnectedBrowsers.AddRange(["chrome", "firefox"]);
             other.AskToPair(CompanionCaller.Firefox);
@@ -151,6 +152,7 @@ internal static partial class Program
 
             // For a question left by a browser disconnected some other way, Allow records nothing.
             var stale = new MainWindowViewModel(new UnlockViewModel());
+            stale.AttachProfile(ProfileViewModel.ForPreview(SampleProfile()));
             stale.AskToPair(CompanionCaller.Chrome);
             settings.ConnectedBrowsers.Remove("chrome");
             settings.AllowedExtensions.Remove(chromeKey);

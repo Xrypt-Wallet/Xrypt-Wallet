@@ -147,6 +147,12 @@ public sealed class AppSettings
     /// where you shop.</summary>
     public bool CompanionSavesSiteNames { get; set; }
 
+    /// <summary>Gets or sets whether the Browser link's native host answers only when a browser started it (see
+    /// <c>BrowserParent</c>). On by default, and a file that does not say false keeps it on. Only an edit of
+    /// settings.json turns it off, which the browser link tests do for their runs: no screen, message or request of the
+    /// Browser link changes it, and the app writes back the value it read.</summary>
+    public bool BrowserParentCheck { get; set; } = true;
+
     /// <summary>Gets or sets the programs the user chose (a personal copy of monero-wallet-rpc or tor, or one found on
     /// PATH), by full path, with the SHA-256 (hex) of the file when it was chosen. Xrypt runs such a file only while
     /// it still has that hash (see ReleaseVerifier). Not secret and the same for every password.</summary>

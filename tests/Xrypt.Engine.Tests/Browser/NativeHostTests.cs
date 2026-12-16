@@ -217,6 +217,23 @@ public class NativeHostTests
     }
 
     [Fact]
+    public async Task HostClosesAfterTwentyRequestsInOneMinute()
+    {
+        int forwarded = 0;
+        var host = new NativeHost(CompanionCaller.Chrome, (_, _) =>
+        {
+            forwarded++;
+            return Task.FromResult<byte[]?>(CompanionProtocol.Ok("q", w => w.WriteString("state", "locked")));
+        }, () => false);
+        byte[] message = Frame("""{"v":1,"id":"q","type":"status"}""");
+        using var input = new MemoryStream(Enumerable.Repeat(message, 100).SelectMany(m => m).ToArray());
+        using var output = new MemoryStream();
+        Assert.Equal(0, await host.RunAsync(input, output));
+        Assert.Equal(20, forwarded);
+        Assert.Equal(21, Replies(output.ToArray()).Count());
+    }
+
+    [Fact]
     public async Task TwoMessagesInOneRunGetTwoReplies()
     {
         var host = new NativeHost(CompanionCaller.Chrome,

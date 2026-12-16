@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Xrypt.Engine.Money;
 
@@ -219,6 +221,11 @@ public static class CompanionProtocol
             if (NormalizeOrigin(origin) is not { } o)
             {
                 return Fail(out error, "\"origin\" must be the page's http or https address.");
+            }
+
+            if (!SafeDisplayHost(HostOf(o), out _))
+            {
+                return Fail(out error, "The site name mixes alphabets or contains hidden characters. Check the address directly.");
             }
 
             cleanOrigin = o;
@@ -507,6 +514,83 @@ public static class CompanionProtocol
     /// <summary>Returns the host part of a normalized origin for display ("shop.example", "[::1]").</summary>
     public static string HostOf(string origin) =>
         Uri.TryCreate(origin, UriKind.Absolute, out Uri? u) ? HostPart(u) : string.Empty;
+
+    /// <summary>Display only. Origin grants, matches and saved labels keep the canonical ASCII host.</summary>
+    public static string SiteForDisplay(string origin, bool includeScheme = false)
+    {
+        string host = HostOf(origin);
+        if (host.Length == 0 || !SafeDisplayHost(host, out string decoded))
+        {
+            return string.Empty;
+        }
+
+        string ascii = includeScheme ? origin : host;
+        return decoded == host ? ascii : $"{ascii} ({decoded})";
+    }
+
+    private static bool SafeDisplayHost(string ascii, out string decoded)
+    {
+        decoded = ascii;
+        if (!ascii.Contains("xn--", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        try
+        {
+            decoded = new IdnMapping().GetUnicode(ascii);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        if (ForeignText.HasHiddenCharacters(decoded))
+        {
+            return false;
+        }
+
+        // Check each label separately. The ASCII suffix of an international domain is normal. A label holds one script,
+        // or Latin with Han, kana and Hangul, which the Unicode restriction levels (UTS #39, highly restrictive) allow:
+        // Japanese and Korean names mix them with Latin, and none of these looks like another. Latin with Cyrillic or
+        // Greek, and Cyrillic with Greek, stay refused.
+        foreach (string label in decoded.Split('.'))
+        {
+            var scripts = new HashSet<int>();
+            foreach (Rune rune in label.EnumerateRunes())
+            {
+                if (Rune.IsLetter(rune))
+                {
+                    scripts.Add(ScriptOf(rune.Value));
+                }
+            }
+
+            if (scripts.Count > 1 && !scripts.IsSubsetOf(LatinWithCjk))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The script groups of <see cref="ScriptOf"/> that may share a label: Latin (1) and Han, kana, Hangul (4).</summary>
+    private static readonly int[] LatinWithCjk = [1, 4];
+
+    /// <summary>Groups a letter by script for the mixed-script check. Scripts whose letters span several 256-character
+    /// blocks are named, so a Korean or Arabic name is not taken for a mix; any other block counts as a script of its own,
+    /// which can only refuse more. Han, kana and Hangul form one group, as Japanese and Korean names mix them.</summary>
+    private static int ScriptOf(int c) => c switch
+    {
+        <= 0x024F or (>= 0x1E00 and <= 0x1EFF) => 1, // Latin
+        (>= 0x0370 and <= 0x03FF) or (>= 0x1F00 and <= 0x1FFF) => 2, // Greek
+        (>= 0x0400 and <= 0x052F) or (>= 0x1C80 and <= 0x1C8F) or (>= 0x2DE0 and <= 0x2DFF) or (>= 0xA640 and <= 0xA69F) => 3, // Cyrillic
+        (>= 0x1100 and <= 0x11FF) or (>= 0x3040 and <= 0x30FF) or (>= 0x3130 and <= 0x318F) or (>= 0x31F0 and <= 0x31FF)
+            or (>= 0x3400 and <= 0x9FFF) or (>= 0xA960 and <= 0xA97F) or (>= 0xAC00 and <= 0xD7FF) or (>= 0xF900 and <= 0xFAFF) => 4, // Han, kana, Hangul
+        (>= 0x0600 and <= 0x06FF) or (>= 0x0750 and <= 0x077F) or (>= 0x08A0 and <= 0x08FF) or (>= 0xFB50 and <= 0xFDFF) or (>= 0xFE70 and <= 0xFEFF) => 5, // Arabic
+        (>= 0x1200 and <= 0x139F) or (>= 0x2D80 and <= 0x2DDF) or (>= 0xAB00 and <= 0xAB2F) => 6, // Ethiopic
+        _ => 0x100 + (c >> 8),
+    };
 
     /// <summary>Returns true when <paramref name="origin"/> is a plain http page on another computer, whose
     /// content anyone on the network path could have changed. "This computer" matches what browsers and the

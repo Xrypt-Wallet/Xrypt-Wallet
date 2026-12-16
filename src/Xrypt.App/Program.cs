@@ -21,6 +21,10 @@ internal static class Program
 
     private const string SingleInstanceName = @"Local\Xrypt.Instance";
 
+    /// <summary>The lock file in the data folder held by the one native host that starts the app (see
+    /// NativeHost.OneStartAtATime).</summary>
+    private const string HostStartGuardFile = "host-start.lock";
+
     /// <summary>Signaled by a second launch so the running instance brings its window forward
     /// (Windows only, because .NET does not support named events on other platforms).</summary>
     internal const string ActivateEventName = @"Local\Xrypt.Wake";
@@ -214,15 +218,35 @@ internal static class Program
     /// standard output, each passed through the Browser link endpoint of the running app. It never shows a crash
     /// dialog in front of the browser; any failure ends the host, and the extension reports that it could not
     /// connect.</summary>
-    private static int RunNativeHost(CompanionCaller caller)
+    internal static int RunNativeHost(CompanionCaller caller)
     {
         try
         {
+            // The extension id on the command line is text any program can pass, so the program that started this host
+            // must be a browser as well, unless settings.json turns the check off (only the browser link tests do).
+            if (!BrowserParent.Admits(caller, Path.Combine(AppServices.DefaultDataDirectory(), "settings.json")))
+            {
+                // Fail closed. A browser updated while it runs (Linux: its program reads "(deleted)") is refused too, but
+                // the user is told why, once in the log and in every reply, which carries nothing from the app.
+                if (BrowserParent.ParentWasReplaced(caller))
+                {
+                    NoteProgramReplaced();
+                    using Stream refusedInput = Console.OpenStandardInput();
+                    using Stream refusedOutput = Console.OpenStandardOutput();
+                    NativeHost.RefuseAllAsync(refusedInput, refusedOutput,
+                        new CompanionError(CompanionErrors.Failed, NativeHost.ProgramReplacedSentence)).GetAwaiter().GetResult();
+                }
+
+                return 3;
+            }
+
             var endpoint = CompanionEndpoint.ForDataDirectory(AppServices.DefaultDataDirectory());
             var host = new NativeHost(caller,
                 (line, ct) => CompanionClient.SendAsync(endpoint, line, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(60), ct),
-                () => AppServices.ExecutablePath is { } exe && BackgroundStarter.Launch(exe),
-                appRunning: IsAppRunning);
+                NativeHost.OneStartAtATime(() => AppServices.ExecutablePath is { } exe && BackgroundStarter.Launch(exe),
+                    Path.Combine(AppServices.DefaultDataDirectory(), HostStartGuardFile)),
+                appRunning: IsAppRunning,
+                programReplaced: NoteProgramReplaced);
             using Stream input = Console.OpenStandardInput();
             using Stream output = Console.OpenStandardOutput();
             return host.RunAsync(input, output).GetAwaiter().GetResult();
@@ -232,6 +256,15 @@ internal static class Program
             Console.Error.WriteLine("The Xrypt browser host stopped: " + ex.GetType().Name);
             return 1;
         }
+    }
+
+    /// <summary>Writes, once per host, to the app's log and to the browser's log of the host (standard error) that Xrypt or
+    /// the browser was updated while running, so the refused Browser link has a stated cause. No path or secret.</summary>
+    private static void NoteProgramReplaced()
+    {
+        Console.Error.WriteLine("Xrypt browser host: " + NativeHost.ProgramReplacedSentence);
+        Log.Initialize(Path.Combine(AppServices.DefaultDataDirectory(), "logs"));
+        Log.WarnOnce("browser-link-program-replaced", "Browser link: " + NativeHost.ProgramReplacedSentence);
     }
 
     /// <summary>Returns whether a copy of the app holds the single-instance lock (it may still be starting or be

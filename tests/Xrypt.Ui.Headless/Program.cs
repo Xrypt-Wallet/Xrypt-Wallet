@@ -21,6 +21,15 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        // Started by NativeHostStart below as Chrome starts the native host. The host runs from this same program file as the
+        // app in this process, as an installed host runs from the app's file, so the channel's check of the program file at
+        // each end (CompanionEndpoint.PeerRunsProgram) holds here too.
+        CompanionCaller? caller = NativeHost.TryIdentifyCaller(args, out bool hostLaunch);
+        if (hostLaunch)
+        {
+            return caller is { } browser ? Xrypt.App.Program.RunNativeHost(browser) : 3;
+        }
+
         string screenshots = Path.GetFullPath(args.Length > 0 ? args[0] : "e2e-screens");
         string daemon = Environment.GetEnvironmentVariable("XRYPT_UI_DAEMON") ?? "http://127.0.0.1:18081";
 
@@ -69,6 +78,16 @@ internal static class Program
             // The same state as after "Connect" for Chrome in Settings, since the channel answers connected browsers alone.
             AppServices.Instance.Settings.ConnectedBrowsers.Add("chrome");
             AppServices.Instance.Settings.AllowedExtensions.Add(CompanionAccess.PairingKey(CompanionCaller.Chrome)!); // the same state as after Allow
+
+            // The host is started by this test, not by a browser, so the check of the program that started it is turned
+            // off in settings.json, as only an edit of the file can do (BrowserParent). The app writes the value back on
+            // every save.
+            AppServices.Instance.Settings.BrowserParentCheck = false;
+            if (!AppServices.Instance.SaveSettings())
+            {
+                Console.WriteLine("E2E REFUSED: settings.json could not be written for the browser link run.");
+                return 2;
+            }
 
             var handler = new CompanionHandler(shell, () => { });
             bridge = new CompanionServer(AppServices.Instance.CompanionEndpoint, handler.HandleAsync);
@@ -224,25 +243,12 @@ internal static class Program
         await driver.ClickAsync("Wallet.Lock");
     }
 
-    /// <summary>Starts Xrypt as Chrome starts its native host: the assembly of the app, built beside this test, run by the
-    /// dotnet host with the runtime settings of this test and the origin of the extension as its argument.</summary>
+    /// <summary>Starts this program as Chrome starts its native host, with the origin of the extension as its argument. It
+    /// runs the host of the app (see Main), from the same program file as the app under test.</summary>
     private static ProcessStartInfo NativeHostStart()
     {
-        string here = AppContext.BaseDirectory;
-        string self = Path.GetFileNameWithoutExtension(typeof(Program).Assembly.Location);
-        var start = new ProcessStartInfo("dotnet");
-        foreach (string arg in new[]
-                 {
-                     "exec",
-                     "--runtimeconfig", Path.Combine(here, self + ".runtimeconfig.json"),
-                     "--depsfile", Path.Combine(here, self + ".deps.json"),
-                     Path.Combine(here, "Xrypt.dll"),
-                     NativeHostClient.ChromeOrigin,
-                 })
-        {
-            start.ArgumentList.Add(arg);
-        }
-
+        var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("The path of this program is unknown."));
+        start.ArgumentList.Add(NativeHostClient.ChromeOrigin);
         return start;
     }
 
