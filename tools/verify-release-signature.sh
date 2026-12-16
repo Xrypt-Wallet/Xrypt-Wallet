@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks a release's SHA256SUMS.asc against the release key pinned in this repository (release-key/), as the
-# maintainer does before publishing and the release workflow's signature job does after (RELEASE.md, Signing the
-# checksums). It prints OK, or one line saying why not, and exits non-zero on any failure. It refuses to run while
-# release-key/FINGERPRINT says PENDING, and it uses the network only with --download.
+# maintainer does before publishing, the release workflow's draft-signature job does on the draft (a run with
+# check_draft), and its signature job does after publishing (RELEASE.md, Signing the checksums). It prints OK, or one
+# line saying why not, and exits non-zero on any failure. It refuses to run while release-key/FINGERPRINT says
+# PENDING, and it uses the network only with --download.
 #
 #   verify-release-signature.sh <dir>                    <dir>/SHA256SUMS and <dir>/SHA256SUMS.asc
 #   verify-release-signature.sh --download <tag> [dir]   fetches both from the published release first

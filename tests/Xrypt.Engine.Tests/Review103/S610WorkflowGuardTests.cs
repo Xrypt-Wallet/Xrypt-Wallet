@@ -80,7 +80,8 @@ public sealed class S610WorkflowGuardTests
     public void WriteAccessIsGrantedOnlyWhereItIsNeeded()
     {
         var granted = Workflows().SelectMany(w => JobsGranting(w.Text, "contents: write").Select(j => w.Name + ":" + j)).Order().ToList();
-        Assert.Equal(["e2e-windows.yml:share-screenshots", "release.yml:e2e-windows", "release.yml:release"], granted);
+        // draft-signature reads the draft's files, which only an account with push access sees (D15); it writes nothing.
+        Assert.Equal(["e2e-windows.yml:share-screenshots", "release.yml:draft-signature", "release.yml:e2e-windows", "release.yml:release"], granted);
 
         var identity = Workflows().SelectMany(w => JobsGranting(w.Text, "id-token: write").Select(j => w.Name + ":" + j)).ToList();
         Assert.Equal(["release.yml:release"], identity);
@@ -96,8 +97,22 @@ public sealed class S610WorkflowGuardTests
         Assert.Contains("tools/runtime-packs.sh locks", release, StringComparison.Ordinal);
         Assert.Contains("commits/$GITHUB_SHA/check-runs", release, StringComparison.Ordinal);       // CI passed (S6-03)
         Assert.Contains("refs/tags/$tag^{commit}", release, StringComparison.Ordinal);              // no tag elsewhere (S6-05)
-        Assert.Single(Regex.Matches(release, "persist-credentials: false"));                        // the release job (S6-17)
-        Assert.Equal(2, Regex.Matches(release, @"releases\?per_page=100").Count);                   // plan, and again with write access (S6-02)
+        Assert.Equal(2, Regex.Matches(release, "persist-credentials: false").Count);                // the release and draft-signature jobs (S6-17, D15)
+        Assert.Equal(3, Regex.Matches(release, @"releases\?per_page=100").Count);                   // plan, again with write access (S6-02), the draft check (D15)
+        Assert.Contains("needs.plan.outputs.check_draft == 'true'", release, StringComparison.Ordinal);    // a draft is checked before Publish (D15)
+        Assert.Contains("bash tools/verify-release-signature.sh \"$dir\"", release, StringComparison.Ordinal);
+
+        // I1: the draft check runs only from the default branch, at the commit the draft was built from, because it uses
+        // that commit's release key and verify script; and a run from a tag names the same version as its tag.
+        int checkStart = release.IndexOf("if [ \"${INPUT_CHECK_DRAFT:-false}\" = \"true\" ]; then", StringComparison.Ordinal);
+        string checkBranch = release[checkStart..release.IndexOf("exit 0", checkStart, StringComparison.Ordinal)];
+        Assert.Contains("git merge-base --is-ancestor \"$GITHUB_SHA\" \"origin/$DEFAULT_BRANCH\"", checkBranch, StringComparison.Ordinal);
+        string draftJob = release[release.IndexOf("  draft-signature:", StringComparison.Ordinal)..release.IndexOf("  signature:", StringComparison.Ordinal)];
+        Assert.Contains(".target_commitish", draftJob, StringComparison.Ordinal);
+        Assert.Contains("if [ \"$target\" != \"$GITHUB_SHA\" ]; then", draftJob, StringComparison.Ordinal);
+        Assert.True(draftJob.IndexOf("$target\" != \"$GITHUB_SHA", StringComparison.Ordinal) < draftJob.IndexOf("verify-release-signature.sh", StringComparison.Ordinal));
+        Assert.DoesNotContain("ready to publish", draftJob, StringComparison.Ordinal); // it verifies the signature over SHA256SUMS only
+        Assert.Contains("[ \"$INPUT_VERSION\" != \"$GITHUB_REF_NAME\" ]", release, StringComparison.Ordinal);
 
         // The integration job runs the official CLI, not Ubuntu's older package (S6-06).
         string ci = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "ci.yml"));

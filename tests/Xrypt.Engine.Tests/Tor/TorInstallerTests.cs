@@ -374,7 +374,8 @@ public sealed partial class TorInstallerTests : IDisposable
 
     /// <summary>Creates a fake torproject.org whose update channel names <paramref name="version"/> and whose release
     /// folder holds a signed checksum list naming <paramref name="archive"/>, plus that archive or a replacement.</summary>
-    private FakeServer Serve(byte[] archive, byte[]? serveInstead = null, TestPgp? listSigner = null, string version = Version)
+    private FakeServer Serve(byte[] archive, byte[]? serveInstead = null, TestPgp? listSigner = null, string version = Version,
+        uint? signedUnix = null)
     {
         string bundle = TorReleaseList.BundleFileName(Platform, version);
         string sums =
@@ -386,7 +387,7 @@ public sealed partial class TorInstallerTests : IDisposable
         var server = new FakeServer();
         server.Routes[Channel + TorReleaseList.UpdateJsonName(Platform)] = Encoding.UTF8.GetBytes($$"""{"version":"{{version}}","binary":"ignored"}""");
         server.Routes[$"{Dist}{version}/sha256sums-signed-build.txt"] = sumsBytes;
-        server.Routes[$"{Dist}{version}/sha256sums-signed-build.txt.asc"] = Encoding.ASCII.GetBytes((listSigner ?? _signer).DetachedSign(sumsBytes));
+        server.Routes[$"{Dist}{version}/sha256sums-signed-build.txt.asc"] = Encoding.ASCII.GetBytes((listSigner ?? _signer).DetachedSign(sumsBytes, createdUnixOverride: signedUnix));
         server.Routes[$"{Dist}{version}/{bundle}"] = serveInstead ?? archive;
         return server;
     }

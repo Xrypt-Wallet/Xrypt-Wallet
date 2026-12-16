@@ -123,9 +123,10 @@ public sealed class WalletRpcInstaller
 
         progress?.Report(new InstallProgress(InstallStage.CheckingSignature));
         MoneroCliArchive archive;
+        DateTimeOffset signedAt;
         try
         {
-            IReadOnlyList<string> signed = OpenPgp.VerifyClearSigned(list, TrustedKeysForTesting ?? MoneroSigningKeys.Trusted);
+            IReadOnlyList<string> signed = OpenPgp.VerifyClearSigned(list, TrustedKeysForTesting ?? MoneroSigningKeys.Trusted, out signedAt);
             archive = MoneroReleaseList.Select(signed, platform);
         }
         catch (Exception ex) when (ex is SignatureCheckException or InvalidOperationException)
@@ -135,6 +136,7 @@ public sealed class WalletRpcInstaller
 
         RefuseIfBelowMinimum(archive);
         RefuseIfOlderThanInstalled(archive);
+        RefuseIfOlderThanRecorded(archive, signedAt);
 
         string staging = System.IO.Path.Combine(_root, ".staging-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
         try
@@ -179,18 +181,27 @@ public sealed class WalletRpcInstaller
                 throw new WalletRpcInstallException($"The download was not run and nothing was installed: {unsafeReason} " + UnsafeInstallHelp);
             }
 
+            // The binary is hashed through a handle that stays open while it runs, and that hash is what install.json
+            // records. On Windows the handle shares read access only, so nothing can write, rename or delete the file
+            // between the hash and the trial run. Elsewhere the hash is taken just before the run, and a later change
+            // fails the check after the move.
             progress?.Report(new InstallProgress(InstallStage.Testing));
             string versionLine;
-            try
+            byte[] binarySha256;
+            using (FileStream held = HoldForRun(stagedBinary))
             {
-                versionLine = await ProbeBinary(stagedBinary, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                throw new WalletRpcInstallException("The downloaded monero-wallet-rpc did not run on this system: " + ex.Message, ex);
+                binarySha256 = SHA256.HashData(held);
+                try
+                {
+                    versionLine = await ProbeBinary(stagedBinary, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new WalletRpcInstallException("The downloaded monero-wallet-rpc did not run on this system: " + ex.Message, ex);
+                }
             }
 
-            string installed = MoveIntoPlace(stagedBinary, archive, sha256);
+            string installed = MoveIntoPlace(stagedBinary, archive, sha256, binarySha256);
             RemoveOtherVersions(archive.Version);
 
             progress?.Report(new InstallProgress(InstallStage.Done));
@@ -249,6 +260,37 @@ public sealed class WalletRpcInstaller
                 "Refusing to replace a newer install with an older one. Nothing was installed.");
         }
     }
+
+    /// <summary>Refuses a signed list older, by version or by signature time, than the newest one verified for this
+    /// install folder before (<see cref="VerifiedReleaseRecord"/>), and otherwise raises that record to this list. This
+    /// holds even when the newer install is gone, which <see cref="RefuseIfOlderThanInstalled"/> cannot see.</summary>
+    private void RefuseIfOlderThanRecorded(MoneroCliArchive archive, DateTimeOffset signedAt)
+    {
+        Version candidate = Version.Parse(archive.Version); // RefuseIfOlderThanInstalled has refused an unreadable one
+        try
+        {
+            if (VerifiedReleaseRecord.OlderThanRecorded(_root, candidate, signedAt, "Monero's signed release list") is { } reason)
+            {
+                throw new WalletRpcInstallException(reason + " Nothing was installed.");
+            }
+
+            VerifiedReleaseRecord.Raise(_root, candidate, signedAt);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new WalletRpcInstallException(ex.Message, ex);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new WalletRpcInstallException("The install folder could not be written: " + ex.Message + " Nothing was installed.", ex);
+        }
+    }
+
+    /// <summary>Opens <paramref name="path"/> for reading while sharing read access only. While the handle is open,
+    /// Windows refuses any other open that writes, renames or deletes the file, and a process can still start from it.
+    /// On Linux and macOS the share mode is not enforced.</summary>
+    internal static FileStream HoldForRun(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
 
     /// <summary>Returns the newest version folder under <see cref="_root"/> that still holds a wallet-rpc binary, or null.</summary>
     private Version? NewestInstalledVersion()
@@ -633,12 +675,12 @@ public sealed class WalletRpcInstaller
 
     private string ProxyHint() => _proxy is null ? string.Empty : $" (the request goes through your proxy {_proxy})";
 
-    /// <summary>Moves the tested binary to &lt;root&gt;/v&lt;version&gt;/ and records its origin.</summary>
-    private string MoveIntoPlace(string stagedBinary, MoneroCliArchive archive, byte[] archiveSha256)
+    /// <summary>Moves the tested binary to &lt;root&gt;/v&lt;version&gt;/ and records its origin, with
+    /// <paramref name="binarySha256"/>, the hash taken right before the trial run, as the binary's hash.</summary>
+    private string MoveIntoPlace(string stagedBinary, MoneroCliArchive archive, byte[] archiveSha256, byte[] binarySha256)
     {
         string versionDir = RestrictedFiles.EnsureDirectory(System.IO.Path.Combine(_root, "v" + archive.Version));
         string target = System.IO.Path.Combine(versionDir, System.IO.Path.GetFileName(stagedBinary));
-        byte[] binarySha256 = HashFile(stagedBinary);
 
         // Only the verified binary and the manifest belong in the folder. Anything else, left by an earlier
         // install or by someone with access, is removed so the manifest never vouches for it.
@@ -683,6 +725,23 @@ public sealed class WalletRpcInstaller
             {
                 throw new WalletRpcInstallException(
                     $"monero-wallet-rpc {archive.Version} is already installed and in use. Lock your wallet and try again.", ex);
+            }
+
+            // The file that arrived must still be the one hashed before the trial run.
+            if (!CryptographicOperations.FixedTimeEquals(HashFile(target), binarySha256))
+            {
+                try
+                {
+                    Directory.Delete(versionDir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // without install.json beside it the file is never started
+                }
+
+                throw new WalletRpcInstallException(
+                    "The downloaded monero-wallet-rpc changed after it was checked, so it was removed and nothing was installed. " +
+                    "Another program may be changing files in Xrypt's data folder. Try again.");
             }
         }
 

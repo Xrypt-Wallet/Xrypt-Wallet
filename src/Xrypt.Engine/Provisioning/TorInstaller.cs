@@ -31,8 +31,9 @@ public sealed class TorInstallException(string message, Exception? inner = null)
 /// <c>pt_config.json</c> (<see cref="TorTransports"/>), run tor once with --version and lyrebird with -version, and only
 /// then move them into <c>&lt;root&gt;/v&lt;version&gt;/</c>, recording the hash of every file.</item>
 /// </list>
-/// A release older than <see cref="MinimumVersion"/> or than an existing install is refused, so a rolled-back
-/// channel cannot push an old Tor. A failure leaves nothing installed. Traffic goes direct, or through the
+/// A release older than <see cref="MinimumVersion"/>, than an existing install, or than the newest checksum list verified
+/// here before (<see cref="VerifiedReleaseRecord"/>, by version and signature time) is refused, so a rolled-back or
+/// replayed channel cannot push an old Tor. A failure leaves nothing installed. Traffic goes direct, or through the
 /// user's own SOCKS proxy when one is given, since the managed Tor cannot download itself.
 /// </summary>
 public sealed class TorInstaller
@@ -123,6 +124,7 @@ public sealed class TorInstaller
 
         RefuseIfBelowMinimum(version);
         RefuseIfOlderThanInstalled(version);
+        RefuseIfOlderThanRecorded(version, signedAt: null); // the version alone, before anything else is fetched
 
         Uri releaseDir = new(Distribution, version + "/");
         byte[] sums = await FetchBytesAsync(http, new Uri(releaseDir, SumsName), ct).ConfigureAwait(false);
@@ -130,16 +132,19 @@ public sealed class TorInstaller
 
         progress?.Report(new InstallProgress(InstallStage.CheckingSignature));
         TorBundleArchive archive;
+        DateTimeOffset signedAt;
         try
         {
             OpenPgp.VerifyDetached(sums, signature, TrustedKeysForTesting ?? TorSigningKeys.Trusted,
-                "Tor Project's checksum list", TorSigningKeys.SignerName);
+                "Tor Project's checksum list", TorSigningKeys.SignerName, out signedAt);
             archive = TorReleaseList.Select(Encoding.UTF8.GetString(sums).Split('\n'), platform, version);
         }
         catch (Exception ex) when (ex is SignatureCheckException or InvalidOperationException)
         {
             throw new TorInstallException(ex.Message + " Nothing was installed.", ex);
         }
+
+        RefuseIfOlderThanRecorded(version, signedAt);
 
         string staging = System.IO.Path.Combine(_root, ".staging-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
         try
@@ -205,34 +210,45 @@ public sealed class TorInstaller
                 }
             }
 
+            // Every file is hashed before tor or lyrebird runs, and those hashes are what install.json records. tor and
+            // lyrebird stay open with read sharing only while they run, so on Windows nothing can write, rename or delete
+            // them in between. A change to any file after these hashes fails the check after the move.
             progress?.Report(new InstallProgress(InstallStage.Testing));
             string versionLine;
-            try
+            SortedDictionary<string, string> fileHashes;
+            SortedDictionary<string, string>? transportHashes;
+            using (FileStream heldTor = WalletRpcInstaller.HoldForRun(stagedBinary))
+            using (FileStream? heldLyrebird = transports ? WalletRpcInstaller.HoldForRun(stagedLyrebird) : null)
             {
-                versionLine = await ProbeBinary(stagedBinary, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                throw new TorInstallException("The downloaded tor did not run on this system: " + ex.Message, ex);
-            }
-
-            if (transports)
-            {
+                fileHashes = HashTopLevelFiles(unpacked);
+                transportHashes = HashTransports(unpacked);
                 try
                 {
-                    string transportLine = await ProbeTransport(stagedLyrebird, ct).ConfigureAwait(false);
-                    if (!transportLine.StartsWith("lyrebird ", StringComparison.Ordinal))
-                    {
-                        throw new InvalidOperationException("it did not report a lyrebird version.");
-                    }
+                    versionLine = await ProbeBinary(stagedBinary, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    throw new TorInstallException("The downloaded lyrebird did not run on this system: " + ex.Message, ex);
+                    throw new TorInstallException("The downloaded tor did not run on this system: " + ex.Message, ex);
+                }
+
+                if (transports)
+                {
+                    try
+                    {
+                        string transportLine = await ProbeTransport(stagedLyrebird, ct).ConfigureAwait(false);
+                        if (!transportLine.StartsWith("lyrebird ", StringComparison.Ordinal))
+                        {
+                            throw new InvalidOperationException("it did not report a lyrebird version.");
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        throw new TorInstallException("The downloaded lyrebird did not run on this system: " + ex.Message, ex);
+                    }
                 }
             }
 
-            string installed = MoveIntoPlace(unpacked, archive, sha256);
+            string installed = MoveIntoPlace(unpacked, archive, sha256, fileHashes, transportHashes);
             RemoveOtherVersions(archive.Version);
 
             progress?.Report(new InstallProgress(InstallStage.Done));
@@ -606,6 +622,35 @@ public sealed class TorInstaller
         }
     }
 
+    /// <summary>Refuses a release older than the newest verified for this install folder before
+    /// (<see cref="VerifiedReleaseRecord"/>): by version alone while <paramref name="signedAt"/> is null, then also by
+    /// signature time once the checksum list has verified, when the record is raised to this list.</summary>
+    private void RefuseIfOlderThanRecorded(string version, DateTimeOffset? signedAt)
+    {
+        Version candidate = Version.Parse(version); // RefuseIfBelowMinimum has refused an unreadable one
+        try
+        {
+            string listName = signedAt is null ? "Tor Project's update channel" : "Tor Project's signed checksum list";
+            if (VerifiedReleaseRecord.OlderThanRecorded(_root, candidate, signedAt, listName) is { } reason)
+            {
+                throw new TorInstallException(reason + " Nothing was installed.");
+            }
+
+            if (signedAt is { } at)
+            {
+                VerifiedReleaseRecord.Raise(_root, candidate, at);
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new TorInstallException(ex.Message, ex);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new TorInstallException("The install folder could not be written: " + ex.Message + " Nothing was installed.", ex);
+        }
+    }
+
     private HttpClient CreateClient()
     {
         HttpMessageHandler handler = HandlerForTesting?.Invoke() ?? WalletRpcInstaller.CreateHandler(_proxy);
@@ -716,16 +761,16 @@ public sealed class TorInstaller
     /// into place; throwing simulates a move that fails there.</summary>
     internal static readonly AsyncLocal<Action?> BeforeMoveIntoPlaceForTesting = new();
 
-    /// <summary>Moves the tested files to &lt;root&gt;/v&lt;version&gt;/ and records their origin.</summary>
-    private string MoveIntoPlace(string unpacked, TorBundleArchive archive, byte[] archiveSha256)
+    /// <summary>Moves the tested files to &lt;root&gt;/v&lt;version&gt;/ and records their origin, with the hashes taken
+    /// before the trial runs (<paramref name="fileHashes"/>, <paramref name="transportHashes"/>).</summary>
+    private string MoveIntoPlace(string unpacked, TorBundleArchive archive, byte[] archiveSha256,
+        SortedDictionary<string, string> fileHashes, SortedDictionary<string, string>? transportHashes)
     {
         string versionDir = System.IO.Path.Combine(_root, "v" + archive.Version);
         string target = System.IO.Path.Combine(versionDir, TorFileName);
 
         // The manifest lists the verified bundle's files, never the folder's current contents, so reinstalling a
         // release cannot vouch for a library planted beside an older install.
-        SortedDictionary<string, string> fileHashes = HashTopLevelFiles(unpacked);
-        SortedDictionary<string, string>? transportHashes = HashTransports(unpacked);
         string[] subfolders = transportHashes is null ? [] : [TorTransports.FolderName];
         if (Directory.Exists(versionDir) && File.Exists(target)
             && Directory.EnumerateDirectories(versionDir).Select(System.IO.Path.GetFileName).SequenceEqual(subfolders)
@@ -769,6 +814,34 @@ public sealed class TorInstaller
 
                 throw new TorInstallException($"Tor {archive.Version} is already installed and running. Stop Tor in Settings and try again.", ex);
             }
+
+            // What arrived must still be what was hashed before the trial runs.
+            SortedDictionary<string, string>? arrivedTransports = HashTransports(versionDir);
+            bool transportsSame = transportHashes is null
+                ? arrivedTransports is null
+                : arrivedTransports is not null && arrivedTransports.SequenceEqual(transportHashes);
+            if (!HashTopLevelFiles(versionDir).SequenceEqual(fileHashes) || !transportsSame)
+            {
+                try
+                {
+                    Directory.Delete(versionDir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // without install.json beside it tor is never started
+                }
+
+                throw new TorInstallException(
+                    "The downloaded Tor changed after it was checked, so it was removed and nothing was installed. " +
+                    "Another program may be changing files in Xrypt's data folder. Try again.");
+            }
+        }
+
+        string? torSha256 = fileHashes
+            .FirstOrDefault(f => string.Equals(f.Key, TorFileName, Provisioning.WalletRpcInstaller.FileNameComparison)).Value;
+        if (torSha256 is null)
+        {
+            throw new TorInstallException($"{TorFileName} is missing from the checked files. Nothing was installed.");
         }
 
         var manifest = new Dictionary<string, object>
@@ -776,7 +849,7 @@ public sealed class TorInstaller
             ["version"] = archive.Version,
             ["archive"] = archive.FileName,
             ["archiveSha256"] = Convert.ToHexString(archiveSha256).ToLowerInvariant(),
-            ["torSha256"] = Convert.ToHexString(HashFile(target)).ToLowerInvariant(),
+            ["torSha256"] = torSha256,
             ["files"] = fileHashes,
             ["signedChecksums"] = new Uri(new Uri(Distribution, archive.Version + "/"), SumsName).ToString(),
             ["signingKey"] = TorSigningKeys.TorBrowserSigningSubkey,

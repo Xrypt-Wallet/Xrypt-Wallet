@@ -58,7 +58,7 @@ public sealed class UpdateChecker
         _clientFor = clientFactory ?? (proxy => MoneroDiagnostics.DaemonClient(proxy, Timeout));
 
     /// <summary>Asks for the latest release over <paramref name="proxy"/> and compares it with
-    /// <paramref name="currentVersion"/> (this program's version, "1.0.8"). Never throws for a network or server
+    /// <paramref name="currentVersion"/> (this program's version, for example "1.0.9"). Never throws for a network or server
     /// problem: the result says what went wrong.</summary>
     public async Task<UpdateResult> CheckAsync(string currentVersion, string? proxy, CancellationToken ct)
     {

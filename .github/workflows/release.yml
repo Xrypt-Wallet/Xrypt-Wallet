@@ -17,6 +17,11 @@ name: Release
 # maintainer signs SHA256SUMS on their own computer and adds SHA256SUMS.asc to the draft before publishing
 # (RELEASE.md, Signing the checksums).
 #
+# Before Publish, run it by hand from the default branch with "version" and "check_draft": it builds nothing, and the
+# draft-signature job fails visibly unless the draft was built from that commit and holds SHA256SUMS.asc that verifies
+# over SHA256SUMS with the pinned release key (the signature only; the files themselves are the maintainer's check). The
+# workflow never offers or presses Publish; the maintainer does, only after that job and their own check pass.
+#
 # Publishing a draft creates its tag, which starts this workflow again through route 1. The plan job
 # then finds the existing release and builds nothing, and the signature job checks the published
 # SHA256SUMS.asc against the pinned release key.
@@ -30,6 +35,11 @@ on:
         required: false
         default: ''
         type: string
+      check_draft:
+        description: 'Only check the existing draft for "version": it must hold SHA256SUMS.asc made by the release key. Run this before pressing Publish.'
+        required: false
+        default: false
+        type: boolean
 
 # The default is read-only. A job that creates a draft release, or calls a reusable workflow whose nested
 # share-screenshots job asks for write access, raises the ceiling itself. Actions are pinned to full
@@ -57,6 +67,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
+      check_draft: ${{ steps.plan.outputs.check_draft }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +78,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHECK_DRAFT: ${{ inputs.check_draft }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
@@ -75,8 +87,36 @@ jobs:
             *)            tag="${INPUT_VERSION:-}" ;;
           esac
 
+          # A manual run from a tag takes its version from the tag, while the concurrency group above uses the
+          # version typed in: the two must name the same release, or one run could pass for another.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [[ "$GITHUB_REF" == refs/tags/* ]] \
+             && [ -n "${INPUT_VERSION:-}" ] && [ "$INPUT_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::This run started from the tag $GITHUB_REF_NAME but names the version $INPUT_VERSION. Run it from the default branch, or with the same version as the tag."; exit 1
+          fi
+
           build=true
           publish=false
+          check_draft=false
+          if [ "${INPUT_CHECK_DRAFT:-false}" = "true" ]; then
+            # Only the draft's signature is checked; nothing is built or drafted.
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ -z "$tag" ]; then
+              echo "::error::check_draft needs a manual run with the version of the draft, for example v1.0.0."; exit 1
+            fi
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::'$tag' is not a version tag such as v1.2.3 or v1.2.3-rc.1"; exit 1
+            fi
+            # The check runs the release key and the verify script of the commit it started from, so that commit has
+            # to be on the default branch, as for a draft; the signature job then also requires the draft to be built
+            # from this very commit.
+            git fetch --no-tags origin "$DEFAULT_BRANCH"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
+              echo "::error::Commit ${GITHUB_SHA::7} is not on $DEFAULT_BRANCH. Run check_draft from the default branch, at the commit the draft was built from."; exit 1
+            fi
+            echo "::notice::Checking the signature over SHA256SUMS of the draft for $tag only. Nothing is built or published."
+            { echo "tag=$tag"; echo "build=false"; echo "publish=false"; echo "check_draft=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if [ -n "$tag" ]; then
             # The tag ends up in file names and on a command line, so nothing but a SemVer version is accepted.
             if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -151,7 +191,7 @@ jobs:
             echo "::notice::No version was given, so this run only builds (a dry run). Nothing will be published."
           fi
 
-          { echo "tag=$tag"; echo "build=$build"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+          { echo "tag=$tag"; echo "build=$build"; echo "publish=$publish"; echo "check_draft=$check_draft"; } >> "$GITHUB_OUTPUT"
 
       - name: The release key is published (the maintainer signs this draft's SHA256SUMS with it)
         if: steps.plan.outputs.publish == 'true'
@@ -498,6 +538,53 @@ jobs:
           # ignored when the tag already exists (route 1).
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft $pre \
             --target "$GITHUB_SHA" --title "Xrypt $TAG" --notes-file notes.md
+          echo "::notice::Draft $TAG made. Sign SHA256SUMS, upload SHA256SUMS.asc, then run Release with version $TAG and check_draft before pressing Publish (RELEASE.md, Signing the checksums)."
+
+  # Before Publish: a manual run with check_draft, from the default branch at the commit the draft was built from. It
+  # fails visibly when the draft was built from another commit, has no SHA256SUMS.asc, or has one that does not verify
+  # over SHA256SUMS with the key in release-key/FINGERPRINT. It checks that signature only, not the other files.
+  draft-signature:
+    name: Signature of the draft (before Publish)
+    needs: plan
+    if: needs.plan.outputs.check_draft == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # only an account with push access sees a draft and its files; this job changes nothing
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the write token stays out of .git/config
+      - name: The draft holds SHA256SUMS.asc, and it verifies with the pinned release key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          drafts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG and .draft) | [.id, .target_commitish] | @tsv')
+          if [ "$(grep -c . <<<"$drafts" || true)" != 1 ]; then
+            echo "::error::There is no single draft for $TAG to check. Make the draft first (Run workflow with the version)."; exit 1
+          fi
+          ids=$(cut -f1 <<<"$drafts"); target=$(cut -f2 <<<"$drafts")
+          # The release key and verify script used below are this commit's, so the draft must be built from it.
+          if [ "$target" != "$GITHUB_SHA" ]; then
+            echo "::error::The draft for $TAG was built from ${target::7}, not from this commit (${GITHUB_SHA::7}). Run check_draft from ${target::7} on the default branch."; exit 1
+          fi
+          assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$ids/assets?per_page=100" --jq '.[] | [.name, .id] | @tsv')
+          dir="$RUNNER_TEMP/draft"
+          mkdir "$dir"
+          for name in SHA256SUMS SHA256SUMS.asc; do
+            id=$(awk -F'\t' -v n="$name" '$1 == n { print $2 }' <<<"$assets")
+            if [ -z "$id" ]; then
+              echo "::error::The draft for $TAG has no $name. Sign SHA256SUMS and upload SHA256SUMS.asc (RELEASE.md, Signing the checksums). Do not press Publish."; exit 1
+            fi
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$dir/$name"
+          done
+          if ! result=$(bash tools/verify-release-signature.sh "$dir" 2>&1); then
+            echo "::error::The signature over SHA256SUMS of the draft for $TAG did not verify: $result Do not press Publish."; exit 1
+          fi
+          echo "The draft for $TAG holds SHA256SUMS.asc, a valid signature over SHA256SUMS by the release key: $result This checks that signature only; the files of the draft are checked against SHA256SUMS by the maintainer's own check before Publish." | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Publishing a draft creates its tag, and the run that starts builds nothing. The maintainer adds SHA256SUMS.asc to
   # the draft before publishing (RELEASE.md, Signing the checksums). This job cannot undo a publish, but it fails loudly

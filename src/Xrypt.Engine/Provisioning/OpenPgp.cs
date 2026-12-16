@@ -229,11 +229,20 @@ internal static class OpenPgp
     /// </summary>
     /// <exception cref="SignatureCheckException">The message is malformed, or no signature in it
     /// verifies with a trusted key.</exception>
-    public static IReadOnlyList<string> VerifyClearSigned(string message, IReadOnlyList<PgpRsaKey> trustedKeys)
+    public static IReadOnlyList<string> VerifyClearSigned(string message, IReadOnlyList<PgpRsaKey> trustedKeys) =>
+        VerifyClearSigned(message, trustedKeys, out _);
+
+    /// <inheritdoc cref="VerifyClearSigned(string, IReadOnlyList{PgpRsaKey})"/>
+    /// <param name="message">The cleartext-signed message.</param>
+    /// <param name="trustedKeys">The keys a signature must come from.</param>
+    /// <param name="signedAt">The hashed creation time of the newest signature that verified.</param>
+    public static IReadOnlyList<string> VerifyClearSigned(string message, IReadOnlyList<PgpRsaKey> trustedKeys, out DateTimeOffset signedAt)
     {
         try
         {
-            return VerifyClearSignedCore(message, trustedKeys);
+            List<string> text = VerifyClearSignedCore(message, trustedKeys, out uint signedUnix);
+            signedAt = DateTimeOffset.FromUnixTimeSeconds(signedUnix);
+            return text;
         }
         catch (FormatProblem p)
         {
@@ -250,12 +259,24 @@ internal static class OpenPgp
     /// <exception cref="SignatureCheckException">The signature is malformed, or none of its
     /// signatures verifies with a trusted key.</exception>
     public static void VerifyDetached(ReadOnlySpan<byte> data, string armoredSignature, IReadOnlyList<PgpRsaKey> trustedKeys,
-        string subject, string signerName)
+        string subject, string signerName) =>
+        VerifyDetached(data, armoredSignature, trustedKeys, subject, signerName, out _);
+
+    /// <inheritdoc cref="VerifyDetached(ReadOnlySpan{byte}, string, IReadOnlyList{PgpRsaKey}, string, string)"/>
+    /// <param name="data">The signed bytes.</param>
+    /// <param name="armoredSignature">The content of the ".asc" file.</param>
+    /// <param name="trustedKeys">The keys a signature must come from.</param>
+    /// <param name="subject">The item being checked, as named in messages.</param>
+    /// <param name="signerName">The required signer, as named in messages.</param>
+    /// <param name="signedAt">The hashed creation time of the newest signature that verified.</param>
+    public static void VerifyDetached(ReadOnlySpan<byte> data, string armoredSignature, IReadOnlyList<PgpRsaKey> trustedKeys,
+        string subject, string signerName, out DateTimeOffset signedAt)
     {
         ArgumentNullException.ThrowIfNull(armoredSignature);
         ArgumentNullException.ThrowIfNull(trustedKeys);
 
         bool verified = false;
+        uint signedUnix = 0;
         try
         {
             string[] lines = SplitLines(armoredSignature);
@@ -285,6 +306,7 @@ internal static class OpenPgp
             }
 
             verified = check.Verified;
+            signedUnix = check.SignedUnix;
             check.ThrowUnlessVerified();
         }
         catch (FormatProblem p)
@@ -296,6 +318,8 @@ internal static class OpenPgp
         {
             throw new SignatureCheckException($"{subject} has no valid signature by {signerName}.");
         }
+
+        signedAt = DateTimeOffset.FromUnixTimeSeconds(signedUnix);
     }
 
     /// <summary>
@@ -309,6 +333,9 @@ internal static class OpenPgp
         private FormatProblem? _problem;
 
         public bool Verified { get; set; }
+
+        /// <summary>Gets or sets the hashed creation time (Unix seconds) of the newest signature that verified, or 0.</summary>
+        public uint SignedUnix { get; set; }
 
         /// <summary>Gets or sets the message used when a trusted signature verified but the clock placed it outside its validity.</summary>
         public string? ClockMessage { get; set; }
@@ -346,8 +373,9 @@ internal static class OpenPgp
         $"Your computer's clock says {Day(now)}, after {what} expired ({Day(expired)}), so downloads cannot be checked. "
         + "If the clock is wrong, set the computer's date and time and try again; if it is right, update Xrypt.";
 
-    private static List<string> VerifyClearSignedCore(string message, IReadOnlyList<PgpRsaKey> trustedKeys)
+    private static List<string> VerifyClearSignedCore(string message, IReadOnlyList<PgpRsaKey> trustedKeys, out uint signedUnix)
     {
+        signedUnix = 0;
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(trustedKeys);
 
@@ -442,6 +470,7 @@ internal static class OpenPgp
                 "The release list's signature is not valid, or was not made by Monero's release signing key.");
         }
 
+        signedUnix = check.SignedUnix;
         return text;
     }
 
@@ -577,6 +606,7 @@ internal static class OpenPgp
                 continue;
             }
 
+            search.SignedUnix = Math.Max(search.SignedUnix, sigCreated);
             return true;
         }
 

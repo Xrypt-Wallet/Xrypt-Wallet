@@ -429,7 +429,8 @@ public sealed partial class WalletRpcInstallerTests : IDisposable
 
     /// <summary>Creates a server with a signed list naming <paramref name="fileName"/> with the checksum of
     /// <paramref name="archive"/>, serving that archive or a replacement.</summary>
-    private FakeServer Serve(string platform, string fileName, byte[] archive, byte[]? serveInstead = null, TestPgp? listSigner = null)
+    private FakeServer Serve(string platform, string fileName, byte[] archive, byte[]? serveInstead = null, TestPgp? listSigner = null,
+        uint? signedUnix = null)
     {
         _ = platform;
         string sha = Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant();
@@ -441,7 +442,7 @@ public sealed partial class WalletRpcInstallerTests : IDisposable
             sha + "  " + fileName,
             "## GUI",
             "2222222222222222222222222222222222222222222222222222222222222222  monero-gui-win-x64-v" + Version + ".zip",
-        ]);
+        ], createdUnixOverride: signedUnix);
 
         var server = new FakeServer();
         server.Routes["https://example.test/downloads/hashes.txt"] = Encoding.UTF8.GetBytes(list);
