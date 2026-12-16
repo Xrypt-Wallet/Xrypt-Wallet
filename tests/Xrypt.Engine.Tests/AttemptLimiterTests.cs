@@ -34,7 +34,15 @@ public class AttemptLimiterTests : IDisposable
 
         public override DateTimeOffset GetUtcNow() => Now;
 
-        public void Advance(TimeSpan by) => Now += by;
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+
+        public void Advance(TimeSpan by)
+        {
+            Now += by;
+            _ticks += Math.Max(0, by.Ticks);
+        }
     }
 
     private static PinnedSecret Pw(string s) => PinnedSecret.FromPassword(s.ToCharArray());
@@ -658,6 +666,24 @@ public class AttemptLimiterTests : IDisposable
     }
 
     [Fact]
+    public void MovingTheClockCannotShortenAPendingChange()
+    {
+        var guard = CreateLimiter();
+        guard.Configure(Slowdown.Strict, 10);
+        guard.Configure(Slowdown.Off, 0);
+        _clock.Advance(TimeSpan.FromHours(4));
+        guard = CreateLimiter();
+        _clock.Now += TimeSpan.FromDays(3);
+        guard.Configure(Slowdown.Off, 0);
+        Assert.Equal(Slowdown.Strict, guard.Slowdown);
+        _clock.Advance(TimeSpan.FromHours(19));
+        Assert.Equal(10, guard.DestroyAfter);
+        _clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, guard.DestroyAfter);
+        Assert.Equal(Slowdown.Off, guard.Slowdown);
+    }
+
+    [Fact]
     public void LoweringProtectionWaitsADayThenApplies()
     {
         var guard = CreateLimiter();
@@ -1137,6 +1163,177 @@ public class AttemptLimiterTests : IDisposable
         last.Succeeded();
 
         Assert.Equal(0, guard.Failures);
+    }
+
+    [Fact]
+    public void RightPasswordWithAnUnreadablePayloadIsNotCounted()
+    {
+        // The tag verifies, so the password is proven; a payload from a newer version must not count as wrong.
+        string vault = Path.Combine(_dir, "newer.dat");
+        var image = VaultImage.CreateEmpty(new VaultCipher.Argon2Parameters(19_456, 2, 1));
+        using (PinnedSecret seal = Pw("main-password-123"))
+        {
+            image.WriteSlot(1, seal, """{"v":99}"""u8);
+        }
+
+        File.WriteAllBytes(vault, image.Serialize());
+        var guard = CreateLimiter();
+        guard.ConfigureNowForTesting(Slowdown.Off, 5);
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.True(TryWrongOnce(guard, "wrong-" + i));
+        }
+
+        using PinnedSecret right = Pw("main-password-123");
+        Assert.Throws<InvalidDataException>(() => guard.Check(right, p => VaultStore.Load(vault).OpenSession(p) is { } s && DisposeAndReportOpened(s)));
+        using PinnedSecret next = Pw("next-password-789");
+        Assert.Throws<InvalidDataException>(() => VaultStore.Load(vault).ChangePassword(right, next, guard));
+        Assert.Equal(4, guard.Failures);
+        Assert.False(guard.DestroyPending);
+    }
+
+    [Fact]
+    public void ChangePasswordCountsWaitsAndDestroysLikeUnlock()
+    {
+        string vault = CreateTestVault();
+        List<string> Run(string folder, Func<AttemptLimiter, PinnedSecret, PasswordCheck> attempt)
+        {
+            Directory.CreateDirectory(folder);
+            var guard = new AttemptLimiter(Path.Combine(folder, "attempts.json"), _clock);
+            guard.ConfigureNowForTesting(Slowdown.Standard, 5);
+            var seen = new List<string>();
+            for (int i = 0; i < 12 && !seen.Contains(nameof(CheckVerdict.DestroyDue)); i++)
+            {
+                using PinnedSecret wrong = Pw("wrong-" + i);
+                PasswordCheck check = attempt(guard, wrong);
+                seen.Add(check.Verdict == CheckVerdict.DestroyDue ? nameof(CheckVerdict.DestroyDue) : $"{check.Verdict} {check.Wait} {guard.Failures}");
+                if (check.Verdict == CheckVerdict.Waiting)
+                {
+                    _clock.Advance(check.Wait); // the refused try is not counted; the next one runs after the wait
+                }
+            }
+
+            return seen;
+        }
+
+        List<string> unlock = Run(Path.Combine(_dir, "unlock"), (g, pw) => g.Check(pw, p => VaultStore.Load(vault).OpenSession(p) is { } s && DisposeAndReportOpened(s)));
+        List<string> change = Run(Path.Combine(_dir, "change"), (g, pw) =>
+        {
+            using PinnedSecret next = Pw("next-password-789");
+            return VaultStore.Load(vault).ChangePassword(pw, next, g);
+        });
+
+        Assert.Equal(nameof(CheckVerdict.DestroyDue), unlock[^1]);
+        Assert.Contains(unlock, s => s.StartsWith(nameof(CheckVerdict.Waiting), StringComparison.Ordinal));
+        Assert.Equal(unlock, change);
+    }
+
+    [Fact]
+    public void ChangePasswordAnswersRealAndDuressAlike()
+    {
+        string vault = CreateTestVault();
+        var guard = CreateLimiter();
+        guard.ConfigureNowForTesting(Slowdown.Off, 0);
+
+        string Refused(string current, string other)
+        {
+            using PinnedSecret cur = Pw(current);
+            using PinnedSecret next = Pw(other);
+            return Assert.Throws<ArgumentException>(() => VaultStore.Load(vault).ChangePassword(cur, next, guard)).Message;
+        }
+
+        // A new password that opens the other slot is refused with one message, whichever slot asks.
+        Assert.Equal(Refused("main-password-123", "duress-password-456"), Refused("duress-password-456", "main-password-123"));
+        Assert.Equal(0, guard.Failures);
+
+        PasswordCheck Change(string current, string other)
+        {
+            using PinnedSecret cur = Pw(current);
+            using PinnedSecret next = Pw(other);
+            return VaultStore.Load(vault).ChangePassword(cur, next, guard);
+        }
+
+        Assert.Equal(Change("not-the-main-one", "x-new-main-pass"), Change("not-the-duress-one", "x-new-duress-pass"));
+        Assert.Equal(CheckVerdict.Right, Change("main-password-123", "new-main-password").Verdict);
+        Assert.Equal(CheckVerdict.Right, Change("duress-password-456", "new-duress-password").Verdict);
+        Assert.Equal(2, guard.Failures);
+    }
+
+    /// <summary>
+    /// C5: every public method that tests a vault password is listed here, so a new one fails until it is placed.
+    /// The engine limits the ones that take an <see cref="AttemptLimiter"/>; the others are the primitives the app
+    /// runs inside <see cref="AttemptLimiter.Check"/> (lock screen, Settings gate, open profile).
+    /// </summary>
+    [Fact]
+    public void EveryPublicVaultPasswordMethodIsKnown()
+    {
+        string[] limitedInEngine = ["VaultStore.ChangePassword", "VaultStore.RecoverSession"];
+        string[] runInsideTheAppGuard =
+        [
+            "OpenVault.ChangePassword", "OpenVault.ChangePasswordAsync", "OpenVault.CheckPassword",
+            "VaultStore.CheckPassword", "VaultStore.OpenSession", "VaultStore.Unlock",
+        ];
+        string[] notAStoredVaultPasswordTest =
+        [
+            "AttemptLimiter.Begin", "AttemptLimiter.Check", "AttemptLimiter.CheckAsync", // the limiter itself
+            "EncryptedSeedBackup.Seal", "EncryptedSeedBackup.TryOpen", // a backup file's own password
+            "VaultCipher.DeriveKey", "VaultImage.TryOpen", "VaultImage.TryUnlock", "VaultImage.WriteSlot", // format primitives
+            "VaultCipher.Encrypt", "VaultCipher.TryDecrypt", // take a derived key, never a password
+            "PinnedSecret.FromPassword", // only converts typed characters
+            "VaultStore.Create", // sets passwords
+            // The random per-session password of monero-wallet-rpc and of its wallet files, not the vault password.
+            "MoneroRpcClient..ctor", "MoneroRpcClient.CreateWalletAsync", "MoneroRpcClient.GenerateFromKeysAsync",
+            "MoneroRpcClient.OpenWalletAsync", "MoneroRpcClient.RestoreDeterministicWalletAsync",
+        ];
+
+        var found = typeof(VaultStore).Assembly.GetExportedTypes()
+            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
+                .Cast<System.Reflection.MethodBase>().Concat(t.GetConstructors()))
+            .Where(m => m.GetParameters().Any(TakesAPasswordOrKey))
+            .ToList();
+
+        Assert.Equal(
+            limitedInEngine.Concat(runInsideTheAppGuard).Concat(notAStoredVaultPasswordTest).Order(StringComparer.Ordinal),
+            found.Select(m => $"{m.DeclaringType!.Name}.{m.Name}").Distinct().Order(StringComparer.Ordinal));
+        foreach (var m in found.Where(m => limitedInEngine.Contains($"{m.DeclaringType!.Name}.{m.Name}")))
+        {
+            Assert.Contains(m.GetParameters(), p => p.ParameterType == typeof(AttemptLimiter));
+        }
+    }
+
+    /// <summary>A password in any form the engine could take one (a pinned secret, a string, a char array or a span of
+    /// characters, by reference or not), or a pinned key derived from one.</summary>
+    private static bool TakesAPasswordOrKey(System.Reflection.ParameterInfo p)
+    {
+        Type type = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
+        string name = p.Name ?? string.Empty;
+        bool textual = type == typeof(PinnedSecret) || type == typeof(string) || type == typeof(char[])
+            || type == typeof(ReadOnlySpan<char>) || type == typeof(Span<char>) || type == typeof(ReadOnlyMemory<char>);
+        return (textual && name.Contains("password", StringComparison.OrdinalIgnoreCase))
+            || (type == typeof(PinnedSecret) && name.Contains("key", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ThePasswordMethodFilterSeesEveryForm()
+    {
+        var method = typeof(AttemptLimiterTests).GetMethod(nameof(FilterSample), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Assert.All(method.GetParameters().Where(p => p.Name != "other"), p => Assert.True(TakesAPasswordOrKey(p), p.Name));
+        Assert.False(TakesAPasswordOrKey(method.GetParameters().Single(p => p.Name == "other")));
+    }
+
+    private static void FilterSample(PinnedSecret password, string newPassword, char[] passwordChars, ReadOnlySpan<char> typedPassword,
+        PinnedSecret key, PinnedSecret sessionKey, string other)
+    {
+    }
+
+    private string CreateTestVault()
+    {
+        string vault = Path.Combine(_dir, "wallets.dat");
+        using PinnedSecret mp = Pw("main-password-123");
+        using PinnedSecret dp = Pw("duress-password-456");
+        VaultStore.Create(vault, mp, Secrets("real seed words"), dp, Secrets("decoy seed words"), new VaultCipher.Argon2Parameters(19_456, 2, 1));
+        return vault;
     }
 
     private OpenVault OpenTestSession()

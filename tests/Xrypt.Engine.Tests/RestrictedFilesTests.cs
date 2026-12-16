@@ -250,6 +250,63 @@ public class RestrictedFilesTests : IDisposable
         Assert.Equal("untouched", File.ReadAllText(target));
     }
 
+    [SymlinkFact]
+    public void ALinkSwappedInJustBeforeTheAppendOpenIsNotFollowed()
+    {
+        // D11: the link appears after every check the open path makes, right before the system call itself, so a
+        // design that checks for a link and then opens by name would follow it here and fail.
+        string log = Path.Combine(_dir, "raced.log");
+        RestrictedFiles.AppendAllText(log, "first;");
+        string target = Path.Combine(_dir, "raced-target.txt");
+        File.WriteAllText(target, "untouched");
+
+        // A dangling link at the name of a new log is refused, and its target is not created.
+        string fresh = Path.Combine(_dir, "fresh.log");
+        string missing = Path.Combine(_dir, "missing-target.txt");
+        File.CreateSymbolicLink(fresh, missing);
+        Assert.Throws<IOException>(() => RestrictedFiles.AppendAllText(fresh, "line;"));
+        Assert.False(File.Exists(missing));
+
+        bool swapped = false;
+        RestrictedFiles.BeforeAppendOpenForTesting.Value = p =>
+        {
+            if (!swapped && p == log)
+            {
+                swapped = true;
+                File.Delete(log);
+                File.CreateSymbolicLink(log, target);
+            }
+        };
+        try
+        {
+            Assert.Throws<IOException>(() => RestrictedFiles.AppendAllText(log, "second;"));
+        }
+        finally
+        {
+            RestrictedFiles.BeforeAppendOpenForTesting.Value = null;
+        }
+
+        Assert.True(swapped);
+        Assert.Equal("untouched", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void AppendsAddToTheEndAndARemovedLogIsCreatedAgain()
+    {
+        string log = Path.Combine(_dir, "rotated.log");
+        File.WriteAllText(log, "old;");
+        RestrictedFiles.AppendAllText(log, "a;");
+        RestrictedFiles.AppendAllText(log, "b;");
+        Assert.Equal("old;a;b;", File.ReadAllText(log));
+        File.Delete(log);
+        RestrictedFiles.AppendAllText(log, "c;");
+        Assert.Equal("c;", File.ReadAllText(log));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(RestrictedFiles.OwnerFile, File.GetUnixFileMode(log));
+        }
+    }
+
     [Fact]
     public void LogReplacedBySymlinkAfterFirstAppendIsRefused()
     {
@@ -292,5 +349,33 @@ public class RestrictedFilesTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_dir, recursive: true); } catch { /* a leftover temporary folder is harmless */ }
+    }
+}
+
+/// <summary>A fact that is reported as skipped, not passed, where this account cannot create a symbolic link (Windows
+/// without Developer Mode or the privilege).</summary>
+internal sealed class SymlinkFactAttribute : FactAttribute
+{
+    public SymlinkFactAttribute()
+    {
+        string probe = Path.Combine(Path.GetTempPath(), $"xrlinkprobe_{Guid.NewGuid():N}");
+        try
+        {
+            File.CreateSymbolicLink(probe, probe + ".target");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            Skip = "This account cannot create symbolic links (on Windows, turn on Developer Mode), so the link test did not run.";
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(probe);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 }

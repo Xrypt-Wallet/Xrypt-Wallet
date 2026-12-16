@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Xrypt.Engine.Browser;
 using Xrypt.Engine.Files;
 using Xrypt.Engine.Rpc;
 using Xrypt.Engine.Vault;
@@ -53,6 +54,41 @@ public sealed class Desktop109Tests
     {
         Assert.Throws<ArgumentException>(() => MoneroProcessManager.ConfigFileLines(["--proxy", value]));
         Assert.Throws<ArgumentException>(() => MoneroProcessManager.ConfigFileLines(["--daemon-address", value]));
+    }
+
+    [Fact]
+    public void WalletAndRingDbArePrivateInsideTheSession()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string root = Directory.CreateTempSubdirectory("xrypt-mode-").FullName;
+        try
+        {
+            var (wallet, ringDb) = MoneroProcessManager.CreateDataDirectories(root);
+            const UnixFileMode Owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+            Assert.Equal(Owner, File.GetUnixFileMode(wallet));
+            Assert.Equal(Owner, File.GetUnixFileMode(ringDb));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DisplayShowsBothNamesWithoutChangingTheCanonicalOrigin()
+    {
+        string origin = CompanionProtocol.NormalizeOrigin("https://bücher.example")!;
+        Assert.Equal("https://xn--bcher-kva.example", origin);
+        Assert.Equal("xn--bcher-kva.example (bücher.example)", CompanionProtocol.SiteForDisplay(origin));
+        string mixed = CompanionProtocol.NormalizeOrigin("https://aβ.example")!;
+        Assert.Empty(CompanionProtocol.SiteForDisplay(mixed));
+        Assert.Null(CompanionProtocol.Parse(Encoding.UTF8.GetBytes(
+            $$"""{"v":1,"id":"q","type":"receive","origin":"{{mixed}}"}"""), CompanionCaller.Chrome, out var error));
+        Assert.Contains("mixes alphabets", error!.Message, StringComparison.Ordinal);
     }
 
     [Fact]

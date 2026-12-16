@@ -175,6 +175,16 @@ public class Argon2ParameterTests
     }
 
     [Fact]
+    public void ChangeLimitCoversEveryDerivationOfAPasswordChange()
+    {
+        Assert.Equal(8, VaultImage.ChangeDerivations); // unlock 4, other slot 3 forms, new key 1
+        VaultImage.ValidateChangeWork(VaultCipher.Argon2Parameters.Default); // the setting the app writes fits exactly
+        VaultImage.ValidateChangeWork(new(19_456, 2, 1));
+        Assert.Throws<InvalidOperationException>(() => VaultImage.ValidateChangeWork(new(1_048_576, 2, 4)));
+        Assert.Throws<InvalidOperationException>(() => VaultImage.ValidateChangeWork(new(262_145, 4, 4)));
+    }
+
+    [Fact]
     public void HeaderDemandingHugeWorkOrWithAWrongCheckIsRejected()
     {
         byte[] bytes = VaultImage.CreateEmpty(new VaultCipher.Argon2Parameters(19_456, 2, 1)).Serialize();

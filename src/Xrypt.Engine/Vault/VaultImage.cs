@@ -109,13 +109,38 @@ public sealed class VaultImage
     internal static void ValidateUnlockWork(VaultCipher.Argon2Parameters parameters)
     {
         parameters.Validate();
-        const int PasswordForms = 2;
-        long work = (long)parameters.MemoryKib * parameters.Iterations * SlotCount * PasswordForms;
+        long work = (long)parameters.MemoryKib * parameters.Iterations * UnlockDerivations;
         if (work > VaultCipher.Argon2Parameters.MaxWorkKib)
         {
             throw new ArgumentOutOfRangeException(nameof(parameters), "The total Argon2 work for this vault exceeds the unlock limit.");
         }
     }
+
+    /// <summary>Most derivations of one unlock: both password forms on every slot.</summary>
+    internal const int UnlockDerivations = SlotCount * 2;
+
+    /// <summary>Most derivations of one password change: an unlock (<see cref="TryOpen"/>), three password forms on
+    /// the other slot (<see cref="OpensAnotherSlot"/>) and the new key.</summary>
+    internal const int ChangeDerivations = UnlockDerivations + ((SlotCount - 1) * 3) + 1;
+
+    /// <summary>Holds a password change to the same total as an unlock, before any derivation runs, so a hostile
+    /// header with the largest parameters an unlock accepts cannot make a change cost twice as much. The default
+    /// parameters (256 MiB, 4 passes) fit exactly.</summary>
+    /// <exception cref="InvalidOperationException">The parameters need more work than a change allows.</exception>
+    internal static void ValidateChangeWork(VaultCipher.Argon2Parameters parameters)
+    {
+        long work = (long)parameters.MemoryKib * parameters.Iterations * ChangeDerivations;
+        if (work > VaultCipher.Argon2Parameters.MaxWorkKib)
+        {
+            throw new InvalidOperationException("This vault's key settings need more work than a password change allows.");
+        }
+    }
+
+    /// <summary>Where slot <paramref name="slotIndex"/> lies in a vault file, in every format.</summary>
+    internal static (int Offset, int Length) SlotRange(int slotIndex) => (HeaderBytes + (slotIndex * SlotBytes), SlotBytes);
+
+    /// <summary>True when <paramref name="prefix"/> starts with the vault magic, so its version byte means a version.</summary>
+    internal static bool StartsWithMagic(ReadOnlySpan<byte> prefix) => prefix.Length >= Magic.Length && prefix[..Magic.Length].SequenceEqual(Magic);
 
     /// <summary>Creates a new vault in which every slot is random filler.</summary>
     public static VaultImage CreateEmpty(VaultCipher.Argon2Parameters argon)
@@ -217,16 +242,28 @@ public sealed class VaultImage
             forms.Add(decomposed);
         }
 
+        // Only the other slots are tried: one derivation per form and slot, the same whichever slot is the caller's,
+        // which keeps a password change inside ChangeDerivations.
         foreach (PinnedSecret form in forms)
         {
-            using OpenedSlot? opened = TryOpenAs(form);
-            if (opened is not null && opened.SlotIndex != ownSlot)
+            for (int i = 0; i < SlotCount; i++)
             {
-                return true;
+                if (i != ownSlot && OpensSlot(form, i))
+                {
+                    return true;
+                }
             }
         }
 
         return false;
+    }
+
+    private bool OpensSlot(PinnedSecret password, int slotIndex)
+    {
+        byte[] salt = _slots[slotIndex].AsSpan(0, VaultCipher.SaltSizeBytes).ToArray();
+        using PinnedSecret key = VaultCipher.DeriveKey(password, salt, Argon);
+        using PinnedSecret? decrypted = OpenPayload(slotIndex, key);
+        return decrypted is not null && BinaryPrimitives.ReadUInt32LittleEndian(decrypted.Span) <= decrypted.Length - 4;
     }
 
     /// <summary>Opens slot <paramref name="slotIndex"/> with a key the caller already holds (an open session's).

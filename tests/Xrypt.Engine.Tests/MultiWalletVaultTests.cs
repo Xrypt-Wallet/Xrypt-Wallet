@@ -54,7 +54,7 @@ public sealed class MultiWalletVaultTests : IDisposable
     /// [salt][nonce][tag][AES-GCM([len][payload][zero padding to 256 KiB])] with associated data BD 7B 01 slot.
     /// Fixed salts, nonces and padding make the bytes reproducible.
     /// </summary>
-    private static byte[] FileFromLayout(out string[] slotKeys)
+    private static byte[] FileFromLayout(out string[] slotKeys, bool decoyWipes = false)
     {
         byte[] file = new byte[VaultImage.LegacyFileBytes];
         byte[] header = [0x8F, 0xA7, 0x5B, 0x63, 0x01, 0x02, 0xD1, 0xA0]; // the last two bytes: CRC-16 of the rest, from an independent calculation
@@ -72,7 +72,7 @@ public sealed class MultiWalletVaultTests : IDisposable
             slotKeys[i] = Convert.ToHexStringLower(key.Span);
 
             byte[] padded = new byte[VaultImage.PaddedPlaintextBytes];
-            byte[] body = Encoding.UTF8.GetBytes(payload);
+            byte[] body = Encoding.UTF8.GetBytes(i == 1 && decoyWipes ? payload.Replace("\"wipeOther\":false", "\"wipeOther\":true", StringComparison.Ordinal) : payload);
             BinaryPrimitives.WriteUInt32LittleEndian(padded, (uint)body.Length);
             body.CopyTo(padded, 4);
 
@@ -194,6 +194,83 @@ public sealed class MultiWalletVaultTests : IDisposable
         Assert.Equal(SHA256.HashData(upgraded[..^16])[..16], upgraded[^16..]);
         Assert.NotNull(VaultStore.Load(_path).Unlock(second));
         Assert.NotNull(VaultStore.Load(_path).Unlock(first));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AV1VaultMigratesAndItsDuressPasswordStillWipes(bool mainFirst)
+    {
+        File.WriteAllBytes(_path, FileFromLayout(out _, decoyWipes: true));
+        using var main = Pw(MainPw);
+        using var duress = Pw(DuressPw);
+        string recovery = VaultStore.RecoveryPath(_path);
+        if (mainFirst)
+        {
+            Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+            Assert.Equal(2, File.ReadAllBytes(_path)[4]);
+            Assert.True(File.Exists(recovery)); // the v1 file, both slots included
+        }
+
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        byte[] wiped = File.ReadAllBytes(_path);
+        Assert.Equal(2, wiped[4]);
+        Assert.Equal(SHA256.HashData(wiped[..^16])[..16], wiped[^16..]);
+        Assert.True(File.Exists(recovery)); // as after a normal unlock, without the wiped profile
+        Assert.Null(VaultStore.Load(recovery).Unlock(main));
+        Assert.Null(VaultStore.Load(_path).Unlock(main));
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        Assert.Null(VaultStore.Load(_path).Unlock(main));
+    }
+
+    [Fact]
+    public void AV1VaultThatCannotBeWrittenStaysV1AndStillOpens()
+    {
+        byte[] original = FileFromLayout(out _);
+        File.WriteAllBytes(_path, original);
+        using var main = Pw(MainPw);
+        using var duress = Pw(DuressPw);
+        Directory.CreateDirectory(_path + ".tmp"); // every write of the vault fails, as on read-only media
+        try
+        {
+            Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+            Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+            Assert.Equal(original, File.ReadAllBytes(_path));
+            Assert.False(File.Exists(VaultStore.RecoveryPath(_path)));
+        }
+        finally
+        {
+            Directory.Delete(_path + ".tmp");
+        }
+
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        Assert.Equal(2, File.ReadAllBytes(_path)[4]);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+    }
+
+    [Fact]
+    public void InterruptedWritesNeverLookLikeDamageOrAWrongPassword()
+    {
+        CreateVault(withDecoy: true);
+        using var main = Pw(MainPw);
+        using var duress = Pw(DuressPw);
+
+        // A write cut short while the temporary file was written: part of a next version beside the intact vault.
+        File.WriteAllBytes(_path + ".tmp", File.ReadAllBytes(_path)[..1000]);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        Assert.False(File.Exists(_path + ".tmp"));
+
+        // A swap cut short: the live name is gone, the new version waits as .tmp and the old one as .prev.
+        byte[] older = File.ReadAllBytes(_path);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        byte[] newer = File.ReadAllBytes(_path);
+        File.Move(_path, _path + ".tmp");
+        File.WriteAllBytes(_path + ".prev", older);
+        VaultStore.RecoverInterruptedSwap(_path);
+        Assert.Equal(newer, File.ReadAllBytes(_path));
+        Assert.False(File.Exists(_path + ".prev"));
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
     }
 
     [Fact]

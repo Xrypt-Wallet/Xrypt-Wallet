@@ -42,8 +42,8 @@ public static class RestrictedFiles
     public const UnixFileMode OwnerDirectory = OwnerFile | UnixFileMode.UserExecute;
 
     /// <summary>
-    /// Paths already created or tightened for appending in this run. Later appends to such a path skip the link
-    /// check and the access-list write.
+    /// Paths already created or narrowed for appending in this run. Later appends to such a path skip the
+    /// access-list or mode write; every open still refuses a link.
     /// </summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> PreparedAppendPaths = new(StringComparer.Ordinal);
 
@@ -159,20 +159,323 @@ public static class RestrictedFiles
         fs.Flush(flushToDisk: true);
     }
 
+    /// <summary>Test hook run by <see cref="AppendAllText"/> at the open of an existing file, after every check that
+    /// path makes and right before the system call: where a check-then-open design has its window.</summary>
+    internal static readonly AsyncLocal<Action<string>?> BeforeAppendOpenForTesting = new();
+
     /// <summary>
-    /// Appends UTF-8 text. The first append to a path in this run creates or narrows the file and refuses links,
-    /// and that preparation repeats whenever the file has disappeared and is created again (a rotated log).
-    /// Appends in between write directly.
+    /// Appends UTF-8 text. The open itself refuses a link at the name (O_NOFOLLOW on Linux and macOS; on Windows the
+    /// name is opened without following it and a symbolic link or junction is refused by its tag), so no window
+    /// remains between a link check and the open. A missing file is created exclusively as an owner-only file, which
+    /// also refuses a link at the name. The first append to a path in this run narrows an existing file through the
+    /// open handle. Other Unix systems, and a non-link reparse point such as a cloud file, keep the earlier check
+    /// followed by the open.
     /// </summary>
     public static void AppendAllText(string path, string text)
     {
-        bool isPrepared = PreparedAppendPaths.ContainsKey(path) && File.Exists(path) && new FileInfo(path).LinkTarget is null;
-        using FileStream fs = isPrepared
-            ? new FileStream(path, new FileStreamOptions { Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.Read })
-            : OpenOwnerOnly(path, FileMode.Append, FileShare.Read);
-        PreparedAppendPaths[path] = true;
-        fs.Write(Encoding.UTF8.GetBytes(text));
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        using FileStream fs = OpenForAppend(path);
+        fs.Write(bytes);
     }
+
+    private static FileStream OpenForAppend(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            bool narrow = !PreparedAppendPaths.ContainsKey(path);
+            FileStream? existing = OperatingSystem.IsWindows() ? OpenExistingWindows(path, narrow) : OpenExistingUnix(path, narrow);
+            if (existing is not null)
+            {
+                PreparedAppendPaths[path] = true;
+                return existing;
+            }
+
+            try
+            {
+                // Exclusive creation fails on any name already taken, a dangling link included.
+                FileStream created = OperatingSystem.IsWindows() ? CreateNewWindows(path) : OpenOwnerOnly(path, FileMode.CreateNew, FileShare.Read);
+                PreparedAppendPaths[path] = true;
+                return created;
+            }
+            catch (IOException) when (attempt == 0)
+            {
+                // Another writer created the name in between; it is opened as an existing file once more.
+            }
+        }
+    }
+
+    /// <summary>Opens an existing file for appending without following a link at its name, or returns null when
+    /// nothing has that name.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static FileStream? OpenExistingUnix(string path, bool narrow)
+    {
+        if (UnixAppendNoFollowFlags() is not { } flags)
+        {
+            return OpenExistingAfterCheck(path, narrow);
+        }
+
+        BeforeAppendOpenForTesting.Value?.Invoke(path);
+        int fd = UnixOpen(Encoding.UTF8.GetBytes(path + "\0"), flags);
+        if (fd < 0)
+        {
+            int errno = Marshal.GetLastPInvokeError();
+            if (errno == UnixNoEntry)
+            {
+                return null;
+            }
+
+            throw new IOException($"The file could not be opened for appending; a symbolic link is not followed ({path}, error {errno}).");
+        }
+
+        var handle = new SafeFileHandle(fd, ownsHandle: true);
+        FileStream fs;
+        try
+        {
+            fs = new FileStream(handle, FileAccess.Write);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+
+        try
+        {
+            if (narrow)
+            {
+                try
+                {
+                    File.SetUnixFileMode(fs.SafeFileHandle, OwnerFile);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                {
+                    // Some file systems have no POSIX modes; the append continues without one.
+                }
+            }
+
+            fs.Seek(0, SeekOrigin.End);
+            return fs;
+        }
+        catch
+        {
+            fs.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Returns the open(2) flags O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC for this system, or null where
+    /// their values are not known here.</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static int? UnixAppendNoFollowFlags()
+    {
+        const int WriteOnly = 0x1;
+        if (OperatingSystem.IsMacOS())
+        {
+            return WriteOnly | 0x8 | 0x100 | 0x100_0000;
+        }
+
+        if (!OperatingSystem.IsLinux())
+        {
+            return null;
+        }
+
+        int noFollow = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 or Architecture.X86 or Architecture.RiscV64 or Architecture.LoongArch64 or Architecture.S390x => 0x2_0000,
+            Architecture.Arm64 or Architecture.Arm or Architecture.Ppc64le => 0x8000,
+            _ => 0,
+        };
+        return noFollow == 0 ? null : WriteOnly | 0x400 | noFollow | 0x8_0000;
+    }
+
+    private const int UnixNoEntry = 2; // ENOENT on Linux and macOS
+
+    /// <summary>open(2) without O_CREAT, so the optional mode argument is never read.</summary>
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int UnixOpen(byte[] path, int flags);
+
+    /// <summary>Opens an existing file for appending on Windows. The name itself is opened (a link is not followed),
+    /// and a symbolic link or junction is refused by its reparse tag. Returns null when nothing has the name.</summary>
+    [SupportedOSPlatform("windows")]
+    private static FileStream? OpenExistingWindows(string path, bool narrow)
+    {
+        string full = Path.GetFullPath(path);
+        BeforeAppendOpenForTesting.Value?.Invoke(path);
+        SafeFileHandle handle = CreateFileW(full, GenericWrite | FileReadAttributes | (narrow ? WriteDac : 0), FileShareRead, IntPtr.Zero, OpenExisting, FileFlagOpenReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            if (error is ErrorFileNotFound or ErrorPathNotFound)
+            {
+                return null;
+            }
+
+            if (narrow && error == ErrorAccessDenied)
+            {
+                return OpenExistingWindows(path, narrow: false); // the list cannot be changed, so it is left as it is
+            }
+
+            throw new IOException($"The file could not be opened for appending ({path}).", unchecked((int)0x8007_0000) | error);
+        }
+
+        bool hasInfo = GetFileInformationByHandleEx(handle, FileAttributeTagInfoClass, out AttributeTagInfo info, (uint)Marshal.SizeOf<AttributeTagInfo>());
+        if (!hasInfo || (info.FileAttributes & FileAttributeReparsePoint) != 0)
+        {
+            handle.Dispose();
+            if (!hasInfo || info.ReparseTag is ReparseTagSymlink or ReparseTagMountPoint)
+            {
+                throw new IOException($"Writing through a symbolic link or reparse point is not allowed ({path}).");
+            }
+
+            return OpenExistingAfterCheck(path, narrow); // another kind of reparse point, such as a cloud file
+        }
+
+        FileStream fs;
+        try
+        {
+            fs = new FileStream(handle, FileAccess.Write);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+
+        try
+        {
+            if (narrow)
+            {
+                try
+                {
+                    fs.SetAccessControl(OwnerOnlyFileSecurity());
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or PlatformNotSupportedException)
+                {
+                    // A volume without access lists has none to narrow; the append continues.
+                }
+            }
+
+            fs.Seek(0, SeekOrigin.End);
+            return fs;
+        }
+        catch
+        {
+            fs.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Creates a new owner-only file on Windows. CREATE_NEW on the name itself (not followed) fails when
+    /// anything has the name, a dangling link included.</summary>
+    [SupportedOSPlatform("windows")]
+    private static FileStream CreateNewWindows(string path)
+    {
+        byte[] descriptor = OwnerOnlyFileSecurity().GetSecurityDescriptorBinaryForm();
+        GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+        SafeFileHandle handle;
+        int error;
+        try
+        {
+            var attributes = new SecurityAttributes
+            {
+                Length = Marshal.SizeOf<SecurityAttributes>(),
+                SecurityDescriptor = pinned.AddrOfPinnedObject(),
+                InheritHandle = 0,
+            };
+            handle = CreateFileW(Path.GetFullPath(path), GenericWrite, FileShareRead, ref attributes, CreateNew, FileAttributeNormal | FileFlagOpenReparsePoint, IntPtr.Zero);
+            error = Marshal.GetLastPInvokeError();
+        }
+        finally
+        {
+            pinned.Free();
+        }
+
+        if (handle.IsInvalid)
+        {
+            handle.Dispose();
+            throw new IOException($"The file could not be created ({path}).", unchecked((int)0x8007_0000) | error);
+        }
+
+        try
+        {
+            return new FileStream(handle, FileAccess.Write);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The earlier way: refuse a link at the name, then open it. Used where no open refuses a link itself.</summary>
+    private static FileStream? OpenExistingAfterCheck(string path, bool narrow)
+    {
+        RejectLink(path);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        if (narrow)
+        {
+            Tighten(path);
+        }
+
+        BeforeAppendOpenForTesting.Value?.Invoke(path);
+        var fs = new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Write, Share = FileShare.Read });
+        try
+        {
+            fs.Seek(0, SeekOrigin.End);
+            return fs;
+        }
+        catch
+        {
+            fs.Dispose();
+            throw;
+        }
+    }
+
+    private const uint GenericWrite = 0x4000_0000;
+    private const uint WriteDac = 0x0004_0000;
+    private const uint FileReadAttributes = 0x80; // for the reparse tag query, which GENERIC_WRITE does not include
+    private const uint FileShareRead = 0x1;
+    private const uint CreateNew = 1;
+    private const uint OpenExisting = 3;
+    private const uint FileAttributeNormal = 0x80;
+    private const uint FileFlagOpenReparsePoint = 0x0020_0000;
+    private const uint FileAttributeReparsePoint = 0x400;
+    private const uint ReparseTagSymlink = 0xA000_000C;
+    private const uint ReparseTagMountPoint = 0xA000_0003;
+    private const int FileAttributeTagInfoClass = 9;
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorPathNotFound = 3;
+    private const int ErrorAccessDenied = 5;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AttributeTagInfo
+    {
+        public uint FileAttributes;
+        public uint ReparseTag;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public int Length;
+        public IntPtr SecurityDescriptor;
+        public int InheritHandle;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string fileName, uint access, uint share, IntPtr securityAttributes, uint creation, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string fileName, uint access, uint share, ref SecurityAttributes securityAttributes, uint creation, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass, out AttributeTagInfo information, uint size);
 
     /// <summary>Narrows an existing file to owner-only (0600 on Unix, a protected ACL on Windows) where possible.
     /// Symbolic links are not followed.</summary>

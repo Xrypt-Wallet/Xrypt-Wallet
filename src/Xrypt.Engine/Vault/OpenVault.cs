@@ -341,6 +341,7 @@ public sealed class OpenVault : IDisposable
             byte[] newSalt = VaultCipher.RandomBytes(VaultCipher.SaltSizeBytes);
             try
             {
+                VaultImage.ValidateChangeWork(argon); // each pass is held to the unlock total before any derivation
                 AfterSnapshotForTest?.Invoke();
                 using (OpenedSlot? opened = copy.TryOpen(currentPassword))
                 {

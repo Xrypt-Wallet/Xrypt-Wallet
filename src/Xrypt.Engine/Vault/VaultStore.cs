@@ -376,6 +376,7 @@ public sealed partial class VaultStore
         }
 
         PinnedSecret.RejectUnstorable(newPassword, nameof(newPassword));
+        VaultImage.ValidateChangeWork(_image.Argon); // before the count and before any derivation
         return limiter.Check(currentPassword, password => ChangePasswordCore(password, newPassword));
     }
 
@@ -472,6 +473,10 @@ public sealed partial class VaultStore
             _image = current;
             SettlePendingWipe(current);
             AfterWrite(appliedPendingWipe);
+            if (appliedPendingWipe)
+            {
+                RefreshTraceAfterWipe(slotIndex, key, salt);
+            }
         }
     }
 
@@ -686,7 +691,8 @@ public sealed partial class VaultStore
             // duress unlock look different from a normal one exactly when that matters most. It is not logged for
             // the same reason: a log line stamped at the duress unlock would tell the same story. A wipe that could
             // not be written stays pending (see PendingWipes), and _image is left unchanged.
-            if (PersistQuietly(candidate, wipes: match.Wiped))
+            bool written = PersistQuietly(candidate, wipes: match.Wiped);
+            if (written)
             {
                 _image = candidate;
                 SettlePendingWipe(candidate);
@@ -699,6 +705,10 @@ public sealed partial class VaultStore
                 // is unreadable already (its keys came from the slot just destroyed), and the session drops it at its
                 // next write of the cache (see OpenVault).
                 ShredSiblingCopies(_path);
+                if (written)
+                {
+                    RefreshTraceAfterWipe(match.Slot.SlotIndex, match.Slot.Key, match.Slot.Salt);
+                }
             }
 
             return match;
@@ -799,10 +809,12 @@ public sealed partial class VaultStore
             return null;
         }
 
+        // The tag verified, so the password is proven even when the payload turns out unreadable below (a newer
+        // payload version): that error must not count as a wrong password.
+        AttemptLimiter.VerifiedSlot();
         try
         {
             WalletProfile profile = SlotContent.Deserialize(slot.Plaintext.Span, out _);
-            AttemptLimiter.VerifiedSlot();
 
             bool hasWipeFlag = profile.WipeOtherSlotOnUnlock;
             if (hasWipeFlag)
@@ -985,7 +997,7 @@ public sealed partial class VaultStore
                 }
                 else if (File.Exists(_path))
                 {
-                    SaveRecovery();
+                    TrySaveRecovery();
                 }
             }
             catch

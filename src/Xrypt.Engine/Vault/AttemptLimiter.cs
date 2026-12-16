@@ -150,6 +150,8 @@ public sealed class AttemptLimiter
     private int _destroyAfter;
     private bool _destroyPending;
     private PendingWeakening? _pending;
+    private long _pendingStart;
+    private TimeSpan _pendingMinimum;
 
     /// <summary>True after a quiet write failed. The file then lags behind memory, and the next guard call writes it again.</summary>
     private bool _isUnsaved;
@@ -359,6 +361,11 @@ public sealed class AttemptLimiter
             try
             {
                 Persist();
+                if (next is not null && next != before._pending)
+                {
+                    _pendingStart = _clock.GetTimestamp();
+                    _pendingMinimum = WeakeningDelay;
+                }
             }
             catch
             {
@@ -763,7 +770,7 @@ public sealed class AttemptLimiter
     /// <summary>Applies a waiting change whose time has come and writes it quietly; memory holds it for this run.</summary>
     private void ApplyDueLocked(DateTimeOffset now)
     {
-        if (_pending is { } p && now >= p.EffectiveUtc)
+        if (_pending is { } p && now >= p.EffectiveUtc && _clock.GetElapsedTime(_pendingStart) >= _pendingMinimum)
         {
             (_slowdown, _destroyAfter, _pending) = (p.Slowdown, p.DestroyAfter, null);
             PersistQuietly();
@@ -924,7 +931,13 @@ public sealed class AttemptLimiter
 
         _failures = failures;
         _lastFailureUtc = last;
-        _pending = ReadPending(json); // when unreadable there is none, and the values in force stay as the stronger side
+        _pending = ReadPending(json); // an unreadable request cannot reduce protection
+        // Across a restart only the saved UTC deadline is available. From this point a clock jump cannot
+        // shorten the remaining interval, even if a settings screen re-submits the same request.
+        _pendingStart = _clock.GetTimestamp();
+        _pendingMinimum = _pending is { } requested && requested.EffectiveUtc > _clock.GetUtcNow()
+            ? requested.EffectiveUtc - _clock.GetUtcNow()
+            : TimeSpan.Zero;
         _slowdown = slowdown;
         _destroyAfter = destroyAfter;
         _destroyPending = destroyPending;
