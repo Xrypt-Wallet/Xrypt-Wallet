@@ -9,7 +9,8 @@ namespace Xrypt.Engine.Tests;
 /// <summary>
 /// Checks that a local node counts as the user's own only when the user's own account runs it, since another account
 /// on the node's port could relabel a mainnet wallet as a test chain, disable the fork check and receive every key
-/// image. Also checks that another account's wildcard listener next to the wallet backend does not fail the owner check.
+/// image. Also checks that another process's wildcard listener next to the wallet backend fails the owner check on every
+/// system (SPEC-1.0.9 C6), whatever bind precedence would do.
 /// </summary>
 public class NodeTrustTests
 {
@@ -61,6 +62,20 @@ public class NodeTrustTests
         Assert.False(PortOwnerCheck.WindowsRowsOwnedBy([(0u, Port, 999)], Child, Port));
         Assert.False(PortOwnerCheck.WindowsRowsOwnedBy([], Child, Port));
         Assert.True(PortOwnerCheck.WindowsRowsOwnedBy([(0u, Port, Child)], Child, Port));
+    }
+
+    [Fact]
+    public void LinuxCountsAForeignWildcardBesideTheChild()
+    {
+        // The child on 127.0.0.1 (inode 111) and another process on 0.0.0.0 (inode 222): both are listeners the
+        // check requires the child to hold, so the foreign one fails it (LinuxOwns compares every inode).
+        const int Port = 41170; // A0D2
+        HashSet<string> seen = PortOwnerCheck.LinuxListenerSockets(
+            [Header, SocketRow("0100007F:A0D2", "111"), SocketRow("00000000:A0D2", "222")], [Header], Port);
+        Assert.Equal(["111", "222"], seen.Order());
+        Assert.False(seen.All(new HashSet<string>(["111"]).Contains));
+        Assert.Equal(PortOwnerCheck.Listener.OtherUser,
+            Linux(Port, 1000, [Row("0100007F:A0D2", "0A", 1000), Row("00000000:A0D2", "0A", 1001)]));
     }
 
     private static string SocketRow(string local, string inode) =>

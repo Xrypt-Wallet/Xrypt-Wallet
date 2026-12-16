@@ -122,6 +122,39 @@ public sealed class NodePinChainTests(ITestOutputHelper output)
         Assert.True(probe.Height > 1);
     }
 
+    /// <summary>SPEC-1.0.9 C1: a live switch to an https:// node is pinned through set_daemon. With another certificate's
+    /// pin the wallet syncs nothing from the node; with the node's own pin it syncs to the tip.</summary>
+    [Fact]
+    public async Task LiveSwitchPinsTheNewNode()
+    {
+        if (Skip() || !IntegrationEnv.IsRegtest) { return; }
+
+        using X509Certificate2 cert = RelayCertificates.Make("node.test");
+        using X509Certificate2 other = RelayCertificates.Make("node.test");
+        await using var relay = new TlsRelay(cert, NodePort());
+        (WalletCredentials wallet, _) = await NewWalletOnAsync(IntegrationEnv.Daemon!, pin: null);
+
+        await using var svc = new MoneroWalletService(IntegrationEnv.WalletRpc!, Options());
+        await svc.OpenAsync(wallet);
+        await svc.RefreshAsync();
+        ulong before = await svc.GetHeightAsync();
+
+        await svc.SetDaemonPinnedAsync(relay.Url, NodePin.Of(other));
+        await IntegrationEnv.MineAsync(await svc.GetPrimaryAddressAsync(), 3);
+        ulong tip = await MoneroDiagnostics.ProbeDaemonAsync(IntegrationEnv.Daemon!, null);
+        Exception? refused = await Record.ExceptionAsync(() => svc.RefreshAsync());
+        ulong afterWrongPin = await svc.GetHeightAsync();
+        output.WriteLine($"wrong pin: {refused?.GetType().Name ?? "no error"}, height {afterWrongPin}, before {before}, tip {tip}");
+        Assert.True(tip > before);
+        Assert.Equal(before, afterWrongPin);
+
+        await svc.SetDaemonPinnedAsync(relay.Url, NodePin.Of(cert));
+        await svc.RefreshAsync();
+        ulong afterRightPin = await svc.GetHeightAsync();
+        Assert.True(afterRightPin >= tip, $"the pinned switch synced to the tip ({afterRightPin} of {tip})");
+        Assert.True(relay.Handshakes > 0);
+    }
+
     private static int NodePort() =>
         DaemonAddress.TryParse(IntegrationEnv.Daemon, out Uri node) ? node.Port : throw new InvalidOperationException("no node");
 }

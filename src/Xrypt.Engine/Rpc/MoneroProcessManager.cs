@@ -50,10 +50,13 @@ public sealed class BackendPortTakenException(string message) : InvalidOperation
 ///   xrypt_*/ringdb/          shared ring database (--shared-ringdb-dir, otherwise ~/.shared-ringdb)
 ///   xrypt_*/wallet-rpc.log   the wallet-rpc log  (--log-file, otherwise the working directory)
 ///   xrypt_*/rpc.conf         per-session RPC credentials (0600, shredded once the server is up)
+///   xrypt_*/rpc-tls.key      per-session TLS key of the RPC server (0600, shredded once the server is up)
+///   xrypt_*/rpc-tls.crt      its self-signed certificate (shredded with the key)
 /// </code>
 /// The server requires HTTP Digest authentication with those random credentials, so neither a web page (CSRF or DNS
-/// rebinding) nor another local process can drive the open wallet. Where the OS supports it, the listening socket is
-/// confirmed to belong to the child before any secret is sent.
+/// rebinding) nor another local process can drive the open wallet. It serves the RPC over TLS with the session
+/// certificate, and the clients accept no other (<see cref="ServerPin"/>), which authenticates the server. Where the OS
+/// supports it, the listening socket is also confirmed to belong to the child before any secret is sent.
 /// </summary>
 public sealed class MoneroProcessManager : IAsyncDisposable
 {
@@ -70,6 +73,14 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     internal const string WalletFileName = "w";
 
     public Uri? Endpoint { get; private set; }
+
+    /// <summary>The file names of the session's RPC TLS key and certificate in the session directory.</summary>
+    internal const string RpcKeyFileName = "rpc-tls.key";
+    internal const string RpcCertificateFileName = "rpc-tls.crt";
+
+    /// <summary>Gets the pin (<see cref="NodePin"/>) of the certificate the child serves its RPC with in this session.
+    /// The clients of the session accept only that certificate. Null before the first launch.</summary>
+    internal string? ServerPin { get; private set; }
 
     /// <summary>Gets whether the node is the user's own private test chain (a local regtest node), which the UI labels
     /// as a test chain rather than a real network.</summary>
@@ -314,6 +325,12 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     public Task<MoneroRpcClient> StartServerAsync(MoneroNetwork network, string daemonAddress, CancellationToken ct = default) =>
         LaunchAsync(network, daemonAddress, NodeTrust.NotChecked, ct);
 
+    /// <summary>Returns the trust a launch applies. A helper (<see cref="WalletRpcOptions.IsHelper"/>) that only makes or
+    /// checks a wallet never reads a certificate first, so a node not pinned yet is reached unchecked; a pinned node
+    /// stays pinned and an explicit skip stays a skip. Every other launch keeps <paramref name="trust"/>.</summary>
+    internal static NodeTrust LaunchTrust(bool isHelper, NodeTrust trust) =>
+        isHelper && trust.Kind == NodeTrustKind.ReadFirst ? NodeTrust.NotChecked : trust;
+
     /// <summary>The number of ports a launch tries before it gives up because other programs hold them.</summary>
     internal const int MaxLaunchAttempts = 3;
 
@@ -324,11 +341,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// </summary>
     private async Task<MoneroRpcClient> LaunchAsync(MoneroNetwork network, string daemonAddress, NodeTrust trust, CancellationToken ct)
     {
-        if (_options.IsHelper && trust.Kind == NodeTrustKind.ReadFirst)
-        {
-            trust = NodeTrust.NotChecked; // a helper that only makes or checks a wallet never reads a certificate first
-        }
-
+        trust = LaunchTrust(_options.IsHelper, trust);
         for (int attempt = 1; ; attempt++)
         {
             try
@@ -367,9 +380,10 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         bool allowMismatchedDaemon = _options.AllowMismatchedDaemonVersion || IsLocalTestChain;
 
         _sessionDir = CreatePrivateDirectory();
-        string walletDir = Directory.CreateDirectory(Path.Combine(_sessionDir, "wallet")).FullName;
-        string ringDbDir = Directory.CreateDirectory(Path.Combine(_sessionDir, "ringdb")).FullName;
+        (string walletDir, string ringDbDir) = CreateDataDirectories(_sessionDir);
         string configFile = Path.Combine(_sessionDir, "rpc.conf");
+        string tlsKeyFile = Path.Combine(_sessionDir, RpcKeyFileName);
+        string tlsCertificateFile = Path.Combine(_sessionDir, RpcCertificateFileName);
 
         // The random per-session credentials go into a private config file and not onto the command line, which other
         // local users can read (/proc/<pid>/cmdline).
@@ -394,9 +408,18 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             PassedAllowAnyCert = HasConfigLine(config, "daemon-ssl-allow-any-cert=1"u8);
             WritePrivateFile(configFile, config); // zeroes config
 
+            // The child serves its RPC over TLS with a certificate made for this session, and the clients accept that
+            // certificate alone, so Digest (which authenticates only the client) is no longer the only proof: a process
+            // that took the port cannot complete a handshake and never receives a request. The key is written like the
+            // config file and shredded with it once the server is up.
+            (byte[] tlsKey, byte[] tlsCertificate, string serverPin) = NewSessionCertificate();
+            WritePrivateFile(tlsKeyFile, tlsKey); // zeroes tlsKey
+            WritePrivateFile(tlsCertificateFile, tlsCertificate);
+            ServerPin = serverPin;
+
             int port = _options.FixedPortForTesting ?? (attempt == 1 ? _options.FirstPortForTesting : null) ?? FreeLocalPort();
             _port = port;
-            Endpoint = new Uri($"http://127.0.0.1:{port}");
+            Endpoint = new Uri($"https://127.0.0.1:{port}");
 
             var psi = new ProcessStartInfo
             {
@@ -419,6 +442,9 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             Arg("--rpc-bind-ip", "127.0.0.1");
             Arg("--rpc-bind-port", port.ToString(CultureInfo.InvariantCulture));
             Arg("--config-file", configFile);
+            Arg("--rpc-ssl", "enabled"); // never "autodetect", which would also answer plain HTTP
+            Arg("--rpc-ssl-private-key", tlsKeyFile);
+            Arg("--rpc-ssl-certificate", tlsCertificateFile);
             Arg("--wallet-dir", walletDir);
 
             // The wallet-rpc log is limited to errors, because the default level writes a plain-text line with the
@@ -479,15 +505,18 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             // connection was made before the ownership check, so whoever accepted it (a program that held the port
             // for a moment and gave it back to the child) could otherwise receive the seed over the pooled
             // connection. Every connection of the session client is made after the check, while the child listens.
-            using (var probe = new MoneroRpcClient(Endpoint, credential))
+            using (var probe = new MoneroRpcClient(Endpoint, credential, serverPin))
             {
                 await WaitUntilReadyAsync(probe, port, ct).ConfigureAwait(false);
             }
 
-            client = new MoneroRpcClient(Endpoint, credential);
+            client = new MoneroRpcClient(Endpoint, credential, serverPin);
 
-            // The server read its config at startup, so from here the credentials exist only in memory.
+            // The server read its config and its TLS key at startup (probe-109.sh: new handshakes still show the session
+            // certificate after both files are gone), so from here the credentials and the key exist only in memory.
             SecureDelete.File(configFile);
+            SecureDelete.File(tlsKeyFile);
+            SecureDelete.File(tlsCertificateFile);
 
             return client;
         }
@@ -629,9 +658,14 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             {
                 string stderr = LastStderr();
                 string message = $"monero-wallet-rpc exited early (code {_process.ExitCode}). {stderr}";
+
+                // The child could not bind its port: it says so, or (wallet-rpc on Windows writes nothing to stderr)
+                // something still listens on the port it was given, which cannot be the child that has exited. Since the
+                // RPC is TLS with the session certificate, the readiness poll no longer gets an answer from that program.
                 throw stderr.Contains("already in use", StringComparison.OrdinalIgnoreCase)
                       || stderr.Contains("failed to bind", StringComparison.OrdinalIgnoreCase)
-                    ? new BackendPortTakenException(message) // the child could not bind its port
+                      || PortOwnerCheck.ListenerProcessIds(port) is { Count: > 0 }
+                    ? new BackendPortTakenException(message)
                     : new InvalidOperationException(message);
             }
 
@@ -649,6 +683,14 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             {
                 throw new BackendPortTakenException(
                     "The wallet backend rejected this session's credentials. Another program may be using its port.");
+            }
+            catch (HttpRequestException) when (client.ServerCertificateRefused)
+            {
+                // Only the child has the session key, so another certificate means another program holds the port. The
+                // handshake failed before any request was sent.
+                throw new BackendPortTakenException(
+                    "Another program is answering on the wallet backend's port, so Xrypt refused to send it " +
+                    "your wallet. Close other wallet software and try again.");
             }
             catch (MoneroRpcClient.MoneroRpcException)
             {
@@ -1079,6 +1121,10 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         return false;
     }
 
+    internal static (string Wallet, string RingDb) CreateDataDirectories(string session) =>
+        (RestrictedFiles.EnsureDirectory(Path.Combine(session, "wallet")),
+         RestrictedFiles.EnsureDirectory(Path.Combine(session, "ringdb")));
+
     /// <summary>Turns options such as <c>--daemon-address URL --untrusted-daemon</c> into config file lines
     /// (<c>daemon-address=URL</c>, <c>untrusted-daemon=1</c>), the form boost program_options reads from
     /// --config-file. A value never begins with "--", and a validated address or proxy holds no line break or '#'.</summary>
@@ -1126,6 +1172,42 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         finally
         {
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Makes the TLS identity of one session's RPC server: a new P-256 key and a self-signed certificate for 127.0.0.1,
+    /// returned as PEM files for <c>--rpc-ssl-private-key</c> and <c>--rpc-ssl-certificate</c> together with the
+    /// certificate's pin. The clients compare the pin alone, so the dates only have to satisfy the server's TLS
+    /// library; the key never outlives the session. The key bytes are the caller's to zero.
+    /// </summary>
+    internal static (byte[] KeyPem, byte[] CertificatePem, string Pin) NewSessionCertificate()
+    {
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            "CN=127.0.0.1", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var names = new System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder();
+        names.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(names.Build());
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using System.Security.Cryptography.X509Certificates.X509Certificate2 certificate =
+            request.CreateSelfSigned(now.AddDays(-1), now.AddYears(1));
+
+        byte[] der = key.ExportPkcs8PrivateKey();
+        char[] pem = System.Security.Cryptography.PemEncoding.Write("PRIVATE KEY", der);
+        try
+        {
+            byte[] keyPem = new byte[pem.Length + 1];
+            System.Text.Encoding.ASCII.GetBytes(pem.AsSpan(), keyPem.AsSpan());
+            keyPem[^1] = (byte)'\n';
+            byte[] certificatePem = System.Text.Encoding.ASCII.GetBytes(
+                new string(System.Security.Cryptography.PemEncoding.Write("CERTIFICATE", certificate.RawData)) + "\n");
+            return (keyPem, certificatePem, NodePin.Of(certificate));
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(der);
+            Array.Clear(pem);
         }
     }
 

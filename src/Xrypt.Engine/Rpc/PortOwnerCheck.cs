@@ -97,6 +97,132 @@ internal static class PortOwnerCheck
 
     private static IEnumerable<string> ReadLines(string path) => File.Exists(path) ? File.ReadLines(path) : [];
 
+    /// <summary>
+    /// Returns the ids of every process listening where a local connection to <paramref name="port"/> could arrive (the
+    /// listeners <see cref="ListenerOwner"/> counts), or null when any of them cannot be named: an unsupported system,
+    /// an unreadable table, or on Linux a socket that no readable process holds (another account's). An empty list means
+    /// nothing listens.
+    /// </summary>
+    public static IReadOnlyList<int>? ListenerProcessIds(int port)
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                return LinuxListenerProcessIds(port);
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                return WindowsListenerProcessIds(port);
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return MacListeners.ReadNetstat() is { } lines ? MacListeners.ListenerPids(lines, port).Distinct().ToList() : null;
+            }
+        }
+        catch
+        {
+            // an unreadable table leaves the processes unknown
+        }
+
+        return null;
+    }
+
+    private static List<int>? LinuxListenerProcessIds(int port)
+    {
+        string hexPort = port.ToString("X4", CultureInfo.InvariantCulture);
+        var inodes = new HashSet<string>(StringComparer.Ordinal);
+        foreach ((IEnumerable<string> lines, bool v6) in new[] { (ReadLines("/proc/net/tcp"), false), (ReadLines("/proc/net/tcp6"), true) })
+        {
+            foreach (string line in lines.Skip(1))
+            {
+                string[] columns = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                int colonAt = columns.Length > 9 ? columns[1].IndexOf(':', StringComparison.Ordinal) : -1;
+                if (colonAt >= 0 && columns[3] == "0A" && columns[1][(colonAt + 1)..] == hexPort && ReachableFromLoopback(columns[1][..colonAt], v6))
+                {
+                    inodes.Add(columns[9]);
+                }
+            }
+        }
+
+        return HoldersOf(inodes, ProcessSockets());
+    }
+
+    /// <summary>Lists each process of /proc with the targets of its open descriptors, an empty list for a process
+    /// whose descriptors cannot be read (another account's, or one that has exited).</summary>
+    private static IEnumerable<(int Pid, IReadOnlyList<string> FdTargets)> ProcessSockets()
+    {
+        foreach (string dir in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
+            {
+                continue;
+            }
+
+            var targets = new List<string>();
+            try
+            {
+                foreach (string fd in Directory.EnumerateFileSystemEntries(Path.Combine(dir, "fd")))
+                {
+                    if (new FileInfo(fd).LinkTarget is { } target)
+                    {
+                        targets.Add(target);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or DirectoryNotFoundException or IOException)
+            {
+                // another account's process, or one that has exited
+            }
+
+            yield return (pid, targets);
+        }
+    }
+
+    /// <summary>Returns every process that holds one of the listening sockets <paramref name="inodes"/>, all of them
+    /// when several share a socket (a forked child, or SCM_RIGHTS), or null when a socket is held by no process that
+    /// could be read (another account's). The whole process list is scanned: stopping at the first holder of each
+    /// socket would report one of two holders.</summary>
+    internal static List<int>? HoldersOf(HashSet<string> inodes, IEnumerable<(int Pid, IReadOnlyList<string> FdTargets)> processes)
+    {
+        var pids = new HashSet<int>();
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach ((int pid, IReadOnlyList<string> targets) in processes)
+        {
+            foreach (string target in targets)
+            {
+                if (target.StartsWith("socket:[", StringComparison.Ordinal) && target.EndsWith(']')
+                    && inodes.Contains(target["socket:[".Length..^1]))
+                {
+                    found.Add(target["socket:[".Length..^1]);
+                    pids.Add(pid);
+                }
+            }
+        }
+
+        return found.Count == inodes.Count ? [.. pids.Order()] : null;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static List<int>? WindowsListenerProcessIds(int port)
+    {
+        List<MibTcpRowOwnerPid>? v4 = ReadListenerTable<MibTcpRowOwnerPid>(AfInet);
+        List<MibTcp6RowOwnerPid>? v6 = ReadListenerTable<MibTcp6RowOwnerPid>(AfInet6);
+        if (v4 is null || v6 is null)
+        {
+            return null;
+        }
+
+        return v4
+            .Where(r => RowPort(r.LocalPort) == port && (r.LocalAddr == 0 || (r.LocalAddr & 0xFF) == 127))
+            .Select(r => (int)r.OwningPid)
+            .Concat(v6.Where(r => RowPort(r.LocalPort) == port && ReachableFromLoopback(r.LocalAddr)).Select(r => (int)r.OwningPid))
+            .Distinct()
+            .ToList();
+    }
+
     [DllImport("libc")]
     private static extern uint geteuid();
 

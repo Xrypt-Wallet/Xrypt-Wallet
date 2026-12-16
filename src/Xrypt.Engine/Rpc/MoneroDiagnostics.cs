@@ -313,6 +313,60 @@ public static class MoneroDiagnostics
         && PortOwnerCheck.ListenerOwner(uri.Port) == PortOwnerCheck.Listener.CurrentUser;
 
     /// <summary>
+    /// Returns the program file of the monerod behind <paramref name="daemonAddress"/> when it is the user's own local
+    /// node (<see cref="IsOwnLocalNode"/>) and every process listening on its port runs one program named monerod
+    /// (monerod.exe on Windows), and null otherwise. Any other program of the user's account on the node's port (a
+    /// development server, another wallet, a tool left running) is refused, so the key images of
+    /// <see cref="MoneroWalletService.RescanSpentAsync"/> go to a monerod only. A renamed program of the same account
+    /// still passes: that account can already read the wallet's session.
+    /// </summary>
+    internal static string? OwnLocalNodeProgram(string? daemonAddress)
+    {
+        if (!IsOwnLocalNode(daemonAddress) || !DaemonAddress.TryParse(daemonAddress, out Uri uri)
+            || PortOwnerCheck.ListenerProcessIds(uri.Port) is not { Count: > 0 } pids)
+        {
+            return null;
+        }
+
+        string?[] images = pids.Select(ProgramOf).Distinct(StringComparer.Ordinal).ToArray();
+        return images.Length == 1 && IsMonerodProgram(images[0]) && IsOwnLocalNode(daemonAddress) ? images[0] : null;
+    }
+
+    /// <summary>Returns whether <paramref name="path"/> names a program file called monerod (monerod.exe on Windows,
+    /// in any case there).</summary>
+    internal static bool IsMonerodProgram(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        string name = Path.GetFileName(path);
+        return OperatingSystem.IsWindows()
+            ? string.Equals(name, "monerod.exe", StringComparison.OrdinalIgnoreCase)
+            : string.Equals(name, "monerod", StringComparison.Ordinal);
+    }
+
+    /// <summary>Returns the program file of process <paramref name="pid"/>, or null when it cannot be read.</summary>
+    private static string? ProgramOf(int pid)
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                return new FileInfo($"/proc/{pid}/exe").LinkTarget;
+            }
+
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return process.MainModule?.FileName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Creates an HTTP client that reaches the node by the same route as wallet-rpc: through the user's SOCKS proxy
     /// when one is set, and directly otherwise. Wallet-rpc ignores system and environment proxies, so these clients do
     /// as well; otherwise a probe could take another path and leave from another IP. A monerod never redirects and

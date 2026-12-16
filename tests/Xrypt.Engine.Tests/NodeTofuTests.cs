@@ -372,11 +372,13 @@ public sealed class NodeTofuLaunchTests : IDisposable
     private string NodeLinesFile => Path.Combine(_dir, "node.conf");
 
     // Writes the node lines of --config-file (never the login) next to the test, then binds --rpc-bind-port and answers
-    // every JSON-RPC request with a plain result.
+    // every JSON-RPC request with a plain result, over TLS with the session key and certificate, as wallet-rpc does.
     private const string ChildScript = """
-        import socket, sys, threading
+        import socket, ssl, sys, threading
         args = sys.argv
         port = int(args[args.index('--rpc-bind-port') + 1])
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(args[args.index('--rpc-ssl-certificate') + 1], args[args.index('--rpc-ssl-private-key') + 1])
         with open(args[args.index('--config-file') + 1]) as f:
             lines = [l for l in f.read().splitlines() if not l.startswith('rpc-login=')]
         with open('@OUT@', 'w') as f:
@@ -384,6 +386,10 @@ public sealed class NodeTofuLaunchTests : IDisposable
         s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(('127.0.0.1', port)); s.listen(8)
         def serve(c):
+            try:
+                c = tls.wrap_socket(c, server_side=True)
+            except (OSError, ssl.SSLError):
+                return
             f = c.makefile('rb')
             while True:
                 if not f.readline(): return

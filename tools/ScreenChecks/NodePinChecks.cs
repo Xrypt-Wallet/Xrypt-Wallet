@@ -187,10 +187,25 @@ internal static partial class Program
         Run(vm.RemoveBackupNodeCommand.ExecuteAsync(row));
         bool removedWithPin = !secrets.BackupNodes.Contains(PinBackup) && secrets.NodePins.Count == 0;
 
-        if (!backupPinned || !plainBackup || !fieldShowsStored || !switchedPinned || !removedWithPin)
+        // The skipped backup picked by hand goes live without a certificate check, and the http:// node after it with
+        // the normal switch: both service calls, chosen by the wallet's own record of the skip.
+        var calls = new List<(string Address, bool WithoutCheck)>();
+        vm.SetDaemonForCheck = (address, withoutCheck) =>
+        {
+            calls.Add((address, withoutCheck));
+            return Task.CompletedTask;
+        };
+        vm.NodeAddress = PinTyped;
+        Run(vm.ApplyNodeCommand.ExecuteAsync(null));
+        vm.NodeAddress = NodeStart;
+        Run(vm.ApplyNodeCommand.ExecuteAsync(null));
+        bool bothOverloads = calls.SequenceEqual([(PinTyped, true), (NodeStart, false)]);
+
+        if (!backupPinned || !plainBackup || !fieldShowsStored || !switchedPinned || !removedWithPin || !bothOverloads)
         {
             failed.Add($"pin travels: to the backups={backupPinned}, plain backup unmarked={plainBackup}, field shows the stored pin={fieldShowsStored}, " +
-                       $"switched with a restart={switchedPinned} ({restarts} restarts, {switched.Count} live), removed with its pin={removedWithPin}");
+                       $"switched with a restart={switchedPinned} ({restarts} restarts, {switched.Count} live), removed with its pin={removedWithPin}, " +
+                       $"live switches by the skip [{string.Join(", ", calls)}]");
         }
     }
 

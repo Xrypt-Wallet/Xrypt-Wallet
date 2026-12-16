@@ -22,7 +22,12 @@ public sealed class MoneroRpcClient : IDisposable
     public const ulong AtomicUnitsPerXmr = 1_000_000_000_000;
 
     private readonly HttpClient _http;
+    private readonly PinCheck? _serverCheck;
     private int _id;
+
+    /// <summary>Gets whether a handshake refused the server's certificate (another certificate than the pinned one, or
+    /// none), which means something other than the session's wallet-rpc answered on the port.</summary>
+    internal bool ServerCertificateRefused => _serverCheck?.Refused is not null;
 
     public MoneroRpcClient(Uri endpoint, string? rpcUser = null, string? rpcPassword = null)
         : this(endpoint, string.IsNullOrEmpty(rpcUser) ? null : new NetworkCredential(rpcUser, rpcPassword))
@@ -30,6 +35,16 @@ public sealed class MoneroRpcClient : IDisposable
     }
 
     public MoneroRpcClient(Uri endpoint, NetworkCredential? credential)
+        : this(endpoint, credential, serverPin: null)
+    {
+    }
+
+    /// <summary>Creates a client that accepts the https:// server at <paramref name="endpoint"/> only when its leaf
+    /// certificate is <paramref name="serverPin"/> (<see cref="NodePin"/>), whatever its chain, name or dates. The
+    /// wallet-rpc child of a session serves its RPC with a certificate made for that session
+    /// (<see cref="MoneroProcessManager"/>), so a process that took its port cannot complete the handshake and
+    /// receives no request at all.</summary>
+    internal MoneroRpcClient(Uri endpoint, NetworkCredential? credential, string? serverPin)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         var handler = new SocketsHttpHandler
@@ -39,13 +54,25 @@ public sealed class MoneroRpcClient : IDisposable
             AllowAutoRedirect = false,
         };
 
+        if (serverPin is not null)
+        {
+            if (!NodePin.IsPin(serverPin) || endpoint.Scheme != Uri.UriSchemeHttps)
+            {
+                throw new ArgumentException("A server pin needs an https:// endpoint and 64 lower-case hex digits.", nameof(serverPin));
+            }
+
+            var check = new PinCheck(serverPin);
+            _serverCheck = check;
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) => check.Accept(certificate);
+        }
+
         if (credential is not null)
         {
             // Only Digest is registered, so a server that issues a Basic challenge (which monero-wallet-rpc does not)
             // never receives the password in clear text. There is no PreAuthenticate: .NET pre-authenticates Basic only,
             // so every call is sent once without Authorization, answered with a 401 challenge and sent again with the
-            // Digest answer. The body therefore reaches whoever holds the connection either way, which is why
-            // MoneroProcessManager makes every connection of a session client after the port owner check.
+            // Digest answer. Digest authenticates only the client, so the session client also pins the server's
+            // certificate (above), and MoneroProcessManager makes every connection after the port owner check.
             handler.Credentials = new CredentialCache { { endpoint, "Digest", credential } };
         }
 
@@ -331,11 +358,28 @@ public sealed class MoneroRpcClient : IDisposable
         CallAsync<JsonElement>("rescan_spent", null, ct);
 
     /// <summary>Moves the open wallet to another node without closing it. <paramref name="trusted"/> allows commands
-    /// that tell the node more than it would otherwise learn (rescan_spent sends every key image).</summary>
+    /// that tell the node more than it would otherwise learn (rescan_spent sends every key image). An https:// node
+    /// that is read first (<see cref="NodeTrust.ReadsFirst"/>) is refused; use the overload with a trust.</summary>
     public Task SetDaemonAsync(string address, bool trusted, CancellationToken ct = default) =>
-        SetDaemonCoreAsync(address, trusted, explicitlyUnchecked: false, ct);
+        SetDaemonAsync(address, trusted, NodeTrust.For(address, storedPin: null, skipped: false), ct);
 
-    internal Task SetDaemonCoreAsync(string address, bool trusted, bool explicitlyUnchecked, CancellationToken ct)
+    /// <summary>Moves the open wallet to another node under <paramref name="trust"/>: a pinned node is pinned
+    /// (<c>ssl_allowed_fingerprints</c>, never <c>ssl_allow_any_cert</c>), a node the user chose not to check is not
+    /// checked, and a node still to be read first is refused, since only a launch reads a certificate first.</summary>
+    public Task SetDaemonAsync(string address, bool trusted, NodeTrust trust, CancellationToken ct = default) =>
+        CallAsync<JsonElement>("set_daemon", SetDaemonParameters(address, trusted, trust), ct);
+
+    /// <summary>
+    /// Returns the parameters of <c>set_daemon</c>. The monero-wallet-rpc release Xrypt installs (probed with 0.18.5.4,
+    /// specs/pin-probe/probe-109.sh) applies <c>ssl_allowed_fingerprints</c> to the running wallet as hex SHA-256 of the
+    /// leaf: the right pin connects, another certificate is refused, and <c>ssl_allow_any_cert = true</c> next to a pin
+    /// switches the pin off. So a pinned node is sent its pin with <c>ssl_allow_any_cert = false</c>, and
+    /// <c>ssl_allow_any_cert = true</c> goes only to an https:// node the launch path also leaves unchecked
+    /// (<see cref="MoneroProcessManager.DaemonConnectionArguments"/>): one the user chose not to check, a loopback
+    /// node, and an .onion or .i2p node. A clearnet https:// node that is neither pinned nor skipped is refused, as is
+    /// the default value of <see cref="NodeTrust"/> (pinned without a pin).
+    /// </summary>
+    internal static object SetDaemonParameters(string address, bool trusted, NodeTrust trust)
     {
         if (!DaemonAddress.IsValid(address))
         {
@@ -343,19 +387,37 @@ public sealed class MoneroRpcClient : IDisposable
         }
 
         address = address.Trim();
-        // The live RPC call cannot apply the launcher's certificate policy. Never infer an opt-out from a URL.
-        if (NodeTrust.ReadsFirst(address) && !explicitlyUnchecked)
+        string sslSupport = MoneroProcessManager.DaemonSslMode(address);
+        if (trust.Kind == NodeTrustKind.Pinned)
+        {
+            if (!NodePin.IsPin(trust.Pin) || !NodePin.CanPin(address))
+            {
+                throw new ArgumentException("A certificate pin applies to an https:// node only and has 64 lower-case hex digits.", nameof(trust));
+            }
+
+            return new
+            {
+                address,
+                trusted,
+                ssl_support = sslSupport,
+                ssl_allowed_fingerprints = new[] { trust.Pin },
+                ssl_allow_any_cert = false,
+            };
+        }
+
+        // The live call cannot read a certificate first. Never infer an opt-out from a URL.
+        if (trust.Kind == NodeTrustKind.ReadFirst && NodeTrust.ReadsFirst(address))
         {
             throw new InvalidOperationException("Restart the wallet to check this node’s certificate.");
         }
 
-        return CallAsync<JsonElement>("set_daemon", new
+        return new
         {
             address,
             trusted,
-            ssl_support = MoneroProcessManager.DaemonSslMode(address),
+            ssl_support = sslSupport,
             ssl_allow_any_cert = MoneroProcessManager.DaemonSslAllowAnyCert(address),
-        }, ct);
+        };
     }
 
     /// <summary>Returns the unspent outputs ("coins") of an account with their key images and frozen flags. A

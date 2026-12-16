@@ -20,8 +20,20 @@ public sealed class MoneroAddressKeysTests
         Assert.Equal("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45", Convert.ToHexStringLower(Keccak256.Hash("abc"u8)));
     }
 
+    /// <summary>The first vectors of Monero's own Keccak-256 (cn_fast_hash) test file, tests/hash/tests-fast.txt in
+    /// monero-project/monero, as "hash input" with "x" for the empty input.</summary>
     [Theory]
-    [InlineData(135, "34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446", 0x61)]
+    [InlineData("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "")]
+    [InlineData("eead6dbfc7340a56caedc044696a168870549a6a7f6f56961e84a54bd9970b8a", "cc")]
+    [InlineData("a8eaceda4d47b3281a795ad9e1ea2122b407baf9aabcb9e18b5717b7873537d2", "41fb")]
+    [InlineData("627d7bc1491b2ab127282827b8de2d276b13d7d70fb4c5957fdf20655bc7ac30", "1f877c")]
+    [InlineData("b149e766d7612eaf7d55f74e1a4fdd63709a8115b14f61fcd22aa4abc8b8e122", "c1ecfdfc")]
+    [InlineData("67f05544dbe97d5d6417c1b1ea9bc0e3a99a541381d1cd9b08a9765687eb5bb4", "21f134ac57")]
+    public void KeccakMatchesMoneroFastHashVectors(string expected, string inputHex) =>
+        Assert.Equal(expected, Convert.ToHexStringLower(Keccak256.Hash(Convert.FromHexString(inputHex))));
+
+    [Theory]
+    [InlineData(135,"34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446", 0x61)]
     [InlineData(136, "b82d89d96e5575d11a9e1f4cabb2a45e60899e69a19a724cd796bdcf13511018", 0xa3)]
     [InlineData(200, "3a57666b048777f2c953dc4456f45a2588e1cb6f2da760122d530ac2ce607d4a", 0xa3)]
     public void KeccakHandlesInputAroundBlockSize(int length, string expected, int fill)

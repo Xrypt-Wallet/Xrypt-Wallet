@@ -558,10 +558,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Thrown when the node is not local or not run by the user's own account.</exception>
     public Task RescanSpentAsync(CancellationToken ct = default)
     {
-        if (!NodeIsLocal || !MoneroDiagnostics.IsOwnLocalNode(_daemon))
+        // Not just any listener of the user's own account: the program on the port has to be monerod (SPEC-1.0.9 D7).
+        if (!NodeIsLocal || MoneroDiagnostics.OwnLocalNodeProgram(_daemon) is null)
         {
             throw new InvalidOperationException(
-                "Re-checking spent outputs sends every key image of this wallet to the node, so it runs only with a node on this computer that your own account runs.");
+                "Re-checking spent outputs sends every key image of this wallet to the node, so it runs only with monerod on this computer, run by your own account.");
         }
 
         return TrustedRpc.RescanSpentAsync(ct);
@@ -572,14 +573,38 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// launch applies the same rule: monero-wallet-rpc would trust any loopback node, so its config file says
     /// untrusted-daemon=1 unless the node is the user's own (<see cref="MoneroProcessManager.DaemonConnectionArguments"/>).</summary>
     public Task SetDaemonAsync(string daemonAddress, CancellationToken ct = default) =>
-        SwitchDaemonAsync(daemonAddress, explicitlyUnchecked: false, ct);
+        SwitchDaemonAsync(daemonAddress, NodeTrust.For(daemonAddress, storedPin: null, skipped: false), ct);
 
-    /// <summary>Switches live only after the user explicitly waived certificate checks for this particular node.
-    /// Use the wallet launch path for a pinned or session-trusted certificate.</summary>
-    public Task SetDaemonWithoutCertificateCheckAsync(string daemonAddress, CancellationToken ct = default) =>
-        SwitchDaemonAsync(daemonAddress, explicitlyUnchecked: true, ct);
+    /// <summary>Switches live to a node whose certificate is not checked. The opt-out is read from
+    /// <paramref name="secrets"/>, the open wallet's own record (<see cref="WalletCredentials.IsUnchecked"/>: its node
+    /// or a backup, marked by the user), never inferred from the address, so no caller can send
+    /// <c>ssl_allow_any_cert</c> for a node the user did not choose to leave unchecked. Use the wallet launch path for
+    /// a node whose certificate is read first.</summary>
+    /// <exception cref="InvalidOperationException">The wallet holds no opt-out for this node.</exception>
+    public Task SetDaemonWithoutCertificateCheckAsync(WalletCredentials secrets, string daemonAddress, CancellationToken ct = default)
+    {
+        RequireCertificateOptOut(secrets, daemonAddress);
+        return SwitchDaemonAsync(daemonAddress, NodeTrust.NotChecked, ct);
+    }
 
-    private async Task SwitchDaemonAsync(string daemonAddress, bool explicitlyUnchecked, CancellationToken ct)
+    /// <summary>Throws unless <paramref name="secrets"/> records the user's choice to use <paramref name="daemonAddress"/>
+    /// without checking its certificate: the rule <see cref="SetDaemonWithoutCertificateCheckAsync"/> applies.</summary>
+    /// <exception cref="InvalidOperationException">The wallet holds no opt-out for this node.</exception>
+    public static void RequireCertificateOptOut(WalletCredentials secrets, string daemonAddress)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+        if (!secrets.IsUnchecked(daemonAddress))
+        {
+            throw new InvalidOperationException("This node's certificate is checked. Pin it, or choose to use it without a check, first.");
+        }
+    }
+
+    /// <summary>Switches live to an https:// node pinned to <paramref name="pin"/> (<see cref="NodePin"/>): wallet-rpc
+    /// then refuses any other certificate, as after a pinned launch.</summary>
+    public Task SetDaemonPinnedAsync(string daemonAddress, string pin, CancellationToken ct = default) =>
+        SwitchDaemonAsync(daemonAddress, NodeTrust.Pinned(pin), ct);
+
+    private async Task SwitchDaemonAsync(string daemonAddress, NodeTrust trust, CancellationToken ct)
     {
         if (!DaemonAddress.IsValid(daemonAddress))
         {
@@ -587,7 +612,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
 
         string address = daemonAddress.Trim();
-        await TrustedRpc.SetDaemonCoreAsync(address, MoneroDiagnostics.IsOwnLocalNode(address), explicitlyUnchecked, ct).ConfigureAwait(false);
+        await TrustedRpc.SetDaemonAsync(address, MoneroDiagnostics.IsOwnLocalNode(address), trust, ct).ConfigureAwait(false);
         _daemon = address;
     }
 
@@ -644,9 +669,10 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
 
         TransferResult result = await TrustedRpc.PrepareTransferAsync(atomic, account, level, ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(result.TxMetadata))
+        // A reply without these ({} parses to empty strings) would otherwise be kept as a payment with no txid or proof.
+        if (string.IsNullOrWhiteSpace(result.TxMetadata) || string.IsNullOrWhiteSpace(result.TxHash) || string.IsNullOrWhiteSpace(result.TxKey))
         {
-            throw new InvalidOperationException("The wallet backend returned no transaction metadata for the prepared send.");
+            throw new InvalidOperationException("The wallet backend returned an incomplete prepared send.");
         }
 
         return result;
@@ -664,6 +690,12 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
 
         RelayTxResult result = await TrustedRpc.RelayTxAsync(txMetadata.Trim(), ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(result.TxHash))
+        {
+            // Not a success: the reply does not say the transaction was broadcast, so the caller says to check History.
+            throw new InvalidOperationException("The wallet backend did not confirm the broadcast.");
+        }
+
         return result.TxHash;
     }
 
@@ -692,7 +724,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
         if (result.TxMetadataList.Count == 0
             || result.TxMetadataList.Count != result.AmountList.Count
             || result.TxMetadataList.Count != result.FeeList.Count
-            || result.TxMetadataList.Any(string.IsNullOrWhiteSpace))
+            || result.TxMetadataList.Count != result.TxHashList.Count
+            || result.TxMetadataList.Count != result.TxKeyList.Count
+            || result.TxMetadataList.Any(string.IsNullOrWhiteSpace)
+            || result.TxHashList.Any(string.IsNullOrWhiteSpace)
+            || result.TxKeyList.Any(string.IsNullOrWhiteSpace))
         {
             throw new InvalidOperationException("The wallet backend returned an incomplete prepared sweep.");
         }

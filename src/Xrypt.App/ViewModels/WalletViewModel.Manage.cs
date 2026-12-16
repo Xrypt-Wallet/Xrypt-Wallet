@@ -319,10 +319,11 @@ public sealed partial class WalletViewModel
         string targetRoute = AppServices.Instance.DescribeRoute(address);
         bool routeRestart = IsReady && NodeSwitchNeedsRestart(RouteName, _route, targetRoute, ConfiguredProxy);
 
-        // wallet-rpc applies a pinned certificate only from its launch options (set_daemon does not pin), so a move to
-        // or from a pinned node restarts the backend, which reads the pin of the new node at launch. A backend that runs
-        // under the certificate read at its start counts as pinned, and a node not pinned yet is never reached by a live
-        // switch (set_daemon would accept any certificate): the restart reads its certificate first.
+        // A move to or from a pinned node restarts the backend, which reads the pin of the new node at launch and offers
+        // the read certificate to keep. (The installed wallet-rpc also pins through set_daemon, see
+        // MoneroRpcClient.SetDaemonParameters, but the restart keeps one path for every certificate decision.) A backend
+        // that runs under the certificate read at its start counts as pinned, and a node not pinned yet is never reached
+        // by a live switch: the engine refuses it, and the restart reads its certificate first.
         bool pinRestart = IsReady && !routeRestart
                           && (pin is not null || EffectivePinFor(_secrets.DaemonAddress) is not null || (NodeTrust.ReadsFirst(address) && !uncheckedTarget));
 
@@ -420,8 +421,14 @@ public sealed partial class WalletViewModel
             {
                 try
                 {
-                    await (SetDaemonForCheck?.Invoke(address) ?? (uncheckedTarget && pin is null
-                        ? _wallet.SetDaemonWithoutCertificateCheckAsync(address, _cts.Token)
+                    bool withoutCheck = uncheckedTarget && pin is null;
+                    if (withoutCheck)
+                    {
+                        MoneroWalletService.RequireCertificateOptOut(_secrets, address); // the service's rule, also under a check
+                    }
+
+                    await (SetDaemonForCheck?.Invoke(address, withoutCheck) ?? (withoutCheck
+                        ? _wallet.SetDaemonWithoutCertificateCheckAsync(_secrets, address, _cts.Token)
                         : _wallet.SetDaemonAsync(address, _cts.Token)));
                 }
                 catch (Exception ex)
@@ -444,8 +451,9 @@ public sealed partial class WalletViewModel
     }
 
     /// <summary>Gets or sets what a live switch tells the backend instead (for the checks, since a screen without a
-    /// backend has none).</summary>
-    internal Func<string, Task>? SetDaemonForCheck { get; set; }
+    /// backend has none). It gets the address and whether the switch goes without a certificate check, the overload
+    /// the backend would be called with.</summary>
+    internal Func<string, bool, Task>? SetDaemonForCheck { get; set; }
 
     /// <summary>Gets or sets what identifies a node (see <see cref="MoneroDiagnostics.ProbeLocalTestChainAsync"/>); a
     /// check can answer for it.</summary>

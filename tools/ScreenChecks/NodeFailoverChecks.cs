@@ -67,7 +67,7 @@ internal static partial class Program
         vm.ProbeNodeForCheck = (address, _) => nodes.TryGetValue(address, out Func<DaemonProbe>? answer)
             ? Task.FromResult(answer())
             : Task.FromException<DaemonProbe>(new InvalidOperationException("Could not reach the node."));
-        vm.SetDaemonForCheck = address =>
+        vm.SetDaemonForCheck = (address, _) =>
         {
             switched.Add(address);
             return Task.CompletedTask;
@@ -371,7 +371,7 @@ internal static partial class Program
         refuseNodes[NodeSeth] = () => Answer("stagenet");
         refuseNodes[NodeDevs] = () => Answer("stagenet");
         var tried = new List<string>();
-        refuse.SetDaemonForCheck = address =>
+        refuse.SetDaemonForCheck = (address, _) =>
         {
             tried.Add(address);
             return address == NodeSeth ? Task.FromException(new InvalidOperationException("set_daemon refused")) : Task.CompletedTask;
@@ -677,7 +677,7 @@ internal static partial class Program
         secure.ProbeNodeForCheck = (address, _) => address == NodeTyped2
             ? Task.FromResult(Answer(network))
             : Task.FromException<DaemonProbe>(new InvalidOperationException("Could not reach the node."));
-        secure.SetDaemonForCheck = address =>
+        secure.SetDaemonForCheck = (address, _) =>
         {
             switched.Add(address);
             return Task.CompletedTask;

@@ -116,7 +116,14 @@ public sealed class MoneroIntegrationTests
 
         // A request a web page could send (a CORS simple text/plain POST with any Host) is refused. Without
         // authentication this request could open a wallet and read the seed through query_key.
-        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        // The backend serves TLS with a per-session certificate (1.0.9), so this client accepts any certificate, as a
+        // page or a program that ignores the pin would; Digest still refuses it.
+        Assert.Equal(Uri.UriSchemeHttps, pm.Endpoint!.Scheme);
+        using var http = new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
+        });
         foreach (string method in new[] { "get_version", "query_key", "create_wallet" })
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(pm.Endpoint!, "/json_rpc"))
@@ -148,6 +155,8 @@ public sealed class MoneroIntegrationTests
 
             // The credentials file is shredded once the server is up, and the password never appears on the command line.
             Assert.False(File.Exists(Path.Combine(session, "rpc.conf")));
+            Assert.False(File.Exists(Path.Combine(session, MoneroProcessManager.RpcKeyFileName)));
+            Assert.False(File.Exists(Path.Combine(session, MoneroProcessManager.RpcCertificateFileName)));
             if (OperatingSystem.IsLinux())
             {
                 string cmdline = File.ReadAllText($"/proc/{pm.ProcessId}/cmdline").Replace('\0', ' ');
@@ -220,7 +229,9 @@ public sealed class MoneroIntegrationTests
             () => svc.ValidateSeedOpensAsync(Secrets(marker + " seed words that must never leave", 0)));
         _out.WriteLine($"{(patient ? "patient" : "prompt")} impostor; refused after {impostor.Bodies.Count} request(s): {ex.Message}");
 
-        Assert.NotEmpty(impostor.Bodies); // the impostor did answer the program
+        // Since 1.0.9 the backend serves TLS with a per-session certificate the client pins, so the impostor cannot
+        // complete a handshake and receives no request at all, not even get_version.
+        Assert.DoesNotContain(impostor.Bodies, b => b.Contains("jsonrpc", StringComparison.Ordinal));
         Assert.DoesNotContain(impostor.Bodies, b => b.Contains("restore_deterministic_wallet", StringComparison.Ordinal));
         Assert.DoesNotContain(impostor.Bodies, b => b.Contains(marker, StringComparison.Ordinal)); // and never received the seed
     }
@@ -243,7 +254,7 @@ public sealed class MoneroIntegrationTests
         string address = await svc.ValidateSeedOpensAsync(Secrets(mnemonic, height));
         _out.WriteLine($"opened {address[..8]}… after the first port was taken; the squatter got {squatter.Bodies.Count} request(s)");
 
-        Assert.NotEmpty(squatter.Bodies); // another process did answer on the first port
+        Assert.DoesNotContain(squatter.Bodies, b => b.Contains("jsonrpc", StringComparison.Ordinal)); // TLS: no request reached it
         Assert.DoesNotContain(squatter.Bodies, b => b.Contains("restore_deterministic_wallet", StringComparison.Ordinal));
         Assert.DoesNotContain(squatter.Bodies, b => b.Contains(mnemonic.Split(' ')[0] + " " + mnemonic.Split(' ')[1], StringComparison.Ordinal));
     }
