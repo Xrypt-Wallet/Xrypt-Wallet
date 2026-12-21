@@ -10,8 +10,10 @@ namespace Xrypt.Chain.Tests;
 /// Exercises a raised restore height against a real monero-wallet-rpc on the private regtest chain: the spendable balance
 /// is the same after a restart, coins at addresses that another copy of the wallet issued included, it can still be
 /// spent, and the first height brings the whole history back. Regtest only. The limits of the program (720 and 10,000
-/// blocks) apply when the chain is longer than 10,000 blocks; a fresh chain uses small ones.
+/// blocks) apply when the chain is longer than 10,000 blocks; a fresh chain uses small ones. It runs alone, because the
+/// answer depends on the height of the chain and the other tests mine on the same one.
 /// </summary>
+[Collection(nameof(OwnChainHeight))]
 public sealed class ScanStartTests
 {
     private readonly ITestOutputHelper _out;
@@ -164,3 +166,7 @@ public sealed class ScanStartTests
             RestoreHeights.ForUnspent(read, current, await MoneroDiagnostics.ProbeDaemonAsync(IntegrationEnv.Daemon!, null), wallet.Network, DateTimeOffset.UtcNow, margin, gain).Kind;
     }
 }
+
+/// <summary>The tests that no other test may mine beside.</summary>
+[CollectionDefinition(nameof(OwnChainHeight), DisableParallelization = true)]
+public sealed class OwnChainHeight;
