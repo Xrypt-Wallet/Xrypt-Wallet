@@ -333,6 +333,12 @@
         "dependencies": {
           "SharpZipLib": "[1.4.2, )"
         }
+      },
+      "xrypt.peerstub": {
+        "type": "Project",
+        "dependencies": {
+          "Xrypt": "[1.0.9, )"
+        }
       }
     }
   }

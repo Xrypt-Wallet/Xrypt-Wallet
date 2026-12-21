@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xrypt.App\Xrypt.App.csproj" />
+    <!-- A program of its own, for the tests that need real processes (LinuxBrowserLinkProcessTests). -->
+    <ProjectReference Include="..\Xrypt.PeerStub\Xrypt.PeerStub.csproj" />
   </ItemGroup>
 
 </Project>

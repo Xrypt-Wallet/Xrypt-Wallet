@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stands in for the installed program in the Linux tests of the Browser link's peer and parent checks
+    (tests/Xrypt.App.Tests/LinuxBrowserLinkProcessTests.cs). Those need real processes from program files they can copy
+    and replace; the desktop program itself cannot listen without a display.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Xrypt.App\Xrypt.App.csproj" />
+  </ItemGroup>
+
+</Project>

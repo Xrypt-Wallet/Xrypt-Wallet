@@ -52,6 +52,19 @@ internal sealed class MacFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A test that starts Linux processes and lets the program read them through /proc.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class LinuxFactAttribute : FactAttribute
+{
+    public LinuxFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "Runs on Linux only (it starts processes and reads them through /proc).";
+        }
+    }
+}
+
 /// <summary>Small waiting helpers for tests that watch something asynchronous. A test that talks to a real bus uses
 /// <see cref="UntilAsync"/>: blocking the test thread starves the bus library, whose read loop continues on the context of
 /// the test.</summary>

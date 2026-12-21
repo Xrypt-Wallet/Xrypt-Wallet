@@ -68,6 +68,8 @@
     <!-- The lock watch tests (tests/Xrypt.App.Tests), also compiled into the reflection runner. -->
     <InternalsVisibleTo Include="Xrypt.App.Tests" />
     <InternalsVisibleTo Include="UnitRunner" />
+    <!-- The program the Linux Browser link tests start in its place, to run the app's own server. -->
+    <InternalsVisibleTo Include="Xrypt.PeerStub" />
   </ItemGroup>
 
 </Project>

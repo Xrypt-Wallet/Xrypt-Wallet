@@ -38,6 +38,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xrypt.Engine\Xrypt.Engine.csproj" />
     <ProjectReference Include="..\..\src\Xrypt.App\Xrypt.App.csproj" />
+    <ProjectReference Include="..\..\tests\Xrypt.PeerStub\Xrypt.PeerStub.csproj" />
   </ItemGroup>
 
 </Project>
