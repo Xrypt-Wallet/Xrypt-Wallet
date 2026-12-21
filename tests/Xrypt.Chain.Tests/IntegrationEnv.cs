@@ -11,6 +11,7 @@ namespace Xrypt.Chain.Tests;
 ///   XRYPT_WALLET_RPC  absolute path to monero-wallet-rpc
 ///   XRYPT_DAEMON      node address, for example http://127.0.0.1:38081 (stagenet)
 ///   XRYPT_NETWORK     mainnet | stagenet | testnet | regtest   (default: stagenet)
+///   XRYPT_ENHANCED    1 runs the whole suite as under Enhanced Security (Linux, as a normal user)
 ///
 /// Regtest means a private chain from <c>monerod --regtest --offline --fixed-difficulty 1</c>. It uses mainnet
 /// address formats, requires --allow-mismatched-daemon-version on the wallet side, and lets the funds tests mine blocks
@@ -20,6 +21,15 @@ internal static class IntegrationEnv
 {
     public static string? WalletRpc => Get("XRYPT_WALLET_RPC");
     public static string? Daemon => Get("XRYPT_DAEMON");
+
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void CloseThisProcess()
+    {
+        if (OperatingSystem.IsLinux() && Get("XRYPT_ENHANCED") == "1")
+        {
+            Xrypt.Engine.Memory.ProcessHardening.Enable();
+        }
+    }
 
     private static string NetworkName => Get("XRYPT_NETWORK")?.ToLowerInvariant() ?? "stagenet";
 

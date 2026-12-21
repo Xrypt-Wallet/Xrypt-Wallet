@@ -44,7 +44,10 @@ public sealed class MoneroRpcClient : IDisposable
     /// wallet-rpc child of a session serves its RPC with a certificate made for that session
     /// (<see cref="MoneroProcessManager"/>), so a process that took its port cannot complete the handshake and
     /// receives no request at all.</summary>
-    internal MoneroRpcClient(Uri endpoint, NetworkCredential? credential, string? serverPin)
+    /// <param name="clientCertificate">The certificate this client shows, for a server that asks for one. It stays the
+    /// caller's to dispose, after the client.</param>
+    internal MoneroRpcClient(Uri endpoint, NetworkCredential? credential, string? serverPin,
+        System.Security.Cryptography.X509Certificates.X509Certificate2? clientCertificate = null)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         var handler = new SocketsHttpHandler
@@ -64,6 +67,10 @@ public sealed class MoneroRpcClient : IDisposable
             var check = new PinCheck(serverPin);
             _serverCheck = check;
             handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) => check.Accept(certificate);
+            if (clientCertificate is not null)
+            {
+                handler.SslOptions.LocalCertificateSelectionCallback = (_, _, _, _, _) => clientCertificate;
+            }
         }
 
         if (credential is not null)

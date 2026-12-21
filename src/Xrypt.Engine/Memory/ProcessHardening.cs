@@ -6,8 +6,10 @@ using Xrypt.Engine.Logging;
 namespace Xrypt.Engine.Memory;
 
 /// <summary>
-/// Applies the memory protection of Enhanced Security on Windows. Other programs running as the same user can no
-/// longer open Xrypt or its monero-wallet-rpc to read or write their memory, create threads in them, or undo
+/// Applies the memory protection of Enhanced Security, on Windows with access lists as described here and on Linux with
+/// the kernel's own rule for processes that are not dumpable (<see cref="LinuxHardening"/>).
+/// <para>
+/// On Windows, other programs running as the same user can no longer open Xrypt or its monero-wallet-rpc to read or write their memory, create threads in them, or undo
 /// the restriction; they can still see the processes and terminate them. Injection that needs no process handle
 /// (window hooks, or thread handles, which keep their default access) is not covered, and a handle opened before
 /// this runs keeps its access.
@@ -25,26 +27,57 @@ public static class ProcessHardening
     private static readonly object Sync = new();
     private static readonly List<Process> TrackedChildren = new();
 
-    public static bool IsSupported => OperatingSystem.IsWindows();
+    public static bool IsSupported => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
 
     /// <summary>Gets whether <see cref="Enable"/> has been called; it stays true for the rest of the run.</summary>
     public static bool Enabled { get; private set; }
 
-    /// <summary>Gets whether the access list of this process was replaced (false when Windows refused).</summary>
-    public static bool SelfProtected { get; private set; }
+    /// <summary>Gets whether the memory of this process is closed (false when the system refused).</summary>
+    public static bool SelfProtected { get; internal set; }
 
-    /// <summary>Gets whether Windows refused the access list for a wallet backend during this run.</summary>
+    /// <summary>Gets whether a program was attached to this process as a debugger when it was closed (Linux). It keeps
+    /// its access.</summary>
+    public static bool SelfTraced { get; private set; }
+
+    /// <summary>Gets whether this process started with the diagnostics port of the .NET runtime closed. Through an open
+    /// one any program of the account can load a library into the process, closed or not.</summary>
+    public static bool DiagnosticsPortClosed => LinuxHardening.DiagnosticsPortClosed;
+
+    /// <summary>Starts this program again in the same process with the diagnostics port closed (Linux), unless it is
+    /// closed already. Returns when there is nothing to do or the system refused. Call it first, before the program
+    /// takes a lock or starts a child.</summary>
+    public static void CloseDiagnosticsPort() => LinuxHardening.CloseDiagnosticsPort();
+
+    /// <summary>Gets whether a wallet backend has to be started closed, which on Linux cannot be done to a running one
+    /// (<see cref="Rpc.ClosedBackend"/>). Only a program that is closed itself can do so: until its exec the child
+    /// shares the memory of the program, and what the program hands it goes through a pipe that others could open.</summary>
+    internal static bool StartsBackendsClosed => OperatingSystem.IsLinux() && SelfProtected;
+
+    /// <summary>Gets whether a wallet backend could not be protected during this run.</summary>
     public static bool ChildRefused { get; private set; }
 
-    /// <summary>Raised, on the thread that started the backend, the first time Windows refuses the access list for
-    /// one. A backend starts after unlock, long after the start-up report, so the app needs its own word of
-    /// it.</summary>
+    /// <summary>Raised, on the thread that started the backend, the first time one could not be protected. A
+    /// backend starts after unlock, long after the start-up report, so the app needs its own word of it.</summary>
     public static event Action? ChildProtectionRefused;
 
-    /// <summary>Protects this process and every child it has started or will start.</summary>
+    /// <summary>Protects this process and every child it has started or will start. On Linux it covers this process
+    /// and the backends started from then on, and is called at start only.</summary>
     public static void Enable()
     {
-        if (!IsSupported)
+        if (OperatingSystem.IsLinux())
+        {
+            SelfProtected = LinuxHardening.CloseSelf();
+            SelfTraced = LinuxHardening.IsTraced(Environment.ProcessId); // asked now, when nobody else can attach any more
+            Enabled = true;
+            if (!SelfProtected)
+            {
+                Log.WarnOnce("hardening-self", "Enhanced Security could not protect the memory of this process.");
+            }
+
+            return;
+        }
+
+        if (!OperatingSystem.IsWindows())
         {
             return;
         }
@@ -69,11 +102,12 @@ public static class ProcessHardening
     }
 
     /// <summary>Registers a child that holds wallet secrets (monero-wallet-rpc). It is protected at once when
-    /// Enhanced Security is on, otherwise as soon as it is turned on.</summary>
+    /// Enhanced Security is on, otherwise as soon as it is turned on. Windows only (see
+    /// <see cref="StartsBackendsClosed"/> for Linux).</summary>
     public static void Track(Process child)
     {
         ArgumentNullException.ThrowIfNull(child);
-        if (!IsSupported)
+        if (!OperatingSystem.IsWindows())
         {
             return;
         }
@@ -124,18 +158,26 @@ public static class ProcessHardening
         }
     }
 
+    /// <summary>Records that a wallet backend runs with its memory open, and tells the app the first time.</summary>
+    internal static void ReportChildOpen(string reason)
+    {
+        Log.WarnOnce("hardening-child", "Enhanced Security could not protect the memory of the wallet backend" + reason);
+        if (!ChildRefused)
+        {
+            ChildRefused = true;
+            ChildProtectionRefused?.Invoke();
+        }
+    }
+
+    internal static void ForgetChildRefusedForTesting() => ChildRefused = false;
+
     private static void ProtectChild(Process child)
     {
         try
         {
             if (!child.HasExited && !Protect(child.Handle))
             {
-                Log.WarnOnce("hardening-child", $"Enhanced Security could not protect the memory of the wallet backend (Windows error {Marshal.GetLastWin32Error()}).");
-                if (!ChildRefused)
-                {
-                    ChildRefused = true;
-                    ChildProtectionRefused?.Invoke();
-                }
+                ReportChildOpen($" (Windows error {Marshal.GetLastWin32Error()}).");
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)

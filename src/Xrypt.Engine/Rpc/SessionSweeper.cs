@@ -447,12 +447,13 @@ internal static class SessionSweeper
     /// Starts <paramref name="psi"/>. On Linux with a working <c>setpriv</c>, the child runs as
     /// <c>setpriv --pdeathsig SIGKILL -- &lt;binary&gt; ...</c> from a dedicated thread that stays alive until the
     /// returned handle is set, so the kernel kills the child however this process ends. Without <c>setpriv</c>, or on
-    /// other platforms, the child starts directly.
+    /// other platforms, the child starts directly. <paramref name="setprivCopy"/> is the copy of setpriv to run instead
+    /// of the system's own (<see cref="ClosedBackend"/>).
     /// </summary>
     internal static async Task<(Process Process, ManualResetEventSlim? ParentThreadRelease)> StartWithParentDeathSignalAsync(
-        ProcessStartInfo psi, string threadName, string failureSubject)
+        ProcessStartInfo psi, string threadName, string failureSubject, string? setprivCopy = null)
     {
-        if (SetprivPath is not { } setpriv)
+        if ((setprivCopy ?? SetprivPath) is not { } setpriv)
         {
             return (Process.Start(psi) ?? throw new InvalidOperationException($"{failureSubject} did not start."), null);
         }

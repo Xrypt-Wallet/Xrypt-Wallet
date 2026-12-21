@@ -6,9 +6,10 @@ namespace Xrypt.Engine.Memory;
 /// Keeps an unlocked process out of core dumps on Linux and macOS. A crash with a wallet open would otherwise
 /// hand the system's crash handler (systemd-coredump, apport) a full image of memory, seeds included, which it can
 /// keep on disk for days, readable by the user. Windows Error Reporting is not covered (see SECURITY.md, Memory).
-/// The process is deliberately not marked non-dumpable on Linux (PR_SET_DUMPABLE): that leaves its /proc files to
+/// The process is deliberately not marked non-dumpable here on Linux (PR_SET_DUMPABLE): that leaves its /proc files to
 /// root, and xdg-desktop-portal, which opens /proc/&lt;pid&gt;/root to identify a caller, then refuses it, so every
-/// file dialog on GNOME and KDE would fail.
+/// file dialog of the desktop fails on GNOME and KDE. Enhanced Security does it, with dialogs of the program's own
+/// (<see cref="LinuxHardening"/>).
 /// </summary>
 public static class CrashDumps
 {

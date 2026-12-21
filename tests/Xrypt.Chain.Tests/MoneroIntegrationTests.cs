@@ -133,6 +133,13 @@ public sealed class MoneroIntegrationTests
                     Encoding.UTF8, "text/plain"),
             };
             req.Headers.Host = "evil.example";
+            if (ProcessHardening.StartsBackendsClosed)
+            {
+                // Under Enhanced Security on Linux the server drops a client without this program's certificate.
+                await Assert.ThrowsAsync<HttpRequestException>(() => http.SendAsync(req));
+                continue;
+            }
+
             using HttpResponseMessage resp = await http.SendAsync(req);
             Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
         }

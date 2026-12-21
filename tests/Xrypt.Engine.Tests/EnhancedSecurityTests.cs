@@ -118,8 +118,8 @@ public class EnhancedSecurityTests
     {
         if (!OperatingSystem.IsWindows())
         {
-            Assert.False(ProcessHardening.IsSupported);
-            return;
+            Assert.Equal(OperatingSystem.IsLinux(), ProcessHardening.IsSupported);
+            return; // Linux: LinuxHardeningTests
         }
 
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 30 127.0.0.1")
