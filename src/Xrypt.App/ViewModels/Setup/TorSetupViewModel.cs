@@ -40,6 +40,11 @@ public sealed partial class TorSetupViewModel : ViewModelBase
         get
         {
             AppSettings s = AppServices.Instance.Settings;
+            if (s.StayOffline)
+            {
+                return AppServices.StaysOfflineText;
+            }
+
             if (s.NeedsReview)
             {
                 return "The settings file could not be read. Review and save Settings to resume downloads.";
@@ -64,6 +69,12 @@ public sealed partial class TorSetupViewModel : ViewModelBase
         try
         {
             AppSettings s = AppServices.Instance.Settings;
+            if (s.StayOffline)
+            {
+                ResultText = AppServices.StaysOfflineText;
+                return;
+            }
+
             if (s.NeedsReview)
             {
                 ResultText = "The settings file could not be read, so Xrypt cannot tell whether a proxy is wanted. Review and save Settings before Tor is downloaded.";

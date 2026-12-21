@@ -70,6 +70,12 @@ public sealed class AppSettings
     /// off.</summary>
     public bool UseBuiltInTor { get; set; }
 
+    /// <summary>Gets or sets whether Xrypt uses no connection at all (Settings, Network &amp; privacy, No connection; off
+    /// by default). No node is contacted, not even one on this computer, Tor does not run, nothing is downloaded or asked,
+    /// and wallet backends start without a node, which offline signing needs. The other route choices keep their values. It
+    /// is the same for every password.</summary>
+    public bool StayOffline { get; set; }
+
     /// <summary>Gets or sets whether the balance is also shown in a currency (off by default). While off, no
     /// price service is contacted. When on, the rate is requested through the wallet route, never directly (see
     /// RateFeed). It is the same for every password.</summary>
@@ -337,6 +343,11 @@ public sealed class AppSettings
         if (root.TryGetProperty(nameof(ReviewPending), out JsonElement pending) && pending.ValueKind == JsonValueKind.String)
         {
             settings.ReviewPending = pending.GetString(); // skipped above because it carries a JsonIgnore condition
+        }
+
+        if (lost.Contains(nameof(StayOffline)))
+        {
+            settings.StayOffline = true; // a computer meant to stay offline never connects because of a damaged value
         }
 
         settings.RouteUnknown = !root.TryGetProperty(nameof(UseBuiltInTor), out _) || !root.TryGetProperty(nameof(ProxyAddress), out _)

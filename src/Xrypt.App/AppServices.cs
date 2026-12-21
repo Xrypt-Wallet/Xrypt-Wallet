@@ -41,8 +41,8 @@ public sealed class AppServices
         WalletRpcInstaller.RegisterManagedRoot(WalletRpcInstallRoot);
         Xrypt.Engine.Provisioning.TorInstaller.RegisterManagedRoot(TorInstallRoot);
         TorDataDirectory = Path.Combine(LocalDataRoot() ?? DataDirectory, "Xrypt", "tor-data");
-        Tor = new TorController(() => TorInstallRoot, () => TorDataDirectory, () => Settings.TorBinaryPath, () => Settings.UseBuiltInTor,
-            () => new TorBridgeChoice(Settings.TorBridgeMode, [.. Settings.TorBridges], Settings.NeedsReview && Settings.BridgesUnknown));
+        Tor = new TorController(() => TorInstallRoot, () => TorDataDirectory, () => Settings.TorBinaryPath, () => Settings.UseBuiltInTor && !Settings.StayOffline,
+            () => new TorBridgeChoice(Settings.TorBridgeMode, [.. Settings.TorBridges], Settings.NeedsReview && Settings.BridgesUnknown), () => Settings.StayOffline);
         Rates = new RateFeed(() => Settings.FiatRatesEnabled, () => Settings.FiatProvider, () => Settings.FiatCurrency,
             GetRateProxyAsync, new RateFetcher());
         CompanionEndpoint = CompanionEndpoint.ForDataDirectory(DataDirectory);
@@ -93,6 +93,9 @@ public sealed class AppServices
     /// view is on, through the wallet route (see <see cref="RateFeed"/>). A check can replace it.</summary>
     public RateFeed Rates { get; internal set; }
 
+    /// <summary>Said wherever something would need a connection while <see cref="AppSettings.StayOffline"/> is on.</summary>
+    internal const string StaysOfflineText = "No connection is selected in Settings, so Xrypt contacts nothing.";
+
     /// <summary>Returns the SOCKS proxy for traffic to <paramref name="destination"/> (a node URL, or null for general
     /// internet traffic such as downloads). That is the built-in Tor when it is on (started and awaited here, so
     /// nothing leaves directly in the meantime), otherwise the user's own proxy, otherwise null for a direct
@@ -100,9 +103,15 @@ public sealed class AppServices
     /// loopback destinations, a remote proxy would learn about the node without being able to reach it, and that
     /// traffic never leaves the machine.</summary> <exception cref="TorNotReadyException">Thrown when built-in Tor is
     /// on but could not connect, or when the settings wait for review (<see cref="AppSettings.NeedsReview"/>; a node
-    /// on this computer is still reachable).</exception>
+    /// on this computer is still reachable), and for every destination while <see cref="AppSettings.StayOffline"/> is
+    /// on.</exception>
     public async Task<string?> GetNetworkProxyAsync(string? destination, CancellationToken ct = default)
     {
+        if (Settings.StayOffline)
+        {
+            throw new TorNotReadyException(StaysOfflineText);
+        }
+
         if (Settings.NeedsReview && (destination is null || !DaemonAddress.IsLoopback(destination)))
         {
             // The settings were read badly, so the choice of Tor or proxy is unknown and the defaults would
@@ -129,6 +138,11 @@ public sealed class AppServices
 
     private async Task<string?> GetRateProxyAsync(CancellationToken ct)
     {
+        if (Settings.StayOffline)
+        {
+            throw new Xrypt.Engine.Pricing.RateException(StaysOfflineText);
+        }
+
         if (Settings.NeedsReview)
         {
             throw new TorNotReadyException(
@@ -177,6 +191,11 @@ public sealed class AppServices
     /// badge.</summary>
     public string DescribeRoute(string? destination)
     {
+        if (Settings.StayOffline)
+        {
+            return "Offline";
+        }
+
         bool proxied = Settings.UseBuiltInTor || Settings.ProxyAddress.Trim().Length > 0;
         if (proxied && destination is not null && DaemonAddress.IsLoopback(destination))
         {
@@ -399,8 +418,19 @@ public sealed class AppServices
     }
 
     /// <summary>Creates a wallet backend whose node traffic goes through <paramref name="proxy"/>
-    /// (from <see cref="GetNetworkProxyAsync"/>), or direct when it is null.</summary>
-    public MoneroWalletService CreateWalletService(string? proxy) => new(WalletRpcBinaryPath, proxy);
+    /// (from <see cref="GetNetworkProxyAsync"/>), or direct when it is null. With <paramref name="offline"/>, and always
+    /// while <see cref="AppSettings.StayOffline"/> is on, it runs without a node.</summary>
+    public MoneroWalletService CreateWalletService(string? proxy, bool offline = false) =>
+        new(WalletRpcBinaryPath, new WalletRpcOptions { ProxyAddress = proxy, Offline = offline || Settings.StayOffline });
+
+    /// <summary>Creates a backend that makes or checks a wallet whose node is <paramref name="daemon"/>, over the route to
+    /// it, or without a node while <see cref="AppSettings.StayOffline"/> is on. The setting is read once, so a change
+    /// meanwhile never leads to a connection without the route.</summary>
+    public async Task<MoneroWalletService> CreateHelperServiceAsync(string daemon, CancellationToken ct)
+    {
+        bool offline = Settings.StayOffline;
+        return CreateWalletService(offline ? null : await GetNetworkProxyAsync(daemon, ct), offline);
+    }
 
     /// <summary>Gets the backends started briefly outside an open wallet (seed generation, import
     /// checks).</summary>

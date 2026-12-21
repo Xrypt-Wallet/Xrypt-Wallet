@@ -111,7 +111,7 @@ public sealed partial class StartupViewModel : ViewModelBase
 
             // Step 2: probe the configured node (this waits for monerod and does not start it).
             string daemon = AppServices.Instance.DefaultDaemonAddress;
-            if (!string.IsNullOrWhiteSpace(daemon))
+            if (!string.IsNullOrWhiteSpace(daemon) && !AppServices.Instance.Settings.StayOffline)
             {
                 (string? proxy, bool routed) = await RouteToNodeAsync(daemon);
 

@@ -150,7 +150,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     // Optional SOCKS proxy (such as Tor) for the node traffic of the wallet backend.
     [ObservableProperty] private string _proxyAddress;
 
-    // ---- Network route: 1 built-in Tor, 2 the user's own SOCKS proxy, 0 direct ----
+    // ---- Network route: 1 built-in Tor, 2 the user's own SOCKS proxy, 0 direct, 3 no connection ----
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TorSelected))]
@@ -359,7 +359,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         // A route the file did not give holds the default, which would show Direct; under review it starts from
         // built-in Tor instead, the choice of a new install, so a plain Save never turns a Tor or proxy user into a
         // direct one. A route the file stated, Direct included, is shown as it was.
-        _networkMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : s.NeedsReview && s.RouteUnknown ? 1 : 0;
+        _networkMode = s.StayOffline ? 3 : s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : s.NeedsReview && s.RouteUnknown ? 1 : 0;
         _presetNodes = RemoteNodes.Grouped(withOnion: _networkMode != 0);
         _showPlainHttpNote = NodeProtections.IsPlainHttp(_defaultDaemonAddress);
         _torBinaryPath = s.TorBinaryPath;
@@ -482,6 +482,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
         DaemonTestResult = "Reaching the node…";
         try
         {
+            if (NetworkMode == 3 || AppServices.Instance.Settings.StayOffline)
+            {
+                DaemonTestResult = NetworkMode == 3
+                    ? "No connection is selected, so no node is contacted."
+                    : "No connection is still in use. Save this choice first, then test the node.";
+                return;
+            }
+
             // The probe uses the route as currently set on this screen, saved or not, because the
             // test must use the route the wallet will actually use: a node on this computer
             // directly, any other only through the chosen route, and not at all while the chosen
@@ -599,10 +607,17 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.AutoRefreshSeconds = AutoRefreshSeconds;
             s.AutoLockMinutes = AutoLockMinutes;
             string proxyBefore = s.ProxyAddress.Trim();
-            s.ProxyAddress = NetworkMode == 2 || (NetworkMode == 1 && IsValidProxy(proxy)) ? proxy : string.Empty; // an unused one that is not valid is not kept
-            bool torWasOn = s.UseBuiltInTor;
+            bool torWasOn = s.UseBuiltInTor && !s.StayOffline;
+            bool wasOffline = s.StayOffline;
             string torPathBefore = s.TorBinaryPath;
-            s.UseBuiltInTor = NetworkMode == 1;
+            s.StayOffline = NetworkMode == 3;
+            if (!s.StayOffline)
+            {
+                // No connection leaves the route of before in the file, for when a connection is wanted again.
+                s.ProxyAddress = NetworkMode == 2 || (NetworkMode == 1 && IsValidProxy(proxy)) ? proxy : string.Empty; // an unused one that is not valid is not kept
+                s.UseBuiltInTor = NetworkMode == 1;
+            }
+
             s.TorBinaryPath = torPath;
             s.FiatRatesEnabled = FiatRatesEnabled;
             s.FiatProvider = ChosenFiatProvider?.Id ?? string.Empty;
@@ -664,10 +679,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
             bool torMissing = NetworkMode == 1 && TorInstalledOrOnPath().Length == 0 && torPath.Length == 0;
             // Open wallets keep the route they started with (a restart could cut off a payment), in both directions:
             // one opened directly stays direct after Tor is chosen, so the user is told how to move them.
-            bool routeChanged = torWasOn != s.UseBuiltInTor || !string.Equals(proxyBefore, s.ProxyAddress.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool routeChanged = wasOffline != s.StayOffline || torWasOn != (s.UseBuiltInTor && !s.StayOffline) || !string.Equals(proxyBefore, s.ProxyAddress.Trim(), StringComparison.OrdinalIgnoreCase);
             SavedMessage = torMissing
                 ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy."
-                : routeChanged && _profile is not null
+                : routeChanged && s.StayOffline && _profile is not null
+                    ? "Settings are saved. Wallets that are open stay connected until you lock. Lock now to cut their connection."
+                    : routeChanged && _profile is not null
                     ? "Settings are saved. Wallets that are open keep the connection they started with until you lock. Lock and unlock to move them to the new one."
                     : "Settings are saved.";
             SavedMessageOk = !torMissing;

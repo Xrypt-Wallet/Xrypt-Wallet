@@ -298,6 +298,14 @@
                                                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="The node can see your IP address."/>
                                             </StackPanel>
                                         </RadioButton>
+                                        <RadioButton GroupName="NetworkMode" AutomationProperties.AutomationId="Settings.ModeOffline" AutomationProperties.Name="No connection"
+                                                     IsChecked="{Binding NetworkMode, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="No connection" FontWeight="SemiBold"/>
+                                                <c:HelpNote InfoId="Settings.ModeOffline.Info" Title="No connection" Summary="For a computer that only signs payments."
+                                                            Detail="Wallets open without a node, and Xrypt contacts nothing. Balances do not update. Sign payments from a watch-only wallet under Tools, Offline signing. Other programs can still use the network, so unplug the computer as well."/>
+                                            </StackPanel>
+                                        </RadioButton>
                                     </StackPanel>
 
                                     <Grid ColumnDefinitions="260,12,*" IsVisible="{Binding ProxySelected}">

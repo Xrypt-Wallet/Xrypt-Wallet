@@ -641,7 +641,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
         return AppServices.Instance.ScratchBackends.RunAsync(async ct =>
         {
-            await using var svc = AppServices.Instance.CreateWalletService(await AppServices.Instance.GetNetworkProxyAsync(daemon, ct));
+            await using var svc = await AppServices.Instance.CreateHelperServiceAsync(daemon, ct);
             return await svc.GenerateNewWalletAsync(network, daemon, ct);
         }, _leaving.Token);
     }
@@ -1365,7 +1365,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         {
             string address = await AppServices.Instance.ScratchBackends.RunAsync(async ct =>
             {
-                await using var svc = AppServices.Instance.CreateWalletService(await AppServices.Instance.GetNetworkProxyAsync(secrets.DaemonAddress, ct));
+                await using var svc = await AppServices.Instance.CreateHelperServiceAsync(secrets.DaemonAddress, ct);
                 return await svc.ValidateSeedOpensAsync(secrets, ct);
             }, leaving);
             return (true, address);

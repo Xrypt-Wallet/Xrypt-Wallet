@@ -60,10 +60,14 @@ public sealed partial class TorController : ObservableObject
 
     private readonly Func<TorBridgeChoice> _bridges;
 
+    private readonly Func<bool> _staysOffline;
+
     /// <param name="bridges">The bridges chosen in the settings, read at every start; none when omitted.</param>
+    /// <param name="staysOffline">Whether no connection is allowed, read at every start; no when omitted.</param>
     internal TorController(Func<string> installRoot, Func<string> dataDirectory, Func<string> configuredBinary, Func<bool> shouldRun,
-        Func<TorBridgeChoice>? bridges = null)
+        Func<TorBridgeChoice>? bridges = null, Func<bool>? staysOffline = null)
     {
+        _staysOffline = staysOffline ?? (() => false);
         _installRoot = installRoot;
         _dataDirectory = dataDirectory;
         _configuredBinary = configuredBinary;
@@ -149,6 +153,11 @@ public sealed partial class TorController : ObservableObject
         if (!Dispatcher.UIThread.CheckAccess())
         {
             return Dispatcher.UIThread.InvokeAsync(() => EnsureStartedAsync(ct));
+        }
+
+        if (_staysOffline())
+        {
+            return Task.FromException<string>(new TorNotReadyException(AppServices.StaysOfflineText));
         }
 
         if (_stoppingTask is null && State == TorState.Ready && _process is { HasExited: false })

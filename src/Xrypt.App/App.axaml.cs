@@ -46,7 +46,7 @@ public partial class WalletApp : Application
 
             // Built-in Tor starts with the app, so it is usually connected by the time a password
             // has been typed. Its status appears in Settings, and wallets wait for it.
-            if (AppServices.Instance.Settings.UseBuiltInTor)
+            if (AppServices.Instance.Settings is { UseBuiltInTor: true, StayOffline: false })
             {
                 Dispatcher.UIThread.Post(() => _ = StartTorAsync(), DispatcherPriority.Background);
             }

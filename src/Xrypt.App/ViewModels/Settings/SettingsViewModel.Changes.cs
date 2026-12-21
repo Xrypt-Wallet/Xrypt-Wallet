@@ -56,7 +56,7 @@ public sealed partial class SettingsViewModel
         get
         {
             AppSettings s = AppServices.Instance.Settings;
-            int savedMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
+            int savedMode = s.StayOffline ? 3 : s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
             return Typed(DefaultDaemonAddress) != s.DefaultDaemonAddress
                    || NetworkIndex != s.DefaultNetworkIndex
                    || NetworkMode != savedMode

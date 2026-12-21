@@ -15,9 +15,10 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
     /// row.</param>
     public RouteChoiceViewModel(bool offered, bool heading = true)
     {
+        AppSettings s = AppServices.Instance.Settings;
+        offered &= !s.StayOffline; // No connection was chosen in Settings, and only Settings changes it
         Offered = offered;
         ShowHeading = heading;
-        AppSettings s = AppServices.Instance.Settings;
         _routeMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
         _torInstalled = offered && Tor.ResolveBinary().Length > 0;
         Bridges = new BridgeChoiceViewModel("FirstRun", inspect: offered && !s.NeedsReview);

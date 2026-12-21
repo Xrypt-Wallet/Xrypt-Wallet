@@ -331,7 +331,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             string daemon = DaemonAddress.Trim();
             (string mnemonic, ulong height) = await _profile.RunWithBackendAsync(async ct =>
             {
-                await using MoneroWalletService svc = AppServices.Instance.CreateWalletService(await AppServices.Instance.GetNetworkProxyAsync(daemon, ct));
+                await using MoneroWalletService svc = await AppServices.Instance.CreateHelperServiceAsync(daemon, ct);
                 return await svc.GenerateNewSeedAsync(network, daemon, ct);
             }, _leave.Token);
             if (Network != network)
@@ -776,7 +776,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             // Opened in monero-wallet-rpc first, so a bad seed or bad keys never reach the vault.
             string address = await _profile.RunWithBackendAsync(async ct =>
             {
-                await using MoneroWalletService svc = AppServices.Instance.CreateWalletService(await AppServices.Instance.GetNetworkProxyAsync(wallet.DaemonAddress, ct));
+                await using MoneroWalletService svc = await AppServices.Instance.CreateHelperServiceAsync(wallet.DaemonAddress, ct);
                 return await svc.ValidateWalletOpensAsync(wallet, ct);
             }, _leave.Token);
             if (Abandoned)

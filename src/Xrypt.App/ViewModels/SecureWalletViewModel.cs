@@ -439,7 +439,7 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
                     ? await validate(wallet, check, keptFiles)
                     : await _profile.RunWithBackendAsync(async ct =>
                     {
-                        await using MoneroWalletService svc = AppServices.Instance.CreateWalletService(await AppServices.Instance.GetNetworkProxyAsync(wallet.DaemonAddress, ct));
+                        await using MoneroWalletService svc = await AppServices.Instance.CreateHelperServiceAsync(wallet.DaemonAddress, ct);
                         return await svc.ValidateSecureWalletAsync(wallet, check, keptFiles, ct);
                     }, _leave.Token);
             }

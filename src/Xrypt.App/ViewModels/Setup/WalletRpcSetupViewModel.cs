@@ -42,6 +42,11 @@ public sealed partial class WalletRpcSetupViewModel : ViewModelBase
     {
         get
         {
+            if (AppServices.Instance.Settings.StayOffline)
+            {
+                return "No connection is selected, so nothing is downloaded. Copy monero-wallet-rpc to this computer and choose it in Settings, Backend.";
+            }
+
             if (AppServices.Instance.Settings.UseBuiltInTor)
             {
                 return "Download via built-in Tor.";
