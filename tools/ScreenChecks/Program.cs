@@ -306,6 +306,7 @@ internal static partial class Program
         CheckNodeProtection(outDir);
         CheckCompactHeader(outDir);
         CheckUpdateButton(outDir);
+        CheckOfflineSigning(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

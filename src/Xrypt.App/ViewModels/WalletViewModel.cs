@@ -327,7 +327,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>Gets the label for the balance. A watch-only wallet cannot tell which outputs were
     /// spent (that needs the spend key), so it shows what was received instead of calling it a
     /// balance.</summary>
-    public string BalanceLabel => IsViewOnly ? "RECEIVED · SPENDING NOT VISIBLE" : "BALANCE";
+    public string BalanceLabel => IsOffline ? "BALANCE · NOT UPDATED" : IsViewOnly ? "RECEIVED · SPENDING NOT VISIBLE" : "BALANCE";
 
     private string SpendableWord => IsViewOnly ? "Unlocked" : "Spendable";
 
@@ -399,9 +399,9 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// for its whole life, whether or not tor holds the port).</summary>
     internal bool SendsThroughTor => RouteIsTor && _route is not null;
 
-    /// <summary>Gets whether the route is direct or a node on this computer, shown as a plain
+    /// <summary>Gets whether the route is direct, a node on this computer or none at all, shown as a plain
     /// badge.</summary>
-    public bool RouteIsPublic => RouteName is "Direct" or "Local node";
+    public bool RouteIsPublic => RouteName is "Direct" or "Local node" or "Offline";
 
     /// <summary>Gets or sets whether the absent built-in Tor counts as connected (UI
     /// previews).</summary>
@@ -472,6 +472,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         "" => string.Empty,
         "Tor" => RouteDown ? "Tor reconnecting" : "Tor",
         "SOCKS proxy" => "Proxy",
+        "Offline" => "No connection",
         _ => "Direct",
     };
 
@@ -482,6 +483,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             : "Tor hides your IP address from the node.",
         "SOCKS proxy" => "Connected through your SOCKS proxy.",
         "Local node" => "Connected to a node on this computer.",
+        "Offline" => "This wallet uses no node. Its balance and history do not update.",
         _ => "The node can see your IP address. Enable Tor in Settings to hide it.",
     };
 
@@ -595,6 +597,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         {
             // The route is decided first (waiting for the built-in Tor when it is on) and the
             // backend starts with it, so nothing reaches the node another way in the meantime.
+            bool offline;
             RouteName = AppServices.Instance.DescribeRoute(_secrets.DaemonAddress);
             if (RouteIsTor && !AppServices.Instance.Tor.IsReady)
             {
@@ -605,7 +608,9 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
             try
             {
-                _route = await AppServices.Instance.GetWalletProxyAsync(_secrets.DaemonAddress, ct);
+                // Read once, so a change in Settings meanwhile never starts a backend with a node and without its route.
+                offline = AppServices.Instance.Settings.StayOffline;
+                _route = offline ? null : await AppServices.Instance.GetWalletProxyAsync(_secrets.DaemonAddress, ct);
             }
             finally
             {
@@ -614,7 +619,9 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             try { await _wallet.DisposeAsync(); } catch { /* the placeholder never opened */ }
             ct.ThrowIfCancellationRequested();
-            _wallet = AppServices.Instance.CreateWalletService(_route);
+            _wallet = AppServices.Instance.CreateWalletService(_route, offline);
+            RouteName = _wallet.IsOffline ? "Offline" : RouteName;
+            RaiseOffline();
 
             // Reading the kept files cannot be canceled, so a lock that arrives in the meantime is noticed once
             // they are read.
@@ -933,7 +940,12 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// the node answered is recorded for the switch to a backup node (<see cref="FailOverAsync"/>).</summary>
     internal async Task AskNodeAsync()
     {
-        if (RouteDown)
+        if (IsOffline)
+        {
+            StoreDaemonProbe(default);
+            NoteNodeNotAsked(); // there is no node, so none is silent
+        }
+        else if (RouteDown)
         {
             StoreDaemonProbe(default);
             NoteNodeNotAsked(); // the route is down, not the node
@@ -1016,6 +1028,16 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     {
         ulong wallet = Height;
         ulong node = DaemonHeight;
+
+        if (IsOffline)
+        {
+            IsSynced = false;
+            SyncProgress = 0;
+            SyncText = "No connection · this wallet uses no node";
+            Status = SyncText;
+            UpdateKeepSyncHint();
+            return;
+        }
 
         if (node == 0)
         {
@@ -1195,7 +1217,10 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             Status = "Refreshing…";
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
-            await (RefreshScanForCheck?.Invoke(timeout.Token) ?? _wallet.RefreshAsync(timeout.Token));
+            if (!IsOffline) // without a node there is nothing to scan
+            {
+                await (RefreshScanForCheck?.Invoke(timeout.Token) ?? _wallet.RefreshAsync(timeout.Token));
+            }
         }
         catch (OperationCanceledException) when (!_cts.IsCancellationRequested)
         {
@@ -1388,6 +1413,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         }
 
         WipeRevealedSecrets();
+        CloseOffline();
         _refreshGate.Dispose();
         _cts.Dispose();
     }

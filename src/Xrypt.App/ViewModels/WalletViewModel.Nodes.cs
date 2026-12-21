@@ -72,6 +72,11 @@ public sealed partial class WalletViewModel
     /// unless <paramref name="startTor"/> is set Tor is neither started nor awaited.</summary>
     private async Task<string?> NodeProxyAsync(string address, CancellationToken ct, bool startTor)
     {
+        if (IsOffline)
+        {
+            throw new TorNotReadyException(OfflineNodeText);
+        }
+
         string targetRoute = AppServices.Instance.DescribeRoute(address);
         bool ownRoute = IsReady && !RouteDown && !NodeSwitchNeedsRestart(RouteName, _route, targetRoute, ConfiguredProxy);
         if (!ownRoute && !startTor && targetRoute == "Tor" && !AppServices.Instance.Tor.IsReady)
@@ -426,7 +431,7 @@ public sealed partial class WalletViewModel
 
     /// <summary>Gets whether a payment is being confirmed, sent or relayed, during which the wallet keeps its node and
     /// its backend.</summary>
-    internal bool PaymentInFlight => ShowSendConfirm || Sending || Relaying;
+    internal bool PaymentInFlight => ShowSendConfirm || Sending || Relaying || OfflineSheet is not null;
 
     /// <summary>Gets whether a switch is due: the node has been silent for <see cref="NodeFailoverAfter"/> (at least
     /// two checks), a backup exists, and nothing keeps the wallet where it is. Never for a secure wallet, which keeps

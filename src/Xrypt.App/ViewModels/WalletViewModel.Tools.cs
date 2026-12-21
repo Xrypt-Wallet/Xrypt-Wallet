@@ -11,7 +11,7 @@ namespace Xrypt.App.ViewModels;
 public sealed partial class WalletViewModel
 {
     /// <summary>Gets or sets the tool shown: 0 payment proof, 1 messages (sign and check), 2 balance proof, 3
-    /// maintenance.</summary>
+    /// maintenance, 4 offline signing.</summary>
     [ObservableProperty] private int _toolsSection;
 
     // ------------------------------------------------------------------ payment proof

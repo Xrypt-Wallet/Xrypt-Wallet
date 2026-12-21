@@ -224,6 +224,7 @@ public partial class WalletView : UserControl
 
             System.Windows.Input.ICommand? close = open.HistorySync.Question is { } question ? question.ChooseAnotherCommand
                 : open.ExportSheet is { } exportSheet ? exportSheet.CloseCommand
+                : open.OfflineSheet is { } offlineSheet ? offlineSheet.CloseCommand
                 : open.ShowSendConfirm ? open.CancelSendCommand
                 : open.ShowManage ? open.CloseManageCommand
                 : null;
@@ -242,7 +243,7 @@ public partial class WalletView : UserControl
             return;
         }
 
-        bool underSheet = vm.ShowSendConfirm || vm.ShowManage;
+        bool underSheet = vm.ShowSendConfirm || vm.ShowManage || vm.OfflineSheet is not null;
         int tab = e.Key switch
         {
             >= Key.D1 and <= Key.D6 => e.Key - Key.D1,
@@ -392,6 +393,7 @@ public partial class WalletView : UserControl
         _vm.CopyRequested += OnCopyRequested;
         _vm.ToastRequested += OnToastRequested;
         _vm.ExportHistoryRequested += OnExportHistoryRequested;
+        _vm.OfflineFiles = new OfflineFilePicker(this, _vm);
     }
 
     private void Unsubscribe()
@@ -405,6 +407,7 @@ public partial class WalletView : UserControl
         _vm.CopyRequested -= OnCopyRequested;
         _vm.ToastRequested -= OnToastRequested;
         _vm.ExportHistoryRequested -= OnExportHistoryRequested;
+        _vm.OfflineFiles = null;
     }
 
     /// <summary>Plays motion that follows the wallet state, so the eye goes to what

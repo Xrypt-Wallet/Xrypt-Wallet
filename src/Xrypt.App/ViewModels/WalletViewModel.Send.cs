@@ -965,6 +965,7 @@ public sealed partial class WalletViewModel
     [NotifyPropertyChangedFor(nameof(SendNeedsCheck))]
     [NotifyPropertyChangedFor(nameof(SendFailed))]
     [NotifyPropertyChangedFor(nameof(CanReview))]
+    [NotifyPropertyChangedFor(nameof(OfflineShowsCheck))]
     private SendOutcome _sendOutcome;
 
     public bool SendSucceeded => SendOutcome == SendOutcome.Sent;
@@ -1228,6 +1229,12 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        if (IsOffline)
+        {
+            SendResult = OfflineSendText;
+            return;
+        }
+
         // Every recipient needs a plausible address on this network and a valid amount.
         // monero-wallet-rpc stays the final authority; this catches wrong network and truncated paste
         // mistakes early.
@@ -1403,6 +1410,12 @@ public sealed partial class WalletViewModel
         if (!CanSpend)
         {
             SendResult = "This wallet is watch-only, so it cannot send.";
+            return;
+        }
+
+        if (IsOffline)
+        {
+            SendResult = OfflineSendText;
             return;
         }
 

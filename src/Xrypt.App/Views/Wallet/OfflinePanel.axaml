@@ -1,0 +1,111 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:conv="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             x:Class="Xrypt.App.Views.Wallet.OfflinePanel"
+             x:DataType="vm:WalletViewModel">
+    <StackPanel Spacing="14">
+        <!-- A payment that may have left. The Send tab is disabled for a watch-only wallet, so its check is answered here. -->
+        <Border Classes="callout warning" IsVisible="{Binding OfflineShowsCheck}" AutomationProperties.AutomationId="Offline.NeedsCheck">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,1,12,0" VerticalAlignment="Top"/>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <SelectableTextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                         AutomationProperties.AutomationId="Offline.NeedsCheck.Text" Text="{Binding SendResult}"/>
+                    <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" Text="{Binding SendResultDetail}"
+                               IsVisible="{Binding SendResultDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                </StackPanel>
+                <Button Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" Content="I checked it" AutomationProperties.AutomationId="Offline.Checked"
+                        Command="{Binding DismissSendResultCommand}" ToolTip.Tip="Dismiss after checking the payment in History"/>
+            </Grid>
+        </Border>
+
+        <Border Classes="card" Padding="22,20">
+            <StackPanel Spacing="10">
+                <StackPanel Classes="toolHeader">
+                    <c:Icon Data="{StaticResource IconKey}" Width="18" Height="18" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="Offline signing" Classes="h2" VerticalAlignment="Center"/>
+                </StackPanel>
+                <c:HelpNote InfoId="Offline.Info" Title="offline signing" Summary="Keep the spend key on a computer that never connects."
+                            Detail="A watch-only wallet prepares a payment and saves it to a file. The full wallet on the offline computer reviews and signs it. The watch-only wallet then sends the signed file. The spend key never leaves the offline computer."/>
+                <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Offline.Needs" Text="{Binding OfflineNeeds}"
+                           IsVisible="{Binding OfflineNeeds, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                <TextBlock TextWrapping="Wrap" FontSize="12.5" AutomationProperties.AutomationId="Offline.Notice" AutomationProperties.LiveSetting="Polite"
+                           Text="{Binding OfflineNotice}" IsVisible="{Binding OfflineNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                           Foreground="{Binding OfflineNoticeOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
+                <Button HorizontalAlignment="Left" Content="Save the file…" AutomationProperties.AutomationId="Offline.SaveFile"
+                        Command="{Binding SaveOfflineFileCommand}" IsVisible="{Binding HasOfflineFile}" IsEnabled="{Binding OfflineReady}"/>
+                <ProgressBar IsIndeterminate="True" Height="3" IsVisible="{Binding OfflineBusy}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- ===== The online half ===== -->
+        <Grid ColumnDefinitions="*,14,*" IsVisible="{Binding OfflineWatches}" IsEnabled="{Binding OfflineReady}">
+            <Border Classes="card" Padding="22,20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Pay" Classes="h2"/>
+                    <TextBlock Text="DESTINATION ADDRESS" Classes="eyebrow"/>
+                    <TextBox Classes="mono" FontSize="12" TextWrapping="Wrap" PlaceholderText="Address of the recipient" AutomationProperties.AutomationId="Offline.Address"
+                             AutomationProperties.Name="Destination address" Text="{Binding OfflineAddress}"/>
+                    <TextBlock Text="AMOUNT" Classes="eyebrow"/>
+                    <TextBox Classes="mono" PlaceholderText="0.00 XMR" AutomationProperties.AutomationId="Offline.Amount"
+                             AutomationProperties.Name="Amount in XMR" Text="{Binding OfflineAmountText}"/>
+                    <WrapPanel>
+                        <Button Classes="accent" Margin="0,0,8,6" AutomationProperties.AutomationId="Offline.Prepare" AutomationProperties.Name="Prepare payment" Command="{Binding PreparePaymentCommand}">
+                            <TextBlock Text="Prepare payment"/>
+                        </Button>
+                        <Button Content="Open signed payment…" Margin="0,0,8,6" AutomationProperties.AutomationId="Offline.OpenSigned" Command="{Binding OpenSignedCommand}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Classes="card" Padding="22,20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Key images" Classes="h2"/>
+                    <c:HelpNote InfoId="Offline.KeyImages.Info" Title="key images" Summary="Show which coins are spent."
+                                Detail="Export the outputs, make key images from them on the offline computer, then import those here. Imported key images last until you lock, or as long as the kept sync progress. Anyone who has the file and the view key can see which coins are spent, now and later."/>
+                    <WrapPanel>
+                        <Button Content="Export outputs…" Margin="0,0,8,6" AutomationProperties.AutomationId="Offline.ExportOutputs" Command="{Binding ExportOutputsCommand}"/>
+                        <Button Content="Import key images…" Margin="0,0,8,6" AutomationProperties.AutomationId="Offline.ImportKeyImages" Command="{Binding ImportKeyImagesCommand}"
+                                IsEnabled="{Binding CanImportKeyImages}"/>
+                    </WrapPanel>
+                    <Border conv:CloseButtons.Enabled="True" IsVisible="{Binding !CanImportKeyImages}" AutomationProperties.AutomationId="Offline.NeedsLocalNodeCallout">
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}" AutomationProperties.AutomationId="Offline.NeedsLocalNode"
+                                   Text="Importing requires your own node on this computer. It shares every key image with the node, which can reveal future spending."/>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ===== The signing half ===== -->
+        <Grid ColumnDefinitions="*,14,*" IsVisible="{Binding OfflineSigns}" IsEnabled="{Binding OfflineReady}">
+            <Border Classes="card" Padding="22,20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Sign a payment" Classes="h2"/>
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Xrypt shows what the payment really does before you sign it."/>
+                    <Button HorizontalAlignment="Left" Classes="accent" AutomationProperties.AutomationId="Offline.OpenUnsigned" AutomationProperties.Name="Open payment to sign"
+                            Command="{Binding OpenUnsignedCommand}">
+                        <TextBlock Text="Open payment…"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Classes="card" Padding="22,20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Key images" Classes="h2"/>
+                    <c:HelpNote InfoId="Offline.MakeKeyImages.Info" Title="making key images" Summary="Let the watch-only wallet see what is spent."
+                                Detail="Import the outputs file of the watch-only wallet, then export the key images. Anyone who has that file and the view key can see which coins are spent, now and later."/>
+                    <Button HorizontalAlignment="Left" Content="Import outputs…" AutomationProperties.AutomationId="Offline.ImportOutputs" Command="{Binding ImportOutputsCommand}"/>
+                    <Grid ColumnDefinitions="*,8,Auto">
+                        <c:SecretTextBox PasswordChar="&#x25CF;" PlaceholderText="Password" AutomationProperties.AutomationId="Offline.Password"
+                                         AutomationProperties.Name="Password needed to export key images" Secret="{Binding OfflinePassword}">
+                            <TextBox.InnerRightContent>
+                                <c:RevealButton What="password" AutomationProperties.AutomationId="Offline.Password.Reveal"/>
+                            </TextBox.InnerRightContent>
+                        </c:SecretTextBox>
+                        <Button Grid.Column="2" Content="Export key images…" AutomationProperties.AutomationId="Offline.ExportKeyImages" Command="{Binding ExportKeyImagesCommand}"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>

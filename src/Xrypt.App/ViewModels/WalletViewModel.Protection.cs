@@ -17,6 +17,11 @@ public sealed partial class WalletViewModel
     {
         get
         {
+            if (IsOffline)
+            {
+                return new NodeProtectionView(NodeProtection.None); // there is no connection to protect
+            }
+
             string node = _secrets.DaemonAddress;
             string? stored = _secrets.PinFor(node);
             bool skipped = _secrets.IsUnchecked(node);

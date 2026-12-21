@@ -1,0 +1,124 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
+             xmlns:app="clr-namespace:Xrypt.App"
+             xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
+             x:Class="Xrypt.App.Views.OfflineSheet"
+             x:DataType="vm:OfflineSheetViewModel">
+    <!-- The review of an offline payment, laid out like the send confirmation. It shows while its DataContext is a view model. -->
+    <Border x:Name="Scrim" IsVisible="False" Background="{DynamicResource Scrim}" AutomationProperties.AutomationId="OfflineReview">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Border x:Name="Sheet" Classes="card solid" Width="520" Padding="28,26" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    KeyboardNavigation.TabNavigation="Cycle">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="4" HorizontalAlignment="Center">
+                        <c:NamedTextBlock x:Name="HeadingText" Text="{Binding Heading}" Classes="muted" FontSize="13" HorizontalAlignment="Center"
+                                          Focusable="True" IsTabStop="False" AutomationProperties.AutomationId="OfflineReview.Heading"
+                                          AutomationProperties.Name="{Binding Heading}" AutomationProperties.HeadingLevel="1"/>
+                        <c:NamedTextBlock AutomationProperties.AutomationId="OfflineReview.Total" Text="{Binding TotalText}" FontSize="34" FontWeight="Light" LetterSpacing="-0.6"
+                                          AutomationProperties.Name="{Binding TotalText, StringFormat='Total: {0}'}"
+                                          HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                        <TextBlock AutomationProperties.AutomationId="OfflineReview.Summary" Text="{Binding Summary}" Classes="caption"
+                                   HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <!-- Why it is not signed. It cannot be closed, because it is the answer and not a warning. -->
+                    <Border Classes="callout danger" IsVisible="{Binding Refused}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:Icon Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top" Foreground="{DynamicResource TextOnDanger}"/>
+                            <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnDanger}" TextWrapping="Wrap" AutomationProperties.AutomationId="OfflineReview.Refusal" Text="{Binding Refusal}"/>
+                        </Grid>
+                    </Border>
+
+                    <Border Classes="inset" Padding="14,12">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{Binding RecipientsLabel}" Classes="eyebrow"/>
+                            <ItemsControl AutomationProperties.AutomationId="OfflineReview.Recipients" ItemsSource="{Binding Recipients}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ConfirmLine">
+                                        <Grid ColumnDefinitions="*,12,Auto" Margin="0,3">
+                                            <StackPanel Spacing="1">
+                                                <c:ContactBadge ContactName="{Binding ContactName}" IsVisible="{Binding IsContact}" Margin="0,0,0,2"/>
+                                                <TextBlock Text="{Binding Who}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" IsVisible="{Binding !IsContact}"/>
+                                                <c:AddressText Classes="mono" FontSize="11.5" LineHeight="17" Address="{Binding Address}" TextWrapping="Wrap"
+                                                               AutomationProperties.Name="{Binding SpokenAddress}" EndBrush="{DynamicResource IonBrush}"/>
+                                            </StackPanel>
+                                            <c:NamedTextBlock Grid.Column="2" Classes="mono" FontSize="13" Text="{Binding Amount}" VerticalAlignment="Top"
+                                                              AutomationProperties.Name="{Binding SpokenAmount}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="inset" Padding="16,14">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="Network fee" Classes="muted"/>
+                                <TextBlock Grid.Column="1" Classes="mono" FontSize="14" AutomationProperties.AutomationId="OfflineReview.Fee" Text="{Binding FeeText}"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ChangeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <TextBlock Text="Change back to this wallet" Classes="muted"/>
+                                <TextBlock Grid.Column="1" Classes="mono" FontSize="14" AutomationProperties.AutomationId="OfflineReview.Change" Text="{Binding ChangeText}"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding UnlockText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <TextBlock Text="Locked until" Classes="muted"/>
+                                <TextBlock Grid.Column="1" Classes="mono" FontSize="14" AutomationProperties.AutomationId="OfflineReview.Unlock" Text="{Binding UnlockText}"/>
+                            </Grid>
+                            <StackPanel Spacing="4" IsVisible="{Binding PaymentIdText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <TextBlock Text="Payment ID" Classes="muted"/>
+                                <TextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" AutomationProperties.AutomationId="OfflineReview.PaymentId" Text="{Binding PaymentIdText}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border app:CloseButtons.Enabled="True" Classes="callout danger" AutomationProperties.AutomationId="OfflineReview.WarningCallout" IsVisible="{Binding HasWarning}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <c:Icon Data="{StaticResource IconWarning}" Width="15" Height="15" Margin="0,1,9,0" VerticalAlignment="Top" Foreground="{DynamicResource TextOnDanger}"/>
+                                <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnDanger}" TextWrapping="Wrap" AutomationProperties.AutomationId="OfflineReview.Warning" Text="{Binding Warning}"/>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding Lookalikes}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:LookalikeComparison">
+                                        <w:SimilarAddressPanel/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border app:CloseButtons.Enabled="True" Classes="callout warning" IsVisible="{Binding !Refused}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:Icon Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Width="16" Height="16" Margin="0,1,10,0" VerticalAlignment="Top"/>
+                            <TextBlock Grid.Column="1" Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" AutomationProperties.AutomationId="OfflineReview.Advice" Text="{Binding Advice}"/>
+                        </Grid>
+                    </Border>
+
+                    <c:SecretTextBox PasswordChar="&#x25CF;" PlaceholderText="Password" AutomationProperties.AutomationId="OfflineReview.Password"
+                                     AutomationProperties.Name="Password needed to sign" Secret="{Binding Password}" IsVisible="{Binding AsksPassword}">
+                        <TextBox.InnerRightContent>
+                            <c:RevealButton What="password" AutomationProperties.AutomationId="OfflineReview.Password.Reveal"/>
+                        </TextBox.InnerRightContent>
+                    </c:SecretTextBox>
+                    <TextBlock Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="OfflineReview.Problem" AutomationProperties.LiveSetting="Polite"
+                               Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+                    <Grid ColumnDefinitions="*,10,*">
+                        <Button Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="42"
+                                AutomationProperties.AutomationId="OfflineReview.Cancel" Command="{Binding CloseCommand}"/>
+                        <!-- Like Send now, it takes no keyboard focus, so no key press can sign or send. -->
+                        <Button x:Name="ConfirmButton" Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="42"
+                                AutomationProperties.AutomationId="OfflineReview.Confirm" AutomationProperties.Name="{Binding ConfirmText}"
+                                Command="{Binding ConfirmCommand}" IsEnabled="{Binding CanConfirm}" Focusable="False" IsTabStop="False">
+                            <TextBlock Text="{Binding ConfirmText}"/>
+                        </Button>
+                    </Grid>
+                    <TextBlock Classes="caption" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding Hint}" IsVisible="{Binding !Refused}"/>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Border>
+</UserControl>

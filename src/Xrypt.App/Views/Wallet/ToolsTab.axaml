@@ -3,6 +3,7 @@
              xmlns:vm="clr-namespace:Xrypt.App.ViewModels"
              xmlns:conv="clr-namespace:Xrypt.App"
              xmlns:c="clr-namespace:Xrypt.App.Controls"
+             xmlns:w="clr-namespace:Xrypt.App.Views.Wallet"
              x:Class="Xrypt.App.Views.Wallet.ToolsTab"
              x:DataType="vm:WalletViewModel">
     <ScrollViewer Margin="0,14,0,0">
@@ -17,7 +18,11 @@
                              IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=2}"/>
                 <RadioButton Classes="chip" GroupName="ToolsSection" Content="Maintenance" AutomationProperties.AutomationId="Tools.SectionMaintenance"
                              IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}"/>
+                <RadioButton Classes="chip" GroupName="ToolsSection" Content="Offline signing" AutomationProperties.AutomationId="Tools.SectionOffline"
+                             IsChecked="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=4}"/>
             </StackPanel>
+
+            <w:OfflinePanel IsVisible="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=4}"/>
 
             <!-- ===== Prove or check a payment ===== -->
             <Border Classes="card" Padding="22,20" IsVisible="{Binding ToolsSection, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=0}">

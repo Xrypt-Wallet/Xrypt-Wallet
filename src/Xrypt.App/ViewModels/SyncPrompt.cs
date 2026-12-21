@@ -26,7 +26,7 @@ public sealed partial class SyncedFolderQuestion : ObservableObject
 {
     private readonly TaskCompletionSource<SyncChoice> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public SyncedFolderQuestion(SyncedFolder folder, bool isSeedBackup)
+    public SyncedFolderQuestion(SyncedFolder folder, bool isSeedBackup, string what = "your payment history")
     {
         Service = folder.Service;
         OffersEncrypted = isSeedBackup;
@@ -34,7 +34,7 @@ public sealed partial class SyncedFolderQuestion : ObservableObject
         Text = isSeedBackup
             ? $"{Service} will copy your unencrypted seed to cloud storage and synced devices. " +
               "Choose an offline folder or save an encrypted backup."
-            : $"{Service} will copy your payment history to cloud storage and synced devices. " +
+            : $"{Service} will copy {what} to cloud storage and synced devices. " +
               "Choose another folder to keep the file local.";
     }
 
@@ -70,10 +70,10 @@ public sealed partial class SyncPrompt : ObservableObject
     [ObservableProperty] private SyncedFolderQuestion? _question;
 
     /// <summary>Asks about <paramref name="folder"/> and returns the answer. A question still open is withdrawn first.</summary>
-    public async Task<SyncChoice> AskAsync(SyncedFolder folder, bool isSeedBackup)
+    public async Task<SyncChoice> AskAsync(SyncedFolder folder, bool isSeedBackup, string what = "your payment history")
     {
         Dismiss();
-        var question = new SyncedFolderQuestion(folder, isSeedBackup);
+        var question = new SyncedFolderQuestion(folder, isSeedBackup, what);
         Question = question;
         try
         {

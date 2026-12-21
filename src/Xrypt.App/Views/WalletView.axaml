@@ -777,6 +777,7 @@
         </Border>
 
         <!-- ===== Export CSV: which rows and columns, then the question about a synced folder for the file ===== -->
+        <v:OfflineSheet Grid.Row="0" Grid.RowSpan="3" Margin="-28,-14,-28,-22" DataContext="{Binding OfflineSheet}"/>
         <v:HistoryExportSheet Grid.Row="0" Grid.RowSpan="3" Margin="-28,-14,-28,-22" DataContext="{Binding ExportSheet}"/>
         <v:SyncedFolderSheet Grid.Row="0" Grid.RowSpan="3" Margin="-28,-14,-28,-22" DataContext="{Binding HistorySync}"/>
 

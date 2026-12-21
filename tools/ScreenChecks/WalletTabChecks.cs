@@ -534,9 +534,9 @@ internal static partial class Program
             Settle();
             bool Visible(string id) => shown.GetVisualDescendants().OfType<Control>()
                 .Any(c => Avalonia.Automation.AutomationProperties.GetAutomationId(c) == id && c.IsEffectivelyVisible);
-            string[] firstControl = ["Proof.Verify", "Tools.Sign", "Tools.CreateReserve", "Tools.RescanSpent"];
-            string[] chips = ["Tools.SectionPayment", "Tools.SectionMessages", "Tools.SectionBalance", "Tools.SectionMaintenance"];
-            for (int tool = 0; tool < 4; tool++)
+            string[] firstControl = ["Proof.Verify", "Tools.Sign", "Tools.CreateReserve", "Tools.RescanSpent", "Offline.Needs"];
+            string[] chips = ["Tools.SectionPayment", "Tools.SectionMessages", "Tools.SectionBalance", "Tools.SectionMaintenance", "Tools.SectionOffline"];
+            for (int tool = 0; tool < chips.Length; tool++)
             {
                 RadioButton chip = Find<RadioButton>(shown, chips[tool]);
                 if (!chip.Focusable || !chip.IsTabStop || !chip.IsEnabled)
@@ -546,7 +546,7 @@ internal static partial class Program
 
                 chip.IsChecked = true;
                 Settle();
-                for (int other = 0; other < 4; other++)
+                for (int other = 0; other < chips.Length; other++)
                 {
                     if (Visible(firstControl[other]) != (other == tool))
                     {
