@@ -336,7 +336,7 @@ public sealed class CoinControlTests
         }
     }
 
-    private static async Task EventuallyAsync(Func<Task<bool>> condition, string what)
+    internal static async Task EventuallyAsync(Func<Task<bool>> condition, string what)
     {
         // A wait ends as soon as its condition holds; the long limit is for GitHub's Intel Mac, the slowest runner.
         var deadline = DateTime.UtcNow.AddMinutes(10);
