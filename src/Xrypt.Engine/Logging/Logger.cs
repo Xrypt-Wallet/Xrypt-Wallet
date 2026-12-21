@@ -75,6 +75,16 @@ public static class Log
         }
     }
 
+    /// <summary>Forgets that <paramref name="key"/> was seen, so a test of a line written once per run does not depend
+    /// on what ran before it.</summary>
+    internal static void ForgetOnceForTesting(string key)
+    {
+        lock (Sync)
+        {
+            SeenKeys.Remove(key);
+        }
+    }
+
     /// <summary>
     /// Flattens <paramref name="message"/> to one line of at most <see cref="MaxLineChars"/> characters. Control
     /// characters (a line break could forge a second entry), the Unicode line and paragraph separators and the

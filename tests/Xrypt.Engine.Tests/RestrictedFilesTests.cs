@@ -10,6 +10,7 @@ namespace Xrypt.Engine.Tests;
 /// Checks that wallet material is owner-only on Linux and macOS whatever the umask (often 022, which leaves new files
 /// readable by everyone), and that Windows files get a protected access list instead of an inherited one.
 /// </summary>
+[Collection(GlobalLogCollection.Name)]
 public class RestrictedFilesTests : IDisposable
 {
     private const UnixFileMode GroupOrOther =

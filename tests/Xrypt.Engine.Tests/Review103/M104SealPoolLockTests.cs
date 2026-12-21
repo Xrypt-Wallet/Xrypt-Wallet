@@ -6,6 +6,7 @@ namespace Xrypt.Engine.Tests.Review103;
 
 /// <summary>M1-04: a seal pool whose pages the system refuses to lock still works, and the refusal is written to the
 /// log instead of passing unnoticed.</summary>
+[Collection(GlobalLogCollection.Name)]
 public class M104SealPoolLockTests
 {
     [Fact]
@@ -13,6 +14,8 @@ public class M104SealPoolLockTests
     {
         string logs = Directory.CreateTempSubdirectory("xrt-m104-").FullName;
         Log.Initialize(logs);
+        // Any earlier vault under a small memlock limit has already had this line, which is written once per run.
+        Log.ForgetOnceForTesting("seal-pool-pageable");
         RamSeal.LockForTesting.Value = _ => false; // what a small memlock limit, or Windows' default working set, does
         try
         {
