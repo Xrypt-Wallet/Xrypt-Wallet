@@ -118,7 +118,8 @@ sha512_base64() {
 }
 
 # Names the tool that reads a file out of a zip (a .nupkg): unzip where it is installed, else a Python with its
-# zipfile module, which every GitHub runner has. The Windows image of 2026-12-07 has no unzip in Git Bash. A Store
+# zipfile module, which every GitHub runner has, else Perl's IO::Uncompress::Unzip, which the .NET SDK image has when
+# it has neither (tools/repro-linux.sh builds there). The Windows image of 2026-12-07 has no unzip in Git Bash. A Store
 # alias that only offers to install Python fails the import and is passed over.
 zip_reader() {
     local py
@@ -126,6 +127,7 @@ zip_reader() {
     for py in python3 python; do
         if command -v "$py" > /dev/null && "$py" -c "import zipfile" > /dev/null 2>&1; then echo "$py"; return 0; fi
     done
+    if command -v perl > /dev/null && perl -MIO::Uncompress::Unzip -e 1 > /dev/null 2>&1; then echo perl; return 0; fi
     return 1
 }
 
@@ -138,11 +140,20 @@ native_path() {
 # Both read with the tool in $ZIP, from zip_reader.
 zip_has() {
     if [ "$ZIP" = unzip ]; then unzip -l "$1" "$2" > /dev/null 2>&1; return; fi
+    if [ "$ZIP" = perl ]; then
+        perl -MIO::Uncompress::Unzip -e 'IO::Uncompress::Unzip->new($ARGV[0], Name => $ARGV[1]) or exit 1' "$1" "$2" > /dev/null 2>&1
+        return
+    fi
     "$ZIP" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).getinfo(sys.argv[2])' "$(native_path "$1")" "$2" > /dev/null 2>&1
 }
 
 zip_cat() {
     if [ "$ZIP" = unzip ]; then unzip -p "$1" "$2"; return; fi
+    if [ "$ZIP" = perl ]; then
+        perl -MIO::Uncompress::Unzip -e 'my $z = IO::Uncompress::Unzip->new($ARGV[0], Name => $ARGV[1]) or die "no entry\n";
+            binmode STDOUT; my ($b, $n); print $b while ($n = $z->read($b)) > 0; die "read error\n" if $n < 0' "$1" "$2"
+        return
+    fi
     "$ZIP" -c 'import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))' "$(native_path "$1")" "$2"
 }
 
@@ -152,7 +163,7 @@ zip_cat() {
 # compared nothing. Prints how many files were compared.
 sdk_hosts_match() {
     local version=$1 packs dir rid native nupkg f name sdk pinned compared=0 failed=0 ZIP
-    ZIP=$(zip_reader) || { echo "::error::unzip or Python is needed to compare the SDK's apphost pack with the pinned one" >&2; return 1; }
+    ZIP=$(zip_reader) || { echo "::error::unzip, Python or Perl is needed to compare the SDK's apphost pack with the pinned one" >&2; return 1; }
     packs=$(dotnet msbuild "$PROJECT" -getProperty:NetCoreTargetingPackRoot | tr -d '\r\n')
     [ -n "$packs" ] || { echo "::error::could not read the SDK's packs folder" >&2; return 1; }
     if command -v cygpath > /dev/null 2>&1; then
