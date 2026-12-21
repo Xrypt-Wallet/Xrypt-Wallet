@@ -157,6 +157,13 @@ made by an expired key, the old ones included, and the plan job refuses a draft.
 that revoked key with the next release notes. Then make a new key, install it with `tools/set-release-key.sh` (which
 refuses a revoked key), and say so in the next release notes and in README.md.
 
+## Before a release: the self-review record
+
+Each release from 1.0.10 carries a record of what was reviewed, by whom, and what was not tested, in
+`docs/reviews/<version>.md` ([docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md)). A unit test fails while the
+record of the version in `Directory.Build.props` is missing or has an unfilled section, so the release workflow's test
+step stops too. It is a self-review by the maintainer, not an independent audit.
+
 ## Before a release: the public node list
 
 `src/Xrypt.App/RemoteNodes.cs` bundles public nodes. Each entry records in `Source` where its address was confirmed and

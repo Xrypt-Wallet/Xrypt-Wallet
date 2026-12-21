@@ -137,6 +137,123 @@ public class ReleasePinsTests
         Assert.Contains($"\n## {release}\n", changelog.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
+    /// <summary>The first release that keeps a self-review record (docs/RELEASE-CHECKLIST.md). 1.0.9 and earlier shipped
+    /// without one, and none is written after the fact.</summary>
+    private static readonly Version FirstReviewedRelease = new(1, 0, 10);
+
+    private static readonly string[] ReviewSections =
+    [
+        "Commit reviewed", "Reviewed by", "Vault format", "Keys", "Network", "Installers", "Release workflow",
+        "Dependencies", "Not tested", "Gate result", "CI result",
+    ];
+
+    [Fact]
+    public void TheVersionBeingBuiltHasAFilledSelfReviewRecord()
+    {
+        string version = Regex.Match(Read("Directory.Build.props"), "<Version>([^<]*)</Version>").Groups[1].Value;
+        string file = Path.Combine(Root(), "docs", "reviews", version + ".md");
+
+        List<string> problems = ReviewRecordProblems(version, File.Exists(file) ? File.ReadAllText(file) : null);
+
+        Assert.True(problems.Count == 0,
+            $"docs/reviews/{version}.md is not a filled self-review record:\n  {string.Join("\n  ", problems)}\n"
+            + $"From {FirstReviewedRelease} on, each version needs a record of what was reviewed before its tests pass. "
+            + "Copy the template in docs/RELEASE-CHECKLIST.md, fill every section (\"No change\" is an answer) and remove "
+            + "every TO FILL. This is part of raising the version in Directory.Build.props for a release; a change that "
+            + "keeps the version does not need it.");
+    }
+
+    /// <summary>Returns what is wrong with the record of <paramref name="version"/>, nothing when it is filled or when the
+    /// version is older than the first that keeps one. <paramref name="record"/> is null when there is no file.</summary>
+    private static List<string> ReviewRecordProblems(string version, string? record)
+    {
+        if (Version.Parse(version.Split('-')[0]) < FirstReviewedRelease)
+        {
+            return [];
+        }
+
+        if (record is null)
+        {
+            return ["the file is missing"];
+        }
+
+        // Comments are the template's guidance, never an answer.
+        string text = Regex.Replace(record.Replace("\r\n", "\n", StringComparison.Ordinal), "<!--.*?-->", "", RegexOptions.Singleline);
+        var problems = new List<string>();
+        if (!Regex.IsMatch(text, $@"^# Self-review record: {Regex.Escape(version)}[ \t]*$", RegexOptions.Multiline))
+        {
+            problems.Add($"its title is not '# Self-review record: {version}'");
+        }
+
+        foreach (string section in ReviewSections)
+        {
+            Match found = Regex.Match(text, $@"^## {Regex.Escape(section)}[ \t]*\n(.*?)(?=^## |\z)",
+                RegexOptions.Multiline | RegexOptions.Singleline);
+            if (!found.Success)
+            {
+                problems.Add($"'{section}' is missing");
+            }
+            else if (string.IsNullOrWhiteSpace(found.Groups[1].Value))
+            {
+                problems.Add($"'{section}' is empty");
+            }
+            else if (found.Groups[1].Value.Contains("TO FILL", StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add($"'{section}' still says TO FILL");
+            }
+        }
+
+        return problems;
+    }
+
+    private static string FilledRecord(string version) =>
+        $"# Self-review record: {version}\n\n" + string.Concat(ReviewSections.Select(s => $"## {s}\nNo change.\n<!-- guidance -->\n\n"));
+
+    [Fact]
+    public void TheReviewRuleStartsAtTheFirstReviewedRelease()
+    {
+        Assert.Empty(ReviewRecordProblems("1.0.9", null));
+        Assert.Empty(ReviewRecordProblems("0.9.0", null));
+        Assert.Single(ReviewRecordProblems("1.0.10", null));
+        Assert.Single(ReviewRecordProblems("1.0.10-rc.1", null));
+        Assert.Single(ReviewRecordProblems("1.1.0", null));
+        Assert.Empty(ReviewRecordProblems("1.0.10", FilledRecord("1.0.10")));
+        Assert.Empty(ReviewRecordProblems("1.0.10", FilledRecord("1.0.10").Replace("\n", "\r\n", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void AnUnfilledOrBorrowedReviewRecordIsRefused()
+    {
+        string filled = FilledRecord("1.0.10");
+        foreach (string section in ReviewSections)
+        {
+            string answer = $"## {section}\nNo change.\n";
+            Assert.Equal([$"'{section}' still says TO FILL"],
+                ReviewRecordProblems("1.0.10", filled.Replace(answer, $"## {section}\nTO FILL\n", StringComparison.Ordinal)));
+            // A section left with its guidance comment only is empty.
+            Assert.Equal([$"'{section}' is empty"],
+                ReviewRecordProblems("1.0.10", filled.Replace(answer, $"## {section}\n", StringComparison.Ordinal)));
+            Assert.Equal([$"'{section}' is missing"],
+                ReviewRecordProblems("1.0.10", filled.Replace(answer, "No change.\n", StringComparison.Ordinal)));
+        }
+
+        // The last release's record copied without its title changed.
+        Assert.Single(ReviewRecordProblems("1.0.11", filled));
+    }
+
+    [Fact]
+    public void TheChecklistTemplateHasEverySectionTheRuleAsksFor()
+    {
+        string checklist = Read("docs", "RELEASE-CHECKLIST.md").Replace("\r\n", "\n", StringComparison.Ordinal);
+        foreach (string section in ReviewSections)
+        {
+            Assert.Contains($"\n## {section}\n", checklist, StringComparison.Ordinal);
+        }
+
+        Assert.Matches(@"not an independent\s+audit", checklist);
+        Assert.Contains("docs/RELEASE-CHECKLIST.md", Read("RELEASE.md"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheMsiAsksARunningCopyToCloseAndNeverKillsIt()
     {
