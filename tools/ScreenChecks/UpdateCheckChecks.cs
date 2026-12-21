@@ -15,8 +15,8 @@ internal static partial class Program
     private static void CheckUpdateButton(string outDir)
     {
         var failed = new List<string>();
-        var newer = new UpdateResult(UpdateStatus.Newer, "1.0.10", "Xrypt 1.0.10 is available. You have 1.0.9.");
-        var upToDate = new UpdateResult(UpdateStatus.UpToDate, "1.0.9", "Xrypt 1.0.9 is up to date. The latest release is 1.0.9.");
+        var newer = new UpdateResult(UpdateStatus.Newer, "1.0.11", "Xrypt 1.0.11 is available. You have 1.0.10.");
+        var upToDate = new UpdateResult(UpdateStatus.UpToDate, "1.0.10", "Xrypt 1.0.10 is up to date. The latest release is 1.0.10.");
         var refused = new UpdateResult(UpdateStatus.Failed, string.Empty, "GitHub could not be reached.");
         try
         {

@@ -3,6 +3,52 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.0.10
+
+Still a beta and unaudited. This release adds offline signing, shortens the scan of old wallets, erases the memory a
+key derivation used, and makes the Linux archive one that anyone can build again and compare.
+
+**Going back to 1.0.9.** Vaults stay readable by 1.0.9. It does not know two things 1.0.10 stores: opening a vault there
+once forgets the first restore height of a raised wallet (note it first), and it ignores *No connection* and would
+connect.
+
+### Added
+- Offline signing (Tools, Offline signing). A watch-only wallet prepares a payment, a computer without a connection
+  reviews and signs it, and the watch-only wallet sends it. The review shows what the signing computer decoded from the
+  payment itself. A payment whose change leaves the wallet, whose amounts do not add up, that is locked until later, or
+  that carries unknown extra data is not signed. One recipient for each payment.
+- A watch-only wallet can import key images from the full wallet and then sees what was spent. All of them go to the
+  node, so the import runs only with your own `monerod` on the same computer.
+- *No connection* in Settings, Network & privacy. Xrypt then contacts nothing, and wallets open without a node.
+- The wallet info suggests a later restore height that keeps every unspent coin, so an unlock without Remember sync
+  progress scans less. Nothing changes until you confirm. A raised wallet keeps its first height and can scan from it
+  again in one press.
+- `tools/verify-reproducible.sh` rebuilds a published Linux archive from its tag and names any file that differs. The
+  release builds that archive in a .NET SDK image pinned by digest, and CI builds it twice and compares. Windows and
+  macOS builds are not claimed to be reproducible.
+- Each release carries a self-review record in `docs/reviews/`: what was reviewed, by whom, and what was not tested. It
+  is not an independent audit.
+- `docs/AUDIT-SCOPE.md` sets out what an independent audit would look at. None has been done.
+
+### Changed
+- The memory used to derive a key from a password is erased as soon as the key is made, also when it fails part of the
+  way. Before, a library left copies of the password and its working memory for the system to reuse. Argon2id is now part
+  of the program, adapted from that library, which only the tests still use. Vaults, seed backups and kept wallet files
+  are unchanged.
+- Raising a restore height is refused while the coins cannot be read, and warns again if they changed since the first
+  press.
+
+### Fixed
+- A payment to an address far past the last one known could be missed when a wallet was restored, because the scan could
+  start before the recorded addresses were back.
+- Input after the idle time was over could still postpone the idle lock for a moment, so the first move of the mouse
+  after a sleep could keep a wallet open when no sleep or session lock notice had arrived.
+
+### Tests
+- The idle lock decision and the Linux checks of the Browser link, with real processes, are now tested.
+- The Windows end-to-end run checks that monero-wallet-rpc answers nothing in plain HTTP.
+- The oldest accepted monero-wallet-rpc, 0.18.5.1, was checked with certificate pinning and the TLS options.
+
 ## 1.0.9
 
 Still a beta and unaudited. This release fixes issues confirmed in 1.0.8. It moves the vault to a checksummed format

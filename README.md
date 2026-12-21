@@ -328,9 +328,10 @@ nothing older to find, so its first sync is fast.
 
 ### Upgrading an existing vault
 
-Export a seed backup of every wallet before opening a vault with 1.0.9. The first successful unlock on writable
-storage upgrades the file to format 2, which adds a checksum. Xrypt 1.0.8 and earlier cannot read a format 2 file,
-so there is no way back to an older version except from the seeds. A vault on read-only media stays format 1.
+Export a seed backup of every wallet before opening a vault of 1.0.8 or earlier with 1.0.9 or later. The first
+successful unlock on writable storage upgrades the file to format 2, which adds a checksum. Xrypt 1.0.8 and earlier
+cannot read a format 2 file, so there is no way back to an older version except from the seeds. A vault on read-only
+media stays format 1.
 
 The checksum tells a damaged file from a wrong password. A damaged file is reported as damaged, never counts as a
 wrong password toward the slowdown or auto-destroy, and is never opened by force.
