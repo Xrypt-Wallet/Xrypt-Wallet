@@ -75,6 +75,22 @@ public sealed class WalletCredentials
     /// <summary>Gets or sets the block height a restore starts from, which avoids scanning the whole chain.</summary>
     public ulong RestoreHeight { get; set; }
 
+    /// <summary>Gets or sets the lowest restore height the wallet ever had, or null while it was never moved. Payments
+    /// between it and <see cref="RestoreHeight"/> are on the chain but not in the wallet. Read it through
+    /// <see cref="LowestRestoreHeight"/>.</summary>
+    public ulong? FirstRestoreHeight { get; set; }
+
+    /// <summary>Gets the lowest restore height the wallet ever had, the one that finds its whole history. A restore from
+    /// a written seed has to start here and not at a raised <see cref="RestoreHeight"/>.</summary>
+    public ulong LowestRestoreHeight => Math.Min(FirstRestoreHeight ?? RestoreHeight, RestoreHeight);
+
+    /// <summary>Sets <see cref="RestoreHeight"/> and keeps the lowest height so far, so a raise can be taken back.</summary>
+    public void MoveRestoreHeight(ulong height)
+    {
+        FirstRestoreHeight = Math.Min(LowestRestoreHeight, height);
+        RestoreHeight = height;
+    }
+
     /// <summary>Gets or sets the daemon the wallet talks to, for example "http://127.0.0.1:38081".</summary>
     public string DaemonAddress { get; set; } = "http://127.0.0.1:38081";
 

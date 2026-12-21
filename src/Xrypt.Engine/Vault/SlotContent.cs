@@ -107,6 +107,7 @@ internal static class SlotContent
                 ViewKey = w.ViewKey,
                 SpendKey = w.SpendKey,
                 RestoreHeight = w.RestoreHeight,
+                FirstRestoreHeight = w.LowestRestoreHeight,
                 DaemonAddress = w.DaemonAddress,
                 BackupNodes = w.BackupNodes,
                 Pins = OwnPins(w),
@@ -157,6 +158,7 @@ internal static class SlotContent
                 ViewKey = w.ViewKey ?? string.Empty,
                 SpendKey = w.SpendKey ?? string.Empty,
                 RestoreHeight = w.RestoreHeight,
+                FirstRestoreHeight = w.FirstRestoreHeight,
                 DaemonAddress = w.DaemonAddress ?? string.Empty,
                 BackupNodes = WalletCredentials.CleanBackupNodes(w.BackupNodes, w.DaemonAddress),
                 EphemeralWalletPassword = w.EphemeralWalletPassword ?? string.Empty,
@@ -317,6 +319,10 @@ internal static class SlotContent
         [JsonPropertyName("viewKey")] public string? ViewKey { get; set; }
         [JsonPropertyName("spendKey")] public string? SpendKey { get; set; }
         [JsonPropertyName("restoreHeight")] public ulong RestoreHeight { get; set; }
+
+        // Written in every slot, equal to restoreHeight for a wallet that was never raised, so the field says nothing by
+        // being there. Null only when read from a slot without it, which then counts its restore height as the first.
+        [JsonPropertyName("firstRestoreHeight")] public ulong? FirstRestoreHeight { get; set; }
         [JsonPropertyName("daemonAddress")] public string? DaemonAddress { get; set; }
 
         // Written in every slot, as [] when empty, in the same way as "frozen". A reader that does not know the
