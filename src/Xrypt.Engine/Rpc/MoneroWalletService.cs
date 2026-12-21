@@ -297,10 +297,15 @@ public sealed class MoneroWalletService : IAsyncDisposable
                 }
             }
 
+            backend.HoldsScan = !isResumed && secrets.SubaddressCounts.Count > 0;
             rpc ??= typed is not null
                 ? await backend.StartFromSeedAsync(secrets, typed, ct).ConfigureAwait(false)
                 : await backend.StartFromSeedAsync(secrets, ct).ConfigureAwait(false);
             await RestoreAddressesAsync(backend, rpc, secrets.SubaddressCounts, ct).ConfigureAwait(false);
+            if (backend.HoldsScan)
+            {
+                await rpc.AutoRefreshAsync(true, ct).ConfigureAwait(false); // a wallet left without it never syncs, so a failure fails the open
+            }
         }
         catch
         {
@@ -352,9 +357,14 @@ public sealed class MoneroWalletService : IAsyncDisposable
         throw new OperationCanceledException("The wallet was closed before it finished opening.");
     }
 
-    /// <summary>Creates accounts and subaddresses until each account has at least its recorded count. This only extends
-    /// the list the wallet displays, since scanning finds payments to any subaddress within the lookahead anyway. Each
-    /// call comes after the seed was sent, so each one first confirms that the port still belongs to the child.</summary>
+    /// <summary>The most accounts, and the most subaddresses in each, that an open creates again.</summary>
+    internal const uint MaxRestoredAccounts = 1000;
+    internal const uint MaxRestoredPerAccount = 10_000;
+
+    /// <summary>Creates accounts and subaddresses until each account has at least its recorded count. It extends the list
+    /// the wallet displays and what the scan recognizes: wallet-rpc looks 200 subaddresses (50 accounts) past the last one
+    /// it knows, so the scan waits for this (<see cref="MoneroProcessManager.HoldsScan"/>). Each call comes after the seed
+    /// was sent, so each one first confirms that the port still belongs to the child.</summary>
     private static async Task RestoreAddressesAsync(MoneroProcessManager backend, MoneroRpcClient rpc, IReadOnlyDictionary<uint, uint> counts, CancellationToken ct)
     {
         if (counts.Count == 0)
@@ -368,9 +378,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             return rpc;
         }
 
-        const uint MaxAccounts = 1000;
-        const uint MaxPerAccount = 10_000;
-        uint accountsNeeded = Math.Min(counts.Keys.Max() + 1, MaxAccounts);
+        uint accountsNeeded = Math.Min(counts.Keys.Max() + 1, MaxRestoredAccounts);
         uint accounts = (uint)(await Rpc().GetAccountsAsync(ct).ConfigureAwait(false)).Accounts.Count;
         while (accounts < accountsNeeded)
         {
@@ -386,7 +394,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             }
 
             uint existing = (uint)(await Rpc().GetAddressAsync(account, ct).ConfigureAwait(false)).Addresses.Count;
-            uint target = Math.Min(wanted, MaxPerAccount);
+            uint target = Math.Min(wanted, MaxRestoredPerAccount);
             while (target > existing)
             {
                 // Some supported wallet-rpc releases reject more than 64 per call ("Count must be between 1 and 64"),

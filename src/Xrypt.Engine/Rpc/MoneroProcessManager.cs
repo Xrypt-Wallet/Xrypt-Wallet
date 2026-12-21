@@ -106,6 +106,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// nothing stores it here. Null when the launch used a stored pin, checked nothing, or has not read yet.</summary>
     public NodeCertificate? SessionCertificate { get; private set; }
 
+    /// <summary>Gets or sets whether a restore leaves the timed refresh of the backend off, so the scan waits until the
+    /// caller has created the wallet's subaddresses and turns it on. A scan that starts first skips a payment to an
+    /// address more than 200 past the last one known, and never goes back for it.</summary>
+    internal bool HoldsScan { get; set; }
+
     public MoneroProcessManager(string walletRpcBinary, string? proxyAddress = null)
         : this(walletRpcBinary, new WalletRpcOptions { ProxyAddress = proxyAddress })
     {
@@ -207,6 +212,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
         try
         {
+            if (HoldsScan)
+            {
+                await client.AutoRefreshAsync(false, ct).ConfigureAwait(false); // before the wallet exists, so no scan slips in
+            }
+
             EnsureBackendIsOurs(); // the final check before the seed or keys are sent
             if (typed is not null)
             {
