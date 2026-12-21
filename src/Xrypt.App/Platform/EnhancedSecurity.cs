@@ -7,8 +7,10 @@ using Xrypt.Engine.Memory;
 
 namespace Xrypt.App;
 
-/// <summary>Enhanced Security (Windows, off by default, set in Settings). While it is on, the window is excluded from
-/// screenshots, screen recordings, Recall and screen sharing (SetWindowDisplayAffinity).
+/// <summary>Enhanced Security (off by default, set in Settings). On Linux it protects memory only, see
+/// <see cref="LinuxEnhancedSecurity"/>; the rest of this comment is about Windows.
+///
+/// While it is on, the window is excluded from screenshots, screen recordings, Recall and screen sharing (SetWindowDisplayAffinity).
 ///
 /// Only key presses and clicks the system reports as coming from a device, from the system itself or from a UIAccess
 /// program act on the window (<see cref="InputTrust"/>). Input that another program injects or posts, the way hidden
@@ -25,7 +27,7 @@ namespace Xrypt.App;
 /// malware uses to watch and drive a wallet.</summary>
 internal static class EnhancedSecurity
 {
-    public static bool IsSupported => OperatingSystem.IsWindows();
+    public static bool IsSupported => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
 
     // Held in a static field, because the window keeps only the delegate passed to its hook list.
     private static readonly Win32Properties.CustomWndProcHookCallback Hook = OnWindowMessage;
@@ -82,6 +84,12 @@ internal static class EnhancedSecurity
         ArgumentNullException.ThrowIfNull(window);
         if (!IsSupported || _window is not null)
         {
+            return;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            _window = window; // the process was closed as it started, and nothing about the window changes
             return;
         }
 
@@ -158,6 +166,11 @@ internal static class EnhancedSecurity
             return null;
         }
 
+        if (OperatingSystem.IsLinux())
+        {
+            return Sentence(LinuxEnhancedSecurity.Missing());
+        }
+
         var missing = new List<string>();
         if (!_captureExcluded)
         {
@@ -179,14 +192,23 @@ internal static class EnhancedSecurity
             missing.Add(BackendMemoryShortfall);
         }
 
-        return missing.Count == 0 ? null : string.Join("; ", missing) + ". Details are in the log.";
+        return Sentence(missing);
     }
+
+    private static string? Sentence(List<string> missing) =>
+        missing.Count == 0 ? null : string.Join("; ", missing) + ". Details are in the log.";
 
     /// <summary>Stops protecting the window. The memory protection remains until the app restarts.</summary>
     public static void Deactivate()
     {
         if (_window is not { } window)
         {
+            return;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            _window = null;
             return;
         }
 

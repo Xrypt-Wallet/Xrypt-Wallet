@@ -12,7 +12,7 @@ namespace Xrypt.App;
 
 public partial class WalletApp : Application
 {
-    private CompanionServer? _companion;
+    private IAsyncDisposable? _companion;
 
     public override void Initialize()
     {
@@ -97,6 +97,7 @@ public partial class WalletApp : Application
                 mainVm.EnhancedSecurityActive = EnhancedSecurity.IsActive; // the green border
             };
             mainVm.EnhancedSecurityShortfall = EnhancedSecurity.Shortfall;
+            mainVm.EnhancedSecurityNeedsRestart = OperatingSystem.IsLinux();
             // A refusal is reported where the user looks, not only in the log, at every start and whenever a
             // backend is refused later, so the green border is not read as protection that is missing.
             Xrypt.Engine.Memory.ProcessHardening.ChildProtectionRefused += () => Dispatcher.UIThread.Post(mainVm.EnhancedSecurityBackendUnprotected);
@@ -165,11 +166,23 @@ public partial class WalletApp : Application
 
             // The Browser link and monero: links (a second launch hands its link over here).
             var handler = new CompanionHandler(mainVm, () => BringToFront(window));
-            _companion = new CompanionServer(AppServices.Instance.CompanionEndpoint, handler.HandleAsync);
-            _companion.NameTaken += () => Dispatcher.UIThread.Post(mainVm.CompanionNameTaken);
-            if (AppServices.Instance.CompanionEndpoint.IsUsable)
+            if (LinuxEnhancedSecurity.Relay is { } relay)
             {
-                _companion.Start();
+                _companion = relay;
+                relay.NameTaken += () => Dispatcher.UIThread.Post(mainVm.CompanionNameTaken);
+                relay.Stopped += () => Dispatcher.UIThread.Post(mainVm.CompanionRelayStopped);
+                relay.Serve(handler.HandleAsync);
+            }
+            else if (LinuxEnhancedSecurity.RelayFailed)
+            {
+                // No caller would send to this process, whose program file it cannot see. The notice at start says so.
+            }
+            else if (AppServices.Instance.CompanionEndpoint.IsUsable)
+            {
+                var server = new CompanionServer(AppServices.Instance.CompanionEndpoint, handler.HandleAsync);
+                _companion = server;
+                server.NameTaken += () => Dispatcher.UIThread.Post(mainVm.CompanionNameTaken);
+                server.Start();
             }
             else
             {

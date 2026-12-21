@@ -605,6 +605,34 @@ internal static partial class Program
             $"Enhanced Security start report: silent when whole={silentWhenWhole}, told at start={toldAtStart}, told of backend={toldOfBackend}");
     }
 
+    /// <summary>Checks that Enhanced Security saved on Linux starts no countdown: it is kept, a closable notice asks for a
+    /// restart, and turning it off takes that notice away.</summary>
+    private static void CheckEnhancedWaitsForRestart()
+    {
+        AppSettings settings = AppServices.Instance.Settings;
+        (bool wasOn, bool wasConfirmed) = (settings.EnhancedSecurity, settings.EnhancedSecurityConfirmed);
+        try
+        {
+            bool applied = false;
+            var shell = new MainWindowViewModel(new UnlockViewModel()) { EnhancedSecurityNeedsRestart = true, ApplyEnhancedSecurity = on => applied |= on };
+            (settings.EnhancedSecurity, settings.EnhancedSecurityConfirmed) = (true, false);
+            shell.OnEnhancedSecurityChanged(true);
+            bool kept = settings.EnhancedSecurityConfirmed && !shell.ConfirmingEnhancedSecurity && !applied;
+            bool asked = shell.Notice == MainWindowViewModel.OnAfterRestartNotice;
+            shell.OnEnhancedSecurityChanged(false);
+            bool takenBack = shell.Notice != MainWindowViewModel.OnAfterRestartNotice;
+            shell.DismissNoticeCommand.Execute(null);
+            Expect(kept && asked && takenBack && !shell.HasNotice,
+                "Enhanced Security on Linux ok: it is kept without a countdown, and a closable notice asks for a restart.",
+                $"Enhanced Security on Linux: kept={kept}, asked for a restart={asked}, notice taken back={takenBack}, closable={!shell.HasNotice}");
+        }
+        finally
+        {
+            (settings.EnhancedSecurity, settings.EnhancedSecurityConfirmed) = (wasOn, wasConfirmed);
+            AppServices.Instance.SaveSettings();
+        }
+    }
+
     /// <summary>Checks that Keep sync progress is off by default, saves on, and removes the kept file when saved off.</summary>
     private static void CheckKeepSyncProgressSwitch()
     {

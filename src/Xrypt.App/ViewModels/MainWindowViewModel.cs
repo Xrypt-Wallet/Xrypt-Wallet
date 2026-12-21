@@ -1630,6 +1630,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     internal void CompanionUnavailable() =>
         ShowNotice("The Browser link and monero: links are off: on this system the path to the Xrypt data folder is too long for their channel.", warning: false);
 
+    /// <summary>Reports that the process that holds the channel under Enhanced Security on Linux ended. It cannot be
+    /// started again in this run (CompanionRelay).</summary>
+    internal void CompanionRelayStopped() =>
+        ShowNotice("The Browser link and monero: links stopped working. Restart Xrypt to use them again.", warning: true);
+
     /// <summary>Handles window activation (brought forward, uncovered, clicked into): every button guarding against a
     /// click timed with such a moment restarts its hold, as when it first appeared. A click that raised the window
     /// cannot land on Share address, the allow button, Open it or Send now.</summary>
@@ -1673,6 +1678,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// notice).</summary>
     internal Func<string?>? EnhancedSecurityShortfall { get; set; }
 
+    /// <summary>Gets or sets whether the setting is applied only as the program starts (set by the app: Linux). Nothing
+    /// about input changes there, so no click has to confirm it.</summary>
+    internal bool EnhancedSecurityNeedsRestart { get; set; }
+
     /// <summary>Gets or sets whether the window protections are on right now (set by the app each
     /// time it applies them); the shell draws a green border around the window while they
     /// are.</summary>
@@ -1690,11 +1699,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private DispatcherTimer? _enhancedTimer;
     private int _enhancedSecondsLeft;
 
-    private void OnEnhancedSecurityChanged(bool on)
+    internal void OnEnhancedSecurityChanged(bool on)
     {
         if (on)
         {
             RemoveEnhancedOffNotices(); // a notice that it is off would contradict the countdown
+            if (EnhancedSecurityNeedsRestart)
+            {
+                AppServices.Instance.Settings.EnhancedSecurityConfirmed = true;
+                TrySaveSettings();
+                if (ProcessHardening.Enabled) // on since the start, turned off and on again
+                {
+                    ApplyEnhancedSecurity?.Invoke(true);
+                }
+                else
+                {
+                    ShowNotice(OnAfterRestartNotice, warning: false);
+                }
+
+                return;
+            }
+
             ApplyEnhancedSecurity?.Invoke(true);
             _enhancedSecondsLeft = EnhancedSecurityConfirmSeconds;
             UpdateEnhancedCountdown();
@@ -1732,9 +1757,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             ConfirmingEnhancedSecurity = false;
             ApplyEnhancedSecurity?.Invoke(false);
             RemoveNotice(IgnoringInputNotice);
+            RemoveNotice(OnAfterRestartNotice);
             ShowNotice(ProcessHardening.Enabled ? OffHardenedNotice : OffNotice, warning: false);
         }
     }
+
+    internal const string OnAfterRestartNotice = "Enhanced Security is saved. Restart Xrypt to turn it on. Until then other programs can still read its memory.";
 
     private const string TurnedOffAgainNotice =
         "Enhanced Security was turned off again because Xrypt did not receive your click while it was on. " +
@@ -1790,7 +1818,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     internal const string BackendUnprotectedNotice =
         "Enhanced Security could not protect the memory of the wallet backend, so other programs may still read it. Details are in the log.";
 
-    /// <summary>Reports that Windows refused to protect a wallet backend's memory. It is only known once a backend
+    /// <summary>Reports that a wallet backend's memory could not be protected. It is only known once a backend
     /// starts, after unlock, so it cannot be part of the report at start or at Leave it on.</summary>
     internal void EnhancedSecurityBackendUnprotected() => ShowNotice(BackendUnprotectedNotice, warning: true);
 

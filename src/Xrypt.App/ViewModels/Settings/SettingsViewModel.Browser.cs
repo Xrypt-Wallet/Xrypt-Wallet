@@ -35,6 +35,14 @@ public sealed partial class SettingsViewModel
 
     public bool EnhancedSecuritySupported => Xrypt.App.EnhancedSecurity.IsSupported;
 
+    /// <summary>Gets whether the card describes what Enhanced Security does on Linux, which is less than on
+    /// Windows.</summary>
+    public bool EnhancedSecurityIsLinux { get; } = OperatingSystem.IsLinux();
+
+    /// <summary>Gets what Enhanced Security cannot do in this Linux session (X11, or Wayland).</summary>
+    public string EnhancedDisplayNote { get; } = LinuxEnhancedSecurity.DisplayNote(
+        Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
+
     /// <summary>Raised after a save that switched Enhanced Security on (true) or off
     /// (false).</summary>
     public event Action<bool>? EnhancedSecurityChanged;

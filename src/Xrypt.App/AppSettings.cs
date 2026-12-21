@@ -116,7 +116,8 @@ public sealed class AppSettings
     /// operating system (see <see cref="AppTheme"/>). The same for every password.</summary>
     public string Theme { get; set; } = AppTheme.Dark;
 
-    /// <summary>Gets or sets Enhanced Security (Windows, off by default). The window is excluded from
+    /// <summary>Gets or sets Enhanced Security (Windows and Linux, off by default). On Linux it closes the memory of the
+    /// app and its wallet backends to other programs, from the next start. On Windows the window is excluded from
     /// screenshots, recordings and screen sharing, the app refuses to run on a hidden desktop, only key
     /// presses and clicks from a real keyboard, mouse, touchscreen or pen act on it, and other programs
     /// can neither read its window through accessibility interfaces nor open its memory or that of its

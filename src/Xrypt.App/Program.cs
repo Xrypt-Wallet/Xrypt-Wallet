@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Dialogs;
+using Xrypt.App.Browser;
 using Xrypt.Engine.Browser;
 using Xrypt.Engine.Files;
 using Xrypt.Engine.Logging;
@@ -66,8 +68,17 @@ internal static class Program
             return caller is { } browser ? RunNativeHost(browser) : 3;
         }
 
+        // The channel of the Browser link in a process of its own, which the program starts under Enhanced Security on
+        // Linux: no window and no vault, only messages passed on (see CompanionRelay).
+        if (OperatingSystem.IsLinux() && args is [CompanionRelay.Argument, var socket])
+        {
+            Log.Initialize(Path.Combine(AppServices.DefaultDataDirectory(), "logs"));
+            return CompanionRelay.RunAsync(CompanionEndpoint.ForDataDirectory(AppServices.DefaultDataDirectory()), Environment.ProcessPath,
+                socket).GetAwaiter().GetResult();
+        }
+
         // Before anything secret is in memory: no core dump of this process or of the programs it starts (see
-        // CrashDumps, which also says why the process stays dumpable on Linux).
+        // CrashDumps, which also says why the process stays dumpable on Linux without Enhanced Security).
         bool dumpsSuppressed = CrashDumps.Suppress();
 
         // With --remove-registrations, the program removes the browser connections and the monero: link handler
@@ -121,7 +132,14 @@ internal static class Program
             }
 
             Log.Initialize(AppServices.Instance.LogsDirectory); // so a failing protection is recorded
-            EnhancedSecurity.HardenProcess(); // before anything secret is in memory
+            if (OperatingSystem.IsLinux())
+            {
+                ProcessHardening.CloseDiagnosticsPort(); // starts the program again in this process, once
+            }
+            else
+            {
+                EnhancedSecurity.HardenProcess(); // before anything secret is in memory
+            }
         }
 
         // Two instances would race on wallets.dat and settings.json, start two wallet-rpc children and
@@ -173,6 +191,12 @@ internal static class Program
             EnhancedNotConfirmed = true;
         }
 
+        if (enhanced && OperatingSystem.IsLinux())
+        {
+            // Only now, because the copy that runs already has to see the program file of a second launch.
+            LinuxEnhancedSecurity.Start(AppServices.Instance.CompanionEndpoint);
+        }
+
         LaunchLink = launchLink;
         EnhancedAtStart = enhanced;
         try
@@ -207,11 +231,14 @@ internal static class Program
     private static AppBuilder BuildAvaloniaApp(bool overlayPopups)
     {
         PlatformOptions.OverlayPopups = overlayPopups;
-        return AppBuilder.Configure<WalletApp>()
+        AppBuilder builder = AppBuilder.Configure<WalletApp>()
             .UsePlatformDetect()
             .With(PlatformOptions)
             .WithInterFont()
             .LogToTrace();
+
+        // File dialogs a closed process can use, see LinuxEnhancedSecurity.
+        return OperatingSystem.IsLinux() && ProcessHardening.Enabled ? builder.UseManagedSystemDialogs() : builder;
     }
 
     /// <summary>Runs the native messaging host: messages from the browser arrive on standard input and replies go to

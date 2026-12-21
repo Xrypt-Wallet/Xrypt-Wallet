@@ -261,6 +261,7 @@ internal static partial class Program
         CheckSettingsRestoreUpdatesVaultExists();
         CheckEnhancedBorder();
         CheckEnhancedStartShortfall();
+        CheckEnhancedWaitsForRestart();
         CheckEnhancedOffTakesThePassword(outDir);
         CheckSettingsGate(outDir);
         CheckPrivacyDefaults();

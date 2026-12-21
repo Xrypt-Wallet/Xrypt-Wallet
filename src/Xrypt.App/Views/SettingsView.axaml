@@ -530,7 +530,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- ============ Enhanced Security (Windows; off by default) ============ -->
+                            <!-- ============ Enhanced Security (Windows and, for memory alone, Linux; off by default) ============ -->
                             <Border Classes="section" app:Entrance.Rise="210" AutomationProperties.AutomationId="Settings.EnhancedCard">
                                 <StackPanel Spacing="12">
                                     <!-- The switch comes first, so Tab reaches it before the "i" of its note -->
@@ -541,7 +541,11 @@
                                         <Border Classes="sectionIcon"><c:Icon Data="{StaticResource IconShield}"/></Border>
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Enhanced Security" Classes="h2" TextWrapping="Wrap"/>
+                                            <c:HelpNote InfoId="Settings.EnhancedLinux.Info" Title="Enhanced Security" Summary="Keep other programs out of wallet memory."
+                                                        IsVisible="{Binding EnhancedSecurityIsLinux}"
+                                                        Detail="Other programs of your account cannot read the memory of Xrypt or its wallet backend, or get in through the diagnostics port of .NET. It does not stop an administrator (root), a program that changed or replaced Xrypt before it started, or one that got into it while it was starting, for example as a debugger. While it is on, Xrypt shows its own window for choosing files instead of the desktop's."/>
                                             <c:HelpNote InfoId="Settings.EnhancedCard.Info" Title="Enhanced Security" Summary="Restrict screen capture and remote control."
+                                                        IsVisible="{Binding !EnhancedSecurityIsLinux}"
                                                         Detail="Enhanced Security blocks supported screen capture tools, including Recall and screen sharing. It restricts simulated input, accessibility access and other programs’ access to wallet memory. Xrypt also checks that the desktop is visible before starting."/>
                                         </StackPanel>
                                     </Grid>
@@ -552,15 +556,22 @@
                                                        Text="Enter your password next to Save changes to turn this off."/>
                                         </Border>
                                     </StackPanel>
-                                    <Border app:CloseButtons.Enabled="True" Classes="callout warning">
+                                    <Border app:CloseButtons.Enabled="True" Classes="callout warning" IsVisible="{Binding EnhancedSecurityIsLinux}"
+                                            AutomationProperties.AutomationId="Settings.EnhancedDisplayNote">
+                                        <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap" Text="{Binding EnhancedDisplayNote}"/>
+                                    </Border>
+                                    <c:HelpNote InfoId="Settings.EnhancedRestart.Info" Title="turning on Enhanced Security" IsVisible="{Binding EnhancedSecurityIsLinux}"
+                                                Summary="Restart Xrypt after saving."
+                                                Detail="It is on from the next start until you turn it off here. If Xrypt then does not start or work as it should, start it once with --no-enhanced-security to turn it off."/>
+                                    <Border app:CloseButtons.Enabled="True" Classes="callout warning" IsVisible="{Binding !EnhancedSecurityIsLinux}">
                                         <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
                                                    Text="Screen readers, voice control, password manager auto-type and remote access may stop working. Enhanced Security cannot protect an infected computer."/>
                                     </Border>
-                                    <c:HelpNote InfoId="Settings.EnhancedApply.Info" Title="turning on Enhanced Security" IsVisible="{Binding EnhancedSecuritySupported}"
+                                    <c:HelpNote InfoId="Settings.EnhancedApply.Info" Title="turning on Enhanced Security" IsVisible="{Binding !EnhancedSecurityIsLinux}"
                                                 Summary="Confirm after saving."
                                                 Detail="Click to confirm after saving. If the confirmation times out, Enhanced Security turns off again. Restart Xrypt to include menus and lists."/>
                                     <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !EnhancedSecuritySupported}"
-                                               Text="Offered on Windows."/>
+                                               Text="Offered on Windows and Linux."/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
