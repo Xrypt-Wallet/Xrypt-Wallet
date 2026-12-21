@@ -894,6 +894,44 @@ public sealed class MoneroWalletService : IAsyncDisposable
         return result.Transfers.Where(o => !o.Spent).OrderByDescending(o => o.Amount).ThenBy(o => o.BlockHeight).ToList();
     }
 
+    /// <summary>Reads what a new restore height depends on, over every account of the wallet: the coin list on screen
+    /// covers one account only. The coins of each account that are not frozen have to add up to its balance, which
+    /// wallet-rpc computes apart from the list, so a list that is cut short or changed between two calls does not pass as
+    /// complete.</summary>
+    public async Task<WalletScan> ReadScanAsync(CancellationToken ct = default)
+    {
+        ulong height = await GetHeightAsync(ct).ConfigureAwait(false);
+        GetTransfersResult history = await TrustedRpc.GetAllTransfersAsync(ct).ConfigureAwait(false);
+        GetAccountsResult accounts = await GetAccountsAsync(ct).ConfigureAwait(false);
+        var unspent = new List<ulong>();
+        var addresses = new Dictionary<uint, uint>();
+        bool consistent = accounts.Accounts.Count is > 0 and <= (int)MaxRestoredAccounts;
+        foreach (AccountInfo account in accounts.Accounts.Take((int)MaxRestoredAccounts))
+        {
+            IReadOnlyList<OwnedOutput> coins = await GetCoinsAsync(account.AccountIndex, ct).ConfigureAwait(false);
+            unspent.AddRange(coins.Select(c => c.BlockHeight));
+            UInt128 spendable = 0;
+            foreach (OwnedOutput coin in coins.Where(c => !c.Frozen))
+            {
+                spendable += coin.Amount;
+            }
+
+            uint issued = (uint)(await GetAddressesAsync(account.AccountIndex, ct).ConfigureAwait(false)).Count;
+            addresses[account.AccountIndex] = issued;
+            consistent &= spendable == account.Balance && issued <= MaxRestoredPerAccount;
+        }
+
+        var confirmed = history.In.Concat(history.Out).Select(t => t.Height).Where(h => h > 0).ToList();
+        return new WalletScan(
+            height,
+            unspent,
+            confirmed,
+            history.Out.Select(t => t.Height).DefaultIfEmpty(0UL).Max(),
+            history.Pending.Count > 0 || history.Out.Any(t => t.Height == 0),
+            addresses,
+            consistent);
+    }
+
     /// <summary>Freezes or thaws one coin in the running backend.</summary>
     /// <exception cref="ArgumentException">Thrown when <paramref name="keyImage"/> is not a key image.</exception>
     public async Task SetFrozenAsync(string keyImage, bool frozen, CancellationToken ct = default)

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
 using Xunit;
 
@@ -70,6 +71,47 @@ public sealed class ReserveAndVerifyTests : IDisposable
         sigType = "spend";
         Assert.False(await _wallet.VerifyMessageAsync("hello", "4addr", "SigV2bad"));
         Assert.Equal((false, ""), await _wallet.VerifyMessageWithTypeAsync("hello", "4addr", "SigV2bad"));
+    }
+
+    /// <summary>The scan summary reads every account, counts frozen and locked coins as unspent, and does not pass a coin
+    /// list that disagrees with the balance of its account.</summary>
+    [Fact]
+    public async Task ScanSummaryCoversEveryAccountAndChecksTheBalance()
+    {
+        ulong secondBalance = 7;
+        _server.Handler = (method, p) => method switch
+        {
+            "get_height" => new { height = 900UL },
+            "get_transfers" => p.GetProperty("all_accounts").GetBoolean()
+                ? new
+                {
+                    @in = new[] { new { type = "in", height = 100UL }, new { type = "block", height = 300UL } },
+                    @out = new[] { new { type = "out", height = 200UL } },
+                    pool = new[] { new { type = "pool", height = 0UL } },
+                }
+                : throw new InvalidOperationException("one account only"),
+            "get_accounts" => new { subaddress_accounts = new[] { new { account_index = 0, balance = 5UL }, new { account_index = 1, balance = secondBalance } } },
+            "get_address" => new { address = "4a", addresses = Enumerable.Range(0, p.GetProperty("account_index").GetInt32() == 0 ? 341 : 1).Select(i => new { address = "4a", address_index = i }) },
+            "incoming_transfers" => p.GetProperty("account_index").GetInt32() == 0
+                ? new { transfers = new[] { Coin(5, 300, frozen: false, unlocked: true), Coin(9, 250, frozen: true, unlocked: true) } }
+                : new { transfers = new[] { Coin(7, 120, frozen: false, unlocked: false) } },
+            _ => throw new InvalidOperationException(method),
+        };
+
+        WalletScan scan = await _wallet.ReadScanAsync();
+        Assert.True(scan.IsConsistent);
+        Assert.Equal(900UL, scan.Height);
+        Assert.Equal(new ulong[] { 120, 250, 300 }, scan.UnspentHeights.Order());
+        Assert.Equal(new ulong[] { 100, 200, 300 }, scan.HistoryHeights.Order());
+        Assert.Equal(200UL, scan.LastSend);
+        Assert.False(scan.HasUnconfirmedSend); // a payment on its way in spends nothing
+        Assert.Equal((341u, 1u), (scan.AddressCounts[0], scan.AddressCounts[1]));
+
+        secondBalance = 8; // the backend counts a coin it did not list
+        Assert.False((await _wallet.ReadScanAsync()).IsConsistent);
+
+        static object Coin(ulong amount, ulong height, bool frozen, bool unlocked) =>
+            new { amount, block_height = height, frozen, unlocked, spent = false };
     }
 
     [Fact]

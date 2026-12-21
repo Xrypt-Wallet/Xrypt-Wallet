@@ -127,4 +127,98 @@ public static class RestoreHeights
     /// </summary>
     public static ulong HighestRaise(ulong reportedTip, MoneroNetwork network, DateTimeOffset now) =>
         reportedTip == 0 ? 0 : Math.Min(reportedTip, ApproximateTip(network, now));
+
+    /// <summary>The fewest blocks (about two weeks) a suggested restore height has to save. Below that the scan is short
+    /// and not worth losing History rows for.</summary>
+    public const ulong MinimumGain = 10_000;
+
+    /// <summary>
+    /// Suggests the highest restore height that keeps every unspent coin of <paramref name="scan"/>: the block of the
+    /// oldest one or the confirmable tip (<see cref="HighestRaise"/>), whichever is lower, less <see cref="SafetyMargin"/>.
+    /// Nothing is suggested while something about the coins is open, because a coin below the height leaves the balance:
+    /// the scan is behind, a payment is unconfirmed or was sent within the margin (a reorganization or a payment the
+    /// network drops makes the coins it spent unspent again), or a coin has no height.
+    /// </summary>
+    /// <param name="scan">What the wallet holds, over all accounts.</param>
+    /// <param name="current">The restore height the wallet has.</param>
+    /// <param name="reportedTip">The height the node reports, or 0 when unknown.</param>
+    /// <param name="network">The network of the wallet.</param>
+    /// <param name="now">The time the chain estimate is read at.</param>
+    public static ScanStart ForUnspent(WalletScan scan, ulong current, ulong reportedTip, MoneroNetwork network, DateTimeOffset now) =>
+        ForUnspent(scan, current, reportedTip, network, now, SafetyMargin, MinimumGain);
+
+    /// <summary>The same with its two limits given, since a private test chain is shorter than they are.</summary>
+    internal static ScanStart ForUnspent(
+        WalletScan scan, ulong current, ulong reportedTip, MoneroNetwork network, DateTimeOffset now, ulong margin, ulong minimumGain)
+    {
+        ArgumentNullException.ThrowIfNull(scan);
+        ulong tip = HighestRaise(reportedTip, network, now);
+        if (tip == 0 || scan.Height + 1 < reportedTip)
+        {
+            return new ScanStart(ScanStartKind.NotSynced);
+        }
+
+        if (scan.HasUnconfirmedSend || (scan.LastSend > 0 && scan.LastSend + margin > scan.Height))
+        {
+            return new ScanStart(ScanStartKind.RecentSend);
+        }
+
+        if (!scan.IsConsistent || scan.UnspentHeights.Contains(0UL))
+        {
+            return new ScanStart(ScanStartKind.Unclear);
+        }
+
+        if (scan.UnspentHeights.Count == 0)
+        {
+            return new ScanStart(ScanStartKind.NoCoins);
+        }
+
+        ulong keep = Math.Min(scan.UnspentHeights.Min(), tip);
+        ulong start = keep > margin ? keep - margin : 0;
+        return start >= current + minimumGain ? new ScanStart(ScanStartKind.Suggested, start) : new ScanStart(ScanStartKind.NothingToGain);
+    }
 }
+
+/// <summary>What <see cref="RestoreHeights.ForUnspent(WalletScan, ulong, ulong, MoneroNetwork, DateTimeOffset)"/> found.</summary>
+public enum ScanStartKind
+{
+    /// <summary>The coins could not be read as one consistent picture.</summary>
+    Unclear = 0,
+
+    /// <summary>The scan has not reached the tip, or the tip is unknown.</summary>
+    NotSynced,
+
+    /// <summary>A payment is unconfirmed or too recent to count the coins it spent as gone.</summary>
+    RecentSend,
+
+    /// <summary>The wallet holds no unspent coin to start from.</summary>
+    NoCoins,
+
+    /// <summary>The wallet already starts close enough to its oldest unspent coin.</summary>
+    NothingToGain,
+
+    /// <summary><see cref="ScanStart.Height"/> keeps every unspent coin and saves at least
+    /// <see cref="RestoreHeights.MinimumGain"/> blocks.</summary>
+    Suggested,
+}
+
+/// <summary>A suggested restore height, or why there is none (then <paramref name="Height"/> is 0).</summary>
+public readonly record struct ScanStart(ScanStartKind Kind, ulong Height = 0);
+
+/// <summary>What an open wallet holds over all its accounts, as far as a new restore height depends on it.</summary>
+/// <param name="Height">The height the wallet has scanned to.</param>
+/// <param name="UnspentHeights">The block of every unspent coin, the frozen and locked ones included.</param>
+/// <param name="HistoryHeights">The block of every confirmed History row.</param>
+/// <param name="LastSend">The block of the newest confirmed payment that left the wallet, or 0 for none.</param>
+/// <param name="HasUnconfirmedSend">Whether a payment that left the wallet has no block yet.</param>
+/// <param name="AddressCounts">The number of subaddresses the wallet has per account, whoever issued them.</param>
+/// <param name="IsConsistent">Whether the coins add up to the balance of every account, and a restore can create every
+/// address again.</param>
+public sealed record WalletScan(
+    ulong Height,
+    IReadOnlyList<ulong> UnspentHeights,
+    IReadOnlyList<ulong> HistoryHeights,
+    ulong LastSend,
+    bool HasUnconfirmedSend,
+    IReadOnlyDictionary<uint, uint> AddressCounts,
+    bool IsConsistent);

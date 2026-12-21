@@ -507,6 +507,10 @@ public sealed class MoneroRpcClient : IDisposable
     public Task<GetTransfersResult> GetTransfersAsync(uint accountIndex, CancellationToken ct = default) =>
         CallAsync<GetTransfersResult>("get_transfers", new { @in = true, @out = true, pending = true, pool = true, failed = true, account_index = accountIndex }, ct);
 
+    /// <summary>Returns the history of every account at once, with the same kinds of transfer.</summary>
+    public Task<GetTransfersResult> GetAllTransfersAsync(CancellationToken ct = default) =>
+        CallAsync<GetTransfersResult>("get_transfers", new { @in = true, @out = true, pending = true, pool = true, failed = true, all_accounts = true }, ct);
+
     // Payment proofs based on the transaction key.
 
     /// <summary>Returns the transaction private key of an outgoing transaction. It can be shared to prove one payment
