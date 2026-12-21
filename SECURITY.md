@@ -22,6 +22,7 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 - [Check for updates](#check-for-updates)
 - [Swapped and lookalike addresses](#swapped-and-lookalike-addresses)
 - [Coin control](#coin-control)
+- [Offline signing](#offline-signing)
 - [Remember sync progress](#remember-sync-progress)
 - [Secure wallet](#secure-wallet)
 - [Seeds, passwords and exports](#seeds-passwords-and-exports)
@@ -1023,6 +1024,13 @@ The wallet screen says which route a wallet uses (TOR, PROXY, DIRECT or LOCAL NO
 computer, which has no proxy, or the reverse) restarts the wallet's backend for it instead of switching it
 live, where monero-wallet-rpc would reach the remote node directly and the program's own node checks would too.
 
+With *No connection* chosen in Settings, Xrypt contacts nothing: no node (one on this computer included), no download, no
+price rate, no update check, and Tor is not started. Every wallet backend starts with monero-wallet-rpc's `offline`
+option and no node address. A wallet that is already open keeps its connection until the lock, and saving the choice says
+so. The choice is the same for every password. If only its value in `settings.json` cannot be read, Xrypt stays offline.
+If the whole file cannot be read, the rules in [When settings.json cannot be read](#when-settingsjson-cannot-be-read)
+apply, and a node on this computer can be reached. *No connection* does not stop other programs from using the network.
+
 ### What never goes through Tor
 
 The seed, the private keys and the wallet file's password reach monero-wallet-rpc over `127.0.0.1` only. The
@@ -1440,6 +1448,54 @@ one is capped by the clock. What cannot be detected is a node that withheld an o
 or reported a coin as spent when it is not: a raise keeps such a coin hidden for longer. If you suspect that, press
 *Scan from the first height again* with another node. The first height is stored in every slot of the vault, so it
 marks neither a decoy nor a raised wallet.
+
+## Offline signing
+
+A watch-only wallet (Tools, Offline signing) prepares payments, and a full wallet opened with *No connection* signs them.
+This protects the spend key and the choice of recipient from an online computer that is under someone else's control.
+
+**What the signing computer checks.** The review is made from what monero-wallet-rpc decodes from the payment itself with
+the signing wallet's keys. Nothing shown is a claim of the online computer. Every recipient, the fee, the change, a
+payment ID and an unlock time are shown, and the lookalike check runs against the contacts of the signing computer. Xrypt
+does not sign a payment whose change goes to an address outside the wallet (it is listed as a recipient), one with an
+unlock time, one with empty outputs or extra data beyond what Monero's wallets write, or one whose amounts do not add up.
+Signing takes the vault password and a click. The set that was reviewed is held in memory and is the one signed, so
+changing the file afterwards has no effect. Signing is refused when the wallet has a connection.
+
+**What it cannot check.** A hostile online computer can prepare a payment to an address of its own, and the review then
+shows that address. Compare it with what the recipient gave you by another way. It can also choose a high fee (shown),
+choose which coins are spent, refuse to send, or keep a signed payment and send it later. If it asks you to sign the same payment
+again, Xrypt warns when recipients and amounts repeat, but only until the lock: nothing about signed payments is stored.
+
+**What the online computer learns.** It holds the private view key, so it sees every payment received. With key images it
+also sees what is spent, now and for every coin in the file. It never receives the spend key.
+
+**What the node learns.** Importing key images sends all of them to the node in one request. A node could then tell that
+they belong to one wallet and recognize each later spend. The import therefore runs only with `monerod` on this computer
+under your own account. A payment is not prepared while a coin it could spend has no key image, because
+monero-wallet-rpc would treat a spent coin as unspent.
+
+**The files.** Each is text with one readable line (that it is an Xrypt offline file, its version, kind and network), then
+content encrypted with AES-256-GCM under a key made from the private view key and a random salt. Whoever finds a file
+learns that line and its size, which grows with the number of coins. Whoever also has the view key can read it, and key images then
+show which coins are spent. The encryption finds damage and files of another wallet. It does not protect against whoever
+controls the online computer, because that computer holds the same key. A file of another kind, network, version or
+wallet is refused by name, and one above 16 MB is not read. Files are written for your account only and opened
+only when you choose them. The default file name holds the kind and the day. Delete them when you are done; on an SSD or
+a USB stick, deleted data can remain.
+
+**Sending.** A signed payment follows the rules of *Send now*: it is recorded in the vault, marked as one to check, before
+it is sent, and only an answer that names the same transaction clears the mark. Until then no other payment can be
+prepared or sent, except the same one again, which cannot pay twice because it spends the same coins.
+
+**What is kept.** Payments under review, signed payments not saved yet and signing history end with the lock. Key images
+are not written to the vault. With *Remember sync progress* on they are part of the wallet's files in the encrypted
+`wallets.cache`. Neither payment files nor key images are written to the log, and errors of monero-wallet-rpc that quote key
+images are replaced with Xrypt's own text. The screens and files are the same in every profile.
+
+**What was tested.** The whole path was run with monero-wallet-rpc and monerod 0.18.5.5 on a private regtest chain, with a
+test that the signing side opens no connection. It was not tested with a hostile file made to use much memory in
+monero-wallet-rpc: Xrypt limits the size of the file, not the memory the backend uses to read it.
 
 ## Remember sync progress
 
