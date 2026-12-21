@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Xrypt.Engine.Memory;
+using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
 using Xrypt.Engine.Vault;
 using Xunit;
@@ -75,6 +76,9 @@ public sealed class OfflineSigningChainTests(ITestOutputHelper output)
 
             // The same file again is noticed, and so is a second payment to the same people.
             Assert.Equal(RepeatedPayment.SameCoins, (await signer.ReviewAsync(unsigned.FileText)).Repeated);
+
+            // Files of a session without a node never replace those of a wallet that synced.
+            Assert.Null(await offline.TakeFilesAsync());
         }
 
         SignedPayment signed = await watcher.ReadSignedAsync(signedFile);
@@ -101,6 +105,14 @@ public sealed class OfflineSigningChainTests(ITestOutputHelper output)
         }, "the change to unlock");
         Assert.True((await watcher.PrepareAsync([(alice, 1m)], 0, 1)).Fee > 0);
         Assert.Equal(0, trap.Connections);
+
+        // Remember sync progress keeps the key images with the files of the wallet, and only there.
+        using WalletFiles? files = await online.TakeFilesAsync();
+        Assert.NotNull(files);
+        await using MoneroWalletService next = IntegrationEnv.NewService();
+        await next.OpenAsync(watch, files);
+        Assert.True(next.Resumed);
+        Assert.True((await new OfflineSigning(next, IntegrationEnv.Network).PrepareAsync([(alice, 1m)], 0, 1)).Fee > 0);
     }
 
     [Fact]
