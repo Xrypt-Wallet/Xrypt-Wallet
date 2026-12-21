@@ -493,10 +493,7 @@ internal static partial class Program
         {
             AskForInfo(vm, "shown-for-the-check");
             vm.ToggleRestoreHeightEditCommand.Execute(null);
-            vm.SetHistory([
-                new TransferEntry { TxId = SampleTxId(211), Type = "in", Amount = 1, Height = 1_581_000, Timestamp = 1 },
-                new TransferEntry { TxId = SampleTxId(212), Type = "in", Amount = 1, Height = 1_582_000, Timestamp = 2 },
-                new TransferEntry { TxId = SampleTxId(213), Type = "in", Amount = 1, Height = 1_595_000, Timestamp = 3 }]);
+            vm.ReadScanForCheck = () => Task.FromResult<WalletScan?>(ScanOf([1_595_000], [1_581_000, 1_582_000, 1_595_000]));
             vm.DaemonHeight = 1_600_000;
             DateTimeOffset now = DateTimeOffset.UtcNow;
             vm.NowForCheck = () => now;

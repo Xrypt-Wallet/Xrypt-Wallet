@@ -19,6 +19,7 @@ internal static partial class Program
         RunCheck(nameof(CheckCoinSourceNames), CheckCoinSourceNames);
         RunCheck(nameof(CheckReviewNamesTheCoins), () => CheckReviewNamesTheCoins(outDir));
         RunCheck(nameof(CheckRestoreHeightChange), () => CheckRestoreHeightChange(outDir));
+        RunCheck(nameof(CheckSuggestedRestoreHeight), () => CheckSuggestedRestoreHeight(outDir));
         RunCheck(nameof(CheckChosenCoinsHeldDuringPayment), CheckChosenCoinsHeldDuringPayment);
     }
 

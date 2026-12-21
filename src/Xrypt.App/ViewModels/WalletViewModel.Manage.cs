@@ -671,6 +671,7 @@ public sealed partial class WalletViewModel
         EditingRestoreHeight = false; // the restore height is set from the wallet info and goes away with it
         NewRestoreHeightText = RestoreHeightNotice = string.Empty;
         _raiseAccepted = null;
+        ClearScanStart();
     }
 
     [RelayCommand]
@@ -702,6 +703,14 @@ public sealed partial class WalletViewModel
         EditingRestoreHeight = !EditingRestoreHeight && InfoShown;
         NewRestoreHeightText = RestoreHeightNotice = string.Empty;
         _raiseAccepted = null;
+        if (EditingRestoreHeight)
+        {
+            _ = ShowScanStartAsync();
+        }
+        else
+        {
+            ClearScanStart();
+        }
     }
 
     /// <summary>Gets the closable result of setting the height: done, refused, or what raising it
@@ -710,9 +719,9 @@ public sealed partial class WalletViewModel
 
     [ObservableProperty] private bool _restoreHeightNoticeIsWarning;
 
-    /// <summary>The higher height whose consequences the user was told about; pressing Set again with it raises the
-    /// height.</summary>
-    private ulong? _raiseAccepted;
+    /// <summary>The raise whose consequences the user was told about; pressing Set again with it raises the height, unless
+    /// the coins have changed so that it does something else.</summary>
+    private RaiseEffect? _raiseAccepted;
 
     private bool _settingRestoreHeight;
 
@@ -737,6 +746,25 @@ public sealed partial class WalletViewModel
         {
             OnPropertyChanged(nameof(RestoreHeightNotice)); // repeated, so a closed notice shows again
         }
+    }
+
+    /// <summary>Refuses a new restore height, and says so, while a payment is under way or waits to be checked.</summary>
+    private bool RefusedForPayment()
+    {
+        if (ShowSendConfirm || Sending || Relaying || ReviewHeld)
+        {
+            RestoreHeightSays("A payment is being confirmed or sent. Let it finish first: a new restore height restarts the wallet.", warning: true);
+            return true;
+        }
+
+        if (SendNeedsCheck)
+        {
+            // A scan from another height may lose the coins that payment spent and then cannot check it.
+            RestoreHeightSays("A payment may have left and is not checked yet. Check it in History first: a new restore height restarts the wallet.", warning: true);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Sets a new restore height for this wallet. A lower height restores the wallet and scans again from
@@ -782,16 +810,8 @@ public sealed partial class WalletViewModel
             return;
         }
 
-        if (ShowSendConfirm || Sending || Relaying || ReviewHeld)
+        if (RefusedForPayment())
         {
-            RestoreHeightSays("A payment is being confirmed or sent. Let it finish first: a new restore height restarts the wallet.", warning: true);
-            return;
-        }
-
-        if (SendNeedsCheck)
-        {
-            // A scan from another height may lose the coins that payment spent and then cannot check it.
-            RestoreHeightSays("A payment may have left and is not checked yet. Check it in History first: a new restore height restarts the wallet.", warning: true);
             return;
         }
 
@@ -802,6 +822,7 @@ public sealed partial class WalletViewModel
         }
 
         bool raise = height > current;
+        WalletScan? scan = null;
         if (raise)
         {
             ulong highest = RestoreHeights.HighestRaise(DaemonHeight, _secrets.Network, NowForCheck());
@@ -820,17 +841,29 @@ public sealed partial class WalletViewModel
                 return;
             }
 
-            if (_raiseAccepted != height)
+            // Read at both presses, because a payment, a reorganization or another node in between can change which coins
+            // are unspent, and the user agreed to what the first press said. The form stays live meanwhile.
+            int epoch = _revealEpoch;
+            string typed = NewRestoreHeightText;
+            scan = await ReadScanAsync();
+            if (epoch != _revealEpoch || _disposed || typed != NewRestoreHeightText || RefusedForPayment())
             {
-                _raiseAccepted = height;
+                return;
+            }
+
+            if (scan is null)
+            {
+                RestoreHeightSays("Your coins could not be read just now, so Xrypt cannot say what a higher restore height hides. " +
+                                  "Wait until the wallet is connected, then try again.", warning: true);
+                return;
+            }
+
+            RaiseEffect effect = EffectOf(height, scan);
+            if (_raiseAccepted != effect)
+            {
+                _raiseAccepted = effect;
                 _raiseWarnedAt = NowForCheck();
-                int older = _entries.Count(e => e.Type is "in" or "block" && e.Height != 0 && e.Height < height);
-                string known = older == 0 ? string.Empty
-                    : older == 1 ? "1 payment already in History is older than that block. "
-                    : $"{older} payments already in History are older than that block. ";
-                RestoreHeightSays($"Raising it to {heightText} hides each payment this wallet received before that block: " +
-                                  "History, Coins and the balance leave them out until you lower it again. " + known +
-                                  "The funds remain yours, and the seed still restores them. Press Set again to raise it.", warning: true);
+                RestoreHeightSays(RaiseWarning(effect, scan), warning: true);
                 return;
             }
 
@@ -844,15 +877,25 @@ public sealed partial class WalletViewModel
 
         _settingRestoreHeight = true;
         string passwordBefore = _secrets.EphemeralWalletPassword;
+        ulong? firstBefore = _secrets.FirstRestoreHeight;
         try
         {
-            _secrets.RestoreHeight = height;
+            _secrets.MoveRestoreHeight(height);
+            // The skipped blocks are also where the scan learned of addresses that another copy of this wallet issued.
+            // Without them it would not recognize a coin at such an address, even one after the new height. The counts
+            // stay when the save fails, because those addresses exist either way.
+            foreach ((uint account, uint count) in scan?.AddressCounts ?? new Dictionary<uint, uint>())
+            {
+                _secrets.SubaddressCounts[account] = Math.Max(_secrets.SubaddressCounts.GetValueOrDefault(account), count);
+            }
+
             // Files kept at a lock are bound to this password (see ScanCache.Fingerprint), so a new password means the
             // files of the earlier scan never open again, and wallet-rpc could not open them with it either.
             _secrets.EphemeralWalletPassword = Convert.ToHexString(Xrypt.Engine.Vault.VaultCipher.RandomBytes(24));
             if (await SaveProfileAsync() is { } error)
             {
                 _secrets.RestoreHeight = current;
+                _secrets.FirstRestoreHeight = firstBefore;
                 _secrets.EphemeralWalletPassword = passwordBefore;
                 RestoreHeightSays(error, warning: true);
                 return;
@@ -861,6 +904,9 @@ public sealed partial class WalletViewModel
             _raiseAccepted = null;
             NewRestoreHeightText = string.Empty;
             EditingRestoreHeight = false;
+            ClearScanStart();
+            OnPropertyChanged(nameof(HasFirstHeight));
+            OnPropertyChanged(nameof(FirstHeightText));
             if (InfoShown)
             {
                 RevealedInfo = RevealedInfo with { RestoreHeight = heightText };

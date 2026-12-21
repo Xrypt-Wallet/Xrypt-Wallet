@@ -417,6 +417,12 @@
                                             <TextBlock AutomationProperties.AutomationId="Manage.Info.Accounts" Text="{Binding RevealedInfo.Accounts}"/>
                                         </StackPanel>
                                     </Grid>
+                                    <!-- After a raise: the height that finds the whole history, and the way back to it -->
+                                    <StackPanel Spacing="4" AutomationProperties.AutomationId="Manage.FirstHeight" IsVisible="{Binding HasFirstHeight}">
+                                        <TextBlock Classes="caption" AutomationProperties.AutomationId="Manage.FirstHeightText" Text="{Binding FirstHeightText}" TextWrapping="Wrap"/>
+                                        <Button Classes="link" Content="Scan from the first height again" HorizontalAlignment="Left" AutomationProperties.AutomationId="Manage.ScanFromFirstHeight"
+                                                ToolTip.Tip="Bring back the older payments. The scan can take hours." Command="{Binding ScanFromFirstHeightCommand}"/>
+                                    </StackPanel>
                                     <!-- A new restore height (after Change): lower scans again from there, higher hides what came before it -->
                                     <StackPanel Spacing="6" AutomationProperties.AutomationId="Manage.RestoreHeightChange" IsVisible="{Binding EditingRestoreHeight}">
                                         <Grid ColumnDefinitions="*,8,Auto,8,Auto">
@@ -427,8 +433,14 @@
                                             <Button Grid.Column="4" Content="Cancel" AutomationProperties.AutomationId="Manage.CancelRestoreHeight" AutomationProperties.Name="Cancel the restore height change"
                                                     Command="{Binding ToggleRestoreHeightEditCommand}"/>
                                         </Grid>
+                                        <Grid ColumnDefinitions="*,12,Auto" IsVisible="{Binding ScanStartText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Classes="caption" AutomationProperties.AutomationId="Manage.SuggestedHeightText" AutomationProperties.LiveSetting="Polite" Text="{Binding ScanStartText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                            <Button Grid.Column="2" Content="Use this block" VerticalAlignment="Center" AutomationProperties.AutomationId="Manage.UseSuggestedHeight"
+                                                    AutomationProperties.Name="Use the suggested restore height" ToolTip.Tip="Shows what it hides before anything changes"
+                                                    IsVisible="{Binding HasSuggestedHeight}" Command="{Binding UseSuggestedHeightCommand}"/>
+                                        </Grid>
                                         <c:HelpNote InfoId="Manage.RestoreHeight.Info" Title="a new restore height" Summary="Payments before this block won’t appear."
-                                                    Detail="Lower the height to rescan earlier blocks. Raising it skips older payments and can reduce the displayed balance."/>
+                                                    Detail="Lower the height to rescan earlier blocks. Raising it skips older payments and can reduce the displayed balance. A payment you sent after the new height with older coins then shows its change as received. Notes, labels and payment proofs stay in the vault and return with the payments."/>
                                     </StackPanel>
                                     <Border conv:CloseButtons.Enabled="True" Classes="callout" Classes.warning="{Binding RestoreHeightNoticeIsWarning}" Padding="12,9"
                                             AutomationProperties.AutomationId="Manage.RestoreHeightNotice"
