@@ -28,10 +28,11 @@ internal sealed class IdleWatch
 
     /// <summary>Starts the idle time again on input, unless its <paramref name="minutes"/> are already over. The caller
     /// looks only every few seconds, so without this the first move of the mouse after a sleep would erase the time
-    /// asleep before anyone saw that it was too long.</summary>
-    public void Input(int minutes, long now, DateTime nowUtc)
+    /// asleep before anyone saw that it was too long. While <paramref name="busy"/> nothing closes, so input counts then:
+    /// otherwise the screen would close in front of its user as soon as the work ends.</summary>
+    public void Input(int minutes, bool busy, long now, DateTime nowUtc)
     {
-        if (!IsDue(minutes, busy: false, now, nowUtc))
+        if (!IsDue(minutes, busy, now, nowUtc))
         {
             Restart(now, nowUtc);
         }

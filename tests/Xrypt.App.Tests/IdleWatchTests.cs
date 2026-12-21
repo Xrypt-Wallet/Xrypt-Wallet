@@ -63,7 +63,7 @@ public sealed class IdleWatchTests
     {
         IdleWatch idle = Watch();
         TimeSpan four = TimeSpan.FromMinutes(4);
-        idle.Input(5, Mono(four), Noon + four);
+        idle.Input(5, busy: false, Mono(four), Noon + four);
         TimeSpan eight = TimeSpan.FromMinutes(8);
         Assert.False(idle.IsDue(5, busy: false, Mono(eight), Noon + eight));
         TimeSpan nine = TimeSpan.FromMinutes(9);
@@ -77,12 +77,22 @@ public sealed class IdleWatchTests
     {
         IdleWatch idle = Watch();
         long awake = Mono(TimeSpan.FromSeconds(2)); // the monotonic clock stood still during the sleep
-        idle.Input(5, awake, Noon.AddHours(1));
+        idle.Input(5, busy: false, awake, Noon.AddHours(1));
         Assert.True(idle.IsDue(5, busy: false, awake, Noon.AddHours(1)));
 
         idle = Watch();
-        idle.Input(5, Mono(FiveMinutes), Noon + FiveMinutes);
+        idle.Input(5, busy: false, Mono(FiveMinutes), Noon + FiveMinutes);
         Assert.True(idle.IsDue(5, busy: false, Mono(FiveMinutes), Noon + FiveMinutes));
+    }
+
+    /// <summary>A download may outlast the idle time. Someone who came back during it is not idle when it ends.</summary>
+    [Fact]
+    public void InputWhileBusyCountsAfterTheTimeIsOver()
+    {
+        IdleWatch idle = Watch();
+        TimeSpan ten = TimeSpan.FromMinutes(10);
+        idle.Input(5, busy: true, Mono(ten), Noon + ten);
+        Assert.False(idle.IsDue(5, busy: false, Mono(ten), Noon + ten));
     }
 
     [Fact]
@@ -90,7 +100,7 @@ public sealed class IdleWatchTests
     {
         IdleWatch idle = Watch();
         TimeSpan hour = TimeSpan.FromHours(1);
-        idle.Input(0, Mono(hour), Noon + hour);
+        idle.Input(0, busy: false, Mono(hour), Noon + hour);
         Assert.False(idle.IsDue(5, busy: false, Mono(hour), Noon + hour));
     }
 

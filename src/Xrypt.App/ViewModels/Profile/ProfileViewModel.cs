@@ -889,7 +889,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Called by the window on any user input. It postpones the idle lock, but not one that is already
     /// due.</summary>
-    public void NotifyActivity() => _idle.Input(AppServices.Instance.AutoLockMinutes, Clock(), DateTime.UtcNow);
+    public void NotifyActivity() => _idle.Input(AppServices.Instance.AutoLockMinutes, busy: false, Clock(), DateTime.UtcNow);
 
     /// <summary>Returns the time left before an idle lock after <paramref name="lockMinutes"/> minutes without
     /// input. A clock set back does not postpone it, and a sleep the monotonic clock missed (Linux, macOS) still

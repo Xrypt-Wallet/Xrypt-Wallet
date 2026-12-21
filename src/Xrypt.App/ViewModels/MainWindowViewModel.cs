@@ -242,7 +242,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public void NotifyActivity()
     {
         _profile?.NotifyActivity();
-        _lockedSettingsIdle.Input(AppServices.Instance.AutoLockMinutes, Clock(), DateTime.UtcNow);
+        _lockedSettingsIdle.Input(AppServices.Instance.AutoLockMinutes, LockedScreenBusy, Clock(), DateTime.UtcNow);
     }
 
     // ------------------------------------------------------------------ Settings opened from the lock screen
@@ -272,15 +272,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// computer).</summary>
     private bool LockedSettingsOpen => SettingsOpen && _profile is null && Current is SettingsViewModel or SettingsGateViewModel;
 
+    /// <summary>Gets whether the screen the watch would close is at work. A vault being created, a change being written, or
+    /// a Tor or monero-wallet-rpc download finishes first, because closing would drop the edits and leave the install
+    /// running for a screen that no longer exists.</summary>
+    private bool LockedScreenBusy => Current is CreateWalletViewModel { Busy: true }
+        or SettingsViewModel { Busy: true } or SettingsViewModel { TorSetup.Installing: true } or SettingsViewModel { Setup.Installing: true }
+        or SettingsGateViewModel { Busy: true };
+
     /// <summary>Runs one turn of the watch: after an idle period as long as the lock time (0 means off), Settings
     /// and their gate close and their input is discarded. Returns true when they were closed.</summary>
     internal bool CloseIdleLockedSettings()
     {
         // The first-vault create screen can show new seeds and the passwords being chosen, so the idle time clears it
-        // as a lock would (the screen stays, empty). A vault being created finishes first.
-        if (Current is CreateWalletViewModel create && _profile is null)
+        // as a lock would (the screen stays, empty).
+        if (Current is CreateWalletViewModel && _profile is null)
         {
-            if (!_lockedSettingsIdle.IsDue(AppServices.Instance.AutoLockMinutes, create.Busy, Clock(), DateTime.UtcNow))
+            if (!_lockedSettingsIdle.IsDue(AppServices.Instance.AutoLockMinutes, LockedScreenBusy, Clock(), DateTime.UtcNow))
             {
                 return false;
             }
@@ -297,11 +304,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return false;
         }
 
-        // A change being written, or a Tor or monero-wallet-rpc download, finishes first, because closing would
-        // drop the edits and leave the install running for a screen that no longer exists.
-        bool busy = Current is SettingsViewModel { Busy: true } or SettingsViewModel { TorSetup.Installing: true }
-            or SettingsViewModel { Setup.Installing: true } or SettingsGateViewModel { Busy: true };
-        if (!_lockedSettingsIdle.IsDue(AppServices.Instance.AutoLockMinutes, busy, Clock(), DateTime.UtcNow))
+        if (!_lockedSettingsIdle.IsDue(AppServices.Instance.AutoLockMinutes, LockedScreenBusy, Clock(), DateTime.UtcNow))
         {
             return false;
         }
