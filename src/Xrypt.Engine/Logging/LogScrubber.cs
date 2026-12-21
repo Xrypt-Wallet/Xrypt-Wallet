@@ -33,6 +33,10 @@ public static class LogScrubber
         // with the *_list forms.
         "tx_metadata", "hex", "tx_blob", "tx_metadata_list", "tx_blob_list",
         "signed_txset", "unsigned_txset", "multisig_txset", "multisig_info",
+        // Offline signing: outputs, key images with their signatures, and a set handed over for broadcast. A key image
+        // names one coin and shows when it is spent.
+        "outputs_data_hex", "tx_data_hex", "key_image", "key_images", "signed_key_images", "signature",
+        "spent_key_images", "spent_key_images_list", "tx_raw_list",
     };
 
     public static string Redact(string? json)

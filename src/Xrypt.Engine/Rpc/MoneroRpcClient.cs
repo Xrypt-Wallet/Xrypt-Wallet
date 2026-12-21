@@ -511,6 +511,42 @@ public sealed class MoneroRpcClient : IDisposable
     public Task<GetTransfersResult> GetAllTransfersAsync(CancellationToken ct = default) =>
         CallAsync<GetTransfersResult>("get_transfers", new { @in = true, @out = true, pending = true, pool = true, failed = true, all_accounts = true }, ct);
 
+    // Offline signing. No answer or error text of these calls is shown or logged as it is, because it can hold key images
+    // (OfflineSigning replaces it).
+
+    /// <summary>Returns every output the wallet received, encrypted by wallet-rpc with the private view key. Nothing is
+    /// asked of the node.</summary>
+    internal Task<ExportOutputsResult> ExportOutputsAsync(CancellationToken ct = default) =>
+        CallAsync<ExportOutputsResult>("export_outputs", new { all = true }, ct);
+
+    /// <summary>Loads outputs another copy of this wallet exported. A wallet that ever synced from a node refuses it.</summary>
+    internal Task<ImportOutputsResult> ImportOutputsAsync(string outputs, CancellationToken ct = default) =>
+        CallAsync<ImportOutputsResult>("import_outputs", new { outputs_data_hex = outputs }, ct);
+
+    /// <summary>Returns the key image of every output the wallet knows, each with a signature that proves it.</summary>
+    internal Task<ExportKeyImagesResult> ExportKeyImagesAsync(CancellationToken ct = default) =>
+        CallAsync<ExportKeyImagesResult>("export_key_images", new { all = true }, ct);
+
+    /// <summary>Loads key images into a watch-only wallet. Wallet-rpc sends all of them to the node in one request and
+    /// refuses the call for a node it does not trust.</summary>
+    internal Task<ImportKeyImagesResult> ImportKeyImagesAsync(IReadOnlyList<SignedKeyImage> images, CancellationToken ct = default) =>
+        CallAsync<ImportKeyImagesResult>("import_key_images", new { offset = 0, signed_key_images = images }, ct);
+
+    /// <summary>Decodes an unsigned transaction set from the outputs it really creates. A watch-only wallet refuses it.</summary>
+    internal Task<DescribeTransferResult> DescribeTransferAsync(string unsignedSet, CancellationToken ct = default) =>
+        CallAsync<DescribeTransferResult>("describe_transfer", new { unsigned_txset = unsignedSet }, ct);
+
+    internal Task<SignTransferResult> SignTransferAsync(string unsignedSet, CancellationToken ct = default) =>
+        CallAsync<SignTransferResult>("sign_transfer", new { unsigned_txset = unsignedSet, get_tx_keys = true }, ct);
+
+    /// <summary>Broadcasts a set signed elsewhere. Repeating the call for the same set is safe.</summary>
+    internal Task<SubmitTransferResult> SubmitTransferAsync(string signedSet, CancellationToken ct = default) =>
+        CallAsync<SubmitTransferResult>("submit_transfer", new { tx_data_hex = signedSet }, ct);
+
+    /// <summary>Returns the account and address index of an address of this wallet, matched by its public spend key alone.</summary>
+    internal Task<AddressIndexResult> GetAddressIndexAsync(string address, CancellationToken ct = default) =>
+        CallAsync<AddressIndexResult>("get_address_index", new { address }, ct);
+
     // Payment proofs based on the transaction key.
 
     /// <summary>Returns the transaction private key of an outgoing transaction. It can be shared to prove one payment
@@ -752,6 +788,83 @@ public sealed class TransferResult
     /// <summary>Gets the key images of the coins the transaction spends. Wallet-rpc fills it for do_not_relay
     /// transactions as well.</summary>
     [JsonPropertyName("spent_key_images")] public KeyImageList? SpentKeyImages { get; set; }
+
+    /// <summary>Gets the unsigned set a watch-only wallet answers with, which the copy that holds the spend key signs.
+    /// Empty for a wallet that signs by itself.</summary>
+    [JsonPropertyName("unsigned_txset")] public string UnsignedTxSet { get; set; } = "";
+}
+
+internal sealed class ExportOutputsResult
+{
+    [JsonPropertyName("outputs_data_hex")] public string Outputs { get; set; } = "";
+}
+
+internal sealed class ImportOutputsResult
+{
+    [JsonPropertyName("num_imported")] public ulong Imported { get; set; }
+}
+
+internal sealed class SignedKeyImage
+{
+    [JsonPropertyName("key_image")] public string KeyImage { get; set; } = "";
+    [JsonPropertyName("signature")] public string Signature { get; set; } = "";
+}
+
+internal sealed class ExportKeyImagesResult
+{
+    [JsonPropertyName("offset")] public uint Offset { get; set; }
+    [JsonPropertyName("signed_key_images")] public List<SignedKeyImage> Images { get; set; } = new();
+}
+
+internal sealed class ImportKeyImagesResult
+{
+    [JsonPropertyName("height")] public ulong Height { get; set; }
+    [JsonPropertyName("spent")] public ulong Spent { get; set; }
+    [JsonPropertyName("unspent")] public ulong Unspent { get; set; }
+}
+
+internal sealed class DescribeTransferResult
+{
+    [JsonPropertyName("desc")] public List<TransferDescription> Transactions { get; set; } = new();
+}
+
+/// <summary>Holds one transaction of a set as describe_transfer decodes it.</summary>
+internal sealed class TransferDescription
+{
+    [JsonPropertyName("amount_in")] public ulong AmountIn { get; set; }
+    [JsonPropertyName("amount_out")] public ulong AmountOut { get; set; }
+    [JsonPropertyName("recipients")] public List<TransferDestination> Recipients { get; set; } = new();
+    [JsonPropertyName("change_amount")] public ulong ChangeAmount { get; set; }
+    [JsonPropertyName("change_address")] public string ChangeAddress { get; set; } = "";
+    [JsonPropertyName("fee")] public ulong Fee { get; set; }
+    [JsonPropertyName("payment_id")] public string PaymentId { get; set; } = "";
+    [JsonPropertyName("unlock_time")] public ulong UnlockTime { get; set; }
+    [JsonPropertyName("dummy_outputs")] public uint DummyOutputs { get; set; }
+    [JsonPropertyName("extra")] public string Extra { get; set; } = "";
+    [JsonPropertyName("sources")] public List<TransferSource> Sources { get; set; } = new();
+}
+
+internal sealed class TransferSource
+{
+    [JsonPropertyName("amount")] public ulong Amount { get; set; }
+    [JsonPropertyName("global_index")] public ulong GlobalIndex { get; set; }
+}
+
+internal sealed class SignTransferResult
+{
+    [JsonPropertyName("signed_txset")] public string SignedTxSet { get; set; } = "";
+    [JsonPropertyName("tx_hash_list")] public List<string> TxHashList { get; set; } = new();
+    [JsonPropertyName("tx_key_list")] public List<string> TxKeyList { get; set; } = new();
+}
+
+internal sealed class SubmitTransferResult
+{
+    [JsonPropertyName("tx_hash_list")] public List<string> TxHashList { get; set; } = new();
+}
+
+internal sealed class AddressIndexResult
+{
+    [JsonPropertyName("index")] public SubaddressIndex Index { get; set; } = new();
 }
 
 /// <summary>Holds a wallet-rpc key_image_list, {"key_images": ["...", ...]}.</summary>

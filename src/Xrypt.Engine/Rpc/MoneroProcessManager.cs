@@ -24,6 +24,11 @@ public sealed record WalletRpcOptions
     /// detected (see <see cref="MoneroDiagnostics.IsLocalTestChainAsync"/>).</summary>
     public bool AllowMismatchedDaemonVersion { get; init; }
 
+    /// <summary>Gets whether the backend runs without any node: wallet-rpc starts with <c>offline=1</c>, is told no node
+    /// address and no proxy, and Xrypt contacts no node for it either. A wallet that never synced can then import outputs
+    /// and sign, which wallet-rpc refuses to one that did.</summary>
+    public bool Offline { get; init; }
+
     /// <summary>Gets a port to bind instead of a random free one, so a test can occupy it first and act as the
     /// process that took the backend's port. Tests only.</summary>
     internal int? FixedPortForTesting { get; init; }
@@ -100,6 +105,10 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// <summary>Gets whether the config file bytes of the last start held <c>daemon-ssl-allow-any-cert=1</c>, read like
     /// <see cref="PassedUntrustedDaemon"/>, so tests see whether the backend checks the node's certificate.</summary>
     internal bool PassedAllowAnyCert { get; private set; }
+
+    /// <summary>Gets whether the config file bytes of the last start held <c>offline=1</c>, read like
+    /// <see cref="PassedUntrustedDaemon"/>.</summary>
+    internal bool PassedOffline { get; private set; }
 
     /// <summary>Gets the certificate the node showed when this launch read it first (a node not pinned yet, see
     /// <see cref="NodeTrust"/>). The backend runs pinned to it for the session, and the program offers to keep the pin;
@@ -375,18 +384,23 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         ExecutableLocator.EnsureLaunchable(_walletRpcBinary);
         Xrypt.Engine.Provisioning.WalletRpcInstaller.EnsureMatchesManifest(_walletRpcBinary);
 
-        if (!DaemonAddress.IsValid(daemonAddress))
+        string? pin = null;
+        if (!_options.Offline)
         {
-            throw new ArgumentException("Daemon address is not a valid http(s) URL.", nameof(daemonAddress));
+            if (!DaemonAddress.IsValid(daemonAddress))
+            {
+                throw new ArgumentException("Daemon address is not a valid http(s) URL.", nameof(daemonAddress));
+            }
+
+            // The pin the backend starts under: the stored one, the one read from the node just now (a node not pinned yet),
+            // or none. A certificate that cannot be read stops the launch here, before anything connects to the node.
+            pin = await LaunchPinAsync(daemonAddress, trust, attempt, ct).ConfigureAwait(false);
+
+            // Decided on each launch from the node's own report, and true only for a local node that reports a regtest
+            // chain, never for mainnet, stagenet or testnet.
+            IsLocalTestChain = await MoneroDiagnostics.IsLocalTestChainAsync(daemonAddress, _options.ProxyAddress, pin, ct).ConfigureAwait(false);
         }
 
-        // The pin the backend starts under: the stored one, the one read from the node just now (a node not pinned yet),
-        // or none. A certificate that cannot be read stops the launch here, before anything connects to the node.
-        string? pin = await LaunchPinAsync(daemonAddress, trust, attempt, ct).ConfigureAwait(false);
-
-        // Decided on each launch from the node's own report, and true only for a local node that reports a regtest
-        // chain, never for mainnet, stagenet or testnet.
-        IsLocalTestChain = await MoneroDiagnostics.IsLocalTestChainAsync(daemonAddress, _options.ProxyAddress, pin, ct).ConfigureAwait(false);
         bool allowMismatchedDaemon = _options.AllowMismatchedDaemonVersion || IsLocalTestChain;
 
         _sessionDir = CreatePrivateDirectory();
@@ -407,8 +421,9 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         MoneroRpcClient? client = null;
         try
         {
-            bool isUntrustedDaemon = !MoneroDiagnostics.IsOwnLocalNode(daemonAddress);
-            byte[] nodeLines = ConfigFileLines(DaemonConnectionArguments(daemonAddress, _options.ProxyAddress, isUntrustedDaemon, pin));
+            byte[] nodeLines = ConfigFileLines(_options.Offline
+                ? OfflineArguments
+                : DaemonConnectionArguments(daemonAddress, _options.ProxyAddress, !MoneroDiagnostics.IsOwnLocalNode(daemonAddress), pin));
             byte[] login = RpcLoginLine(credential.UserName, credential.Password);
             byte[] config = new byte[login.Length + nodeLines.Length];
             login.CopyTo(config, 0);
@@ -416,6 +431,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(login);
             PassedUntrustedDaemon = HasConfigLine(config, "untrusted-daemon=1"u8); // what wallet-rpc is told, read in place
             PassedAllowAnyCert = HasConfigLine(config, "daemon-ssl-allow-any-cert=1"u8);
+            PassedOffline = HasConfigLine(config, "offline=1"u8);
             WritePrivateFile(configFile, config); // zeroes config
 
             // The child serves its RPC over TLS with a certificate made for this session, and the clients accept that
@@ -1131,6 +1147,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         return false;
     }
 
+    /// <summary>The options of a backend without a node (<see cref="WalletRpcOptions.Offline"/>), in place of
+    /// <see cref="DaemonConnectionArguments"/>. Without an address wallet-rpc would try the default port on this computer,
+    /// and the option stops that too.</summary>
+    private static readonly string[] OfflineArguments = ["--offline"];
+
     internal static (string Wallet, string RingDb) CreateDataDirectories(string session) =>
         (RestrictedFiles.EnsureDirectory(Path.Combine(session, "wallet")),
          RestrictedFiles.EnsureDirectory(Path.Combine(session, "ringdb")));
@@ -1147,7 +1168,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             // The option determines its arity. Never interpret a malformed value as another flag.
             string value = name switch
             {
-                "--untrusted-daemon" or "--daemon-ssl-allow-any-cert" => "1",
+                "--untrusted-daemon" or "--daemon-ssl-allow-any-cert" or "--offline" => "1",
                 "--daemon-address" or "--daemon-ssl" or "--daemon-ssl-allowed-fingerprints" or "--proxy"
                     when i + 1 < arguments.Count => arguments[++i],
                 _ => throw new ArgumentException("Unknown wallet-rpc option or missing value.", nameof(arguments)),

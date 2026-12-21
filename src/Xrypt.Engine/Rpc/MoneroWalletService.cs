@@ -25,6 +25,9 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
     public bool IsOpen => _rpc is not null;
 
+    /// <summary>Gets whether this service runs its wallets without any node (<see cref="WalletRpcOptions.Offline"/>).</summary>
+    public bool IsOffline => _options.Offline;
+
     /// <summary>Gets whether the open wallet resumed from files taken at its last close instead of being restored.</summary>
     public bool Resumed { get; private set; }
 
@@ -97,7 +100,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
         ulong tip = 0;
         try
         {
-            tip = await MoneroDiagnostics.ProbeDaemonAsync(daemonAddress, _options.ProxyAddress, ct).ConfigureAwait(false);
+            tip = _options.Offline ? 0 : await MoneroDiagnostics.ProbeDaemonAsync(daemonAddress, _options.ProxyAddress, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -270,6 +273,13 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
     private async Task OpenCoreAsync(WalletCredentials secrets, WalletFiles? resume, EnteredKeys? typed, CancellationToken ct)
     {
+        if (_options.Offline)
+        {
+            // Files of a wallet that ever synced refuse outputs, and TakeFilesAsync returns none, so the kept scan is
+            // neither used nor replaced while there is no node.
+            resume = null;
+        }
+
         int generation = await CloseForOpenAsync().ConfigureAwait(false);
         var backend = new MoneroProcessManager(_walletRpcBinary, _options);
         MoneroRpcClient? rpc = null;
@@ -316,7 +326,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
         // Publishing happens only after a complete start, so a failed open leaves the service closed, and only when no
         // close intervened.
-        await PublishOrStopAsync(generation, backend, rpc, secrets.DaemonAddress, isResumed).ConfigureAwait(false);
+        await PublishOrStopAsync(generation, backend, rpc, _options.Offline ? string.Empty : secrets.DaemonAddress, isResumed).ConfigureAwait(false);
     }
 
     /// <summary>Performs the close that starts every open and returns the generation the open publishes under.</summary>
@@ -415,7 +425,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <summary>Gets the open wallet's client after confirming again that the listener on its port is the child. Every
     /// call that returns secrets or spends goes through it, so an impostor that takes the port after startup is never
     /// given a transaction and never gets to supply keys.</summary>
-    private MoneroRpcClient TrustedRpc
+    internal MoneroRpcClient TrustedRpc
     {
         get
         {
@@ -556,6 +566,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <see cref="RescanSpentAsync"/> may use.</summary>
     public bool NodeIsLocal => DaemonAddress.IsLoopback(_daemon);
 
+    /// <summary>Gets whether the open wallet's node is monerod on this computer, run by the user's own account, checked now.
+    /// Not just any listener of that account: the program on the port has to be monerod (SPEC-1.0.9 D7). Only such a node
+    /// may be asked about all key images at once.</summary>
+    internal bool NodeIsOwnMonerod => NodeIsLocal && MoneroDiagnostics.OwnLocalNodeProgram(_daemon) is not null;
+
     /// <summary>
     /// Checks again which outputs are spent. This sends every key image of the wallet to the node
     /// (wallet2::rescan_spent calls /is_key_image_spent), which would let the node recognize each later spend, so it is
@@ -566,8 +581,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Thrown when the node is not local or not run by the user's own account.</exception>
     public Task RescanSpentAsync(CancellationToken ct = default)
     {
-        // Not just any listener of the user's own account: the program on the port has to be monerod (SPEC-1.0.9 D7).
-        if (!NodeIsLocal || MoneroDiagnostics.OwnLocalNodeProgram(_daemon) is null)
+        if (!NodeIsOwnMonerod)
         {
             throw new InvalidOperationException(
                 "Re-checking spent outputs sends every key image of this wallet to the node, so it runs only with monerod on this computer, run by your own account.");
@@ -617,6 +631,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
     private async Task SwitchDaemonAsync(string daemonAddress, NodeTrust trust, CancellationToken ct)
     {
+        if (_options.Offline)
+        {
+            throw new InvalidOperationException("This wallet is open without a connection, so it uses no node. Choose a connection in Settings, then lock and unlock.");
+        }
+
         if (!DaemonAddress.IsValid(daemonAddress))
         {
             throw new ArgumentException("Daemon address must be a valid http(s) URL.", nameof(daemonAddress));
@@ -665,6 +684,29 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// broadcasting it (see the single-destination overload).</summary>
     public async Task<TransferResult> PrepareSendAsync(IReadOnlyList<(string address, decimal xmr)> destinations, uint account, uint priority, CancellationToken ct = default)
     {
+        TransferResult result = await BuildTransferAsync(destinations, account, priority, ct).ConfigureAwait(false);
+        // A reply without these ({} parses to empty strings) would otherwise be kept as a payment with no txid or proof.
+        if (string.IsNullOrWhiteSpace(result.TxMetadata) || string.IsNullOrWhiteSpace(result.TxHash) || string.IsNullOrWhiteSpace(result.TxKey))
+        {
+            throw new InvalidOperationException("The wallet backend returned an incomplete prepared send.");
+        }
+
+        return result;
+    }
+
+    /// <summary>Works like <see cref="PrepareSendAsync(IReadOnlyList{ValueTuple{string, decimal}}, uint, uint, CancellationToken)"/>
+    /// in a watch-only wallet, whose answer is an unsigned set for the wallet that holds the spend key. The txid and key it
+    /// names change when the set is signed, so neither is used.</summary>
+    internal async Task<TransferResult> PrepareUnsignedAsync(IReadOnlyList<(string address, decimal xmr)> destinations, uint account, uint priority, CancellationToken ct = default)
+    {
+        TransferResult result = await BuildTransferAsync(destinations, account, priority, ct).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(result.UnsignedTxSet)
+            ? throw new InvalidOperationException("The wallet backend returned no payment to sign.")
+            : result;
+    }
+
+    private async Task<TransferResult> BuildTransferAsync(IReadOnlyList<(string address, decimal xmr)> destinations, uint account, uint priority, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(destinations);
         if (destinations.Count is 0 or > MaxDestinations)
         {
@@ -679,14 +721,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             atomic.Add((destination, amount));
         }
 
-        TransferResult result = await TrustedRpc.PrepareTransferAsync(atomic, account, level, ct).ConfigureAwait(false);
-        // A reply without these ({} parses to empty strings) would otherwise be kept as a payment with no txid or proof.
-        if (string.IsNullOrWhiteSpace(result.TxMetadata) || string.IsNullOrWhiteSpace(result.TxHash) || string.IsNullOrWhiteSpace(result.TxKey))
-        {
-            throw new InvalidOperationException("The wallet backend returned an incomplete prepared send.");
-        }
-
-        return result;
+        return await TrustedRpc.PrepareTransferAsync(atomic, account, level, ct).ConfigureAwait(false);
     }
 
     /// <summary>The recipient limit. A Monero transaction has at most 16 outputs, and one of them is change.</summary>
@@ -1346,13 +1381,13 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <summary>
     /// Stores the open wallet, closes it in its backend and reads its files from the session folder, so a later backend
     /// can resume from them (<see cref="OpenAsync(WalletCredentials, WalletFiles?, CancellationToken)"/>). The service is
-    /// closed afterwards. Returns null when no wallet is open. A scan step in progress completes first, so callers bound
+    /// closed afterwards. Returns null when no wallet is open or it runs without a node. A scan step in progress completes first, so callers bound
     /// the wait through <paramref name="ct"/>. The caller disposes the files.
     /// </summary>
     public async Task<WalletFiles?> TakeFilesAsync(CancellationToken ct = default)
     {
         MoneroProcessManager? backend = _proc;
-        if (_rpc is null || backend?.SessionDirectory is not { } session || backend.HasProcessExited)
+        if (_options.Offline || _rpc is null || backend?.SessionDirectory is not { } session || backend.HasProcessExited)
         {
             return null;
         }
