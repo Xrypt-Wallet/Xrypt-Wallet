@@ -41,12 +41,55 @@ On Linux:
 ./publish-linux.sh          # writes release/linux-x64/Xrypt
 ```
 
+This builds a program that runs, but not the bytes of the released archive; for that, see
+[Reproducible Linux archive](#reproducible-linux-archive).
+
 On macOS, publish with `-r osx-x64` (Intel) or `-r osx-arm64` (Apple Silicon). A macOS program from an unidentified
 developer needs a right-click and Open the first time, or code signing and notarization for distribution.
 
 `SelfContained` and `PublishSingleFile` apply only when publishing (`_IsPublishing`), so a plain
 `dotnet publish -r <rid>` produces the single file while ordinary builds stay framework-dependent. Publishing writes
-no symbol files, and source paths in compiler output are mapped to `/src/`.
+no symbol files. Source paths in compiler output are mapped to `/src/`, except in a CI build of a git checkout, where
+the SDK maps them to `/_/`.
+
+## Reproducible Linux archive
+
+From 1.0.10 the release's `Xrypt-<tag>-linux-x64.tar.gz` is built by `tools/repro-linux.sh`, the script anyone can run.
+It takes the committed files of one commit (no `.git` folder, nothing an earlier build left), builds them inside
+Microsoft's .NET SDK image named by its digest, publishes with `publish-linux.sh` (locked restore, pinned runtime packs)
+and packs with `tools/pack-linux.sh`. Releases before 1.0.10 were built another way and cannot be rebuilt byte for byte.
+Windows and macOS builds are not claimed to be reproducible.
+
+**Check a published archive.** It needs git, Docker on an x64 Linux computer and access to nuget.org and
+mcr.microsoft.com. Verify the download first (README.md, Verify a download), then:
+
+```bash
+git clone https://github.com/Xrypt-Wallet/Xrypt-Wallet && cd Xrypt-Wallet
+git checkout <tag>
+bash tools/verify-reproducible.sh ~/Downloads/Xrypt-<tag>-linux-x64.tar.gz
+```
+
+It rebuilds the archive and says `identical` and the SHA-256, or names each file that differs. A match says that the
+published archive came from that commit with these inputs. It does not say that the SDK image, the NuGet packages or
+the source are honest.
+
+**What has been compared.** On one x64 computer, two builds of one commit gave byte-identical archives with the second
+build in another folder, on 2 processors instead of 28 and with the clock three days ahead. CI makes the same
+comparison on every push (job *Reproducible Linux archive*), and a release is not drafted unless it passed. Builds on
+other computers have not been compared until someone runs the check above.
+
+**What made earlier builds differ**, so that a change does not bring it back:
+
+- The archive recorded the time of each build for every file. The packing script writes the commit's time, a fixed
+  order, owner 0, fixed modes (they followed the umask before) and a gzip header without name or time.
+- A `.git` folder changed the program: the SDK then maps source paths to `/_/` instead of `/src/`, and the paths decide
+  names the compiler generates. The build takes the committed files without it.
+- A test build left an `Xrypt.Engine.dll` that the publish reused, with a reference to a symbol file that does not ship.
+  The Linux build starts from a clean tree, so its program holds the assembly the publish itself built.
+
+**Raising the SDK** also needs the new image: `docker pull mcr.microsoft.com/dotnet/sdk:<version>-noble`, read its digest
+with `docker images --digests mcr.microsoft.com/dotnet/sdk` and change `IMAGE=` in `tools/repro-linux.sh`. A unit test
+fails while the image's version differs from `global.json`.
 
 ## Signing
 
@@ -157,7 +200,8 @@ assembly takes its version and metadata from `Directory.Build.props`.
 ## Automated releases
 
 `.github/workflows/release.yml` runs the unit tests, then builds single-file self-contained executables for
-`win-x64`, `linux-x64` and `osx-arm64`, plus two Windows installers: `Xrypt-<tag>-win-x64-setup.exe` (Inno Setup,
+`win-x64`, `linux-x64` (inside the pinned SDK image, see [Reproducible Linux archive](#reproducible-linux-archive))
+and `osx-arm64`, plus two Windows installers: `Xrypt-<tag>-win-x64-setup.exe` (Inno Setup,
 from `installer/Xrypt.iss`) and `Xrypt-<tag>-win-x64.msi` (WiX Toolset 3, from `installer/Xrypt.wxs`).
 `<tag>` is the release tag, so the Windows archive of 1.0.0 is `Xrypt-v1.0.0-win-x64.zip`. Each installer is
 checked in the same job. A silent per-user install must put the exact published exe in place, and
@@ -177,9 +221,9 @@ Before building, the workflow stops if the version is not `vX.Y.Z`, optionally f
 not match `<ReleaseVersion>` in `Xrypt.App.csproj` (or `<Version>` when there is no `<ReleaseVersion>`), if
 `CHANGELOG.md` has no `## <version>` section, if a release already exists for it (draft or published), if a tag of
 that name already exists on another commit, or unless CI has finished and passed on the commit (the unit tests on
-Linux and Windows, the integration and headless end-to-end suites, the screen checks and the extension; the macOS jobs
-count when they ran). A CI run still going counts as not passed, so wait for it and run again. After
-building, it starts the Linux package once (`--remove-registrations` under a throwaway home), runs the Windows
+Linux and Windows, the integration and headless end-to-end suites, the screen checks, the extension and the two
+matching builds of the Linux archive; the macOS jobs count when they ran). A CI run still going counts as not passed,
+so wait for it and run again. After building, it starts the Linux package once (`--remove-registrations` under a throwaway home), runs the Windows
 end-to-end test (`e2e-windows.yml`) on the very `win-x64` zip it built, and drafts
 nothing if that test fails. The release notes are a warning header followed by that CHANGELOG section. A version with
 a hyphen (`-rc.1`, for example) is marked as a pre-release, so it never shows as the repository's latest release. The
@@ -207,11 +251,11 @@ not started before it ships.
 
 The SDK the release is built with is exactly the one `global.json` names. Every workflow reads it from there, no newer
 patch is taken, and Dependabot proposes the next one. Raising it is a reviewed change, because the runtime packs inside
-the exe come with it. Those packs (the .NET runtime and apphost for each platform) are not in any lock file, so
+the exe come with it, and the SDK image of the Linux build changes with it. Those packs (the .NET runtime and apphost for each platform) are not in any lock file, so
 `tools/runtime-packs.sh` holds them to the hashes in `tools/runtime-packs.sha512`. The SDK carries its own copy of the
 apphost pack for the system it runs on, and a publish for that system takes the host stub from it, so the check also
 downloads that pack and requires the SDK's `singlefilehost` and `apphost` to equal the pinned package's (it needs
-`unzip`). The pack's other files never reach a published program, and the macOS SDK's `libnethost.dylib` differs
+`unzip`, Python or Perl). The pack's other files never reach a published program, and the macOS SDK's `libnethost.dylib` differs
 from the NuGet copy, so they are not compared. After publishing, `tools/runtime-packs.sh locks` fails if the publish
 restore added any package to a lock file beyond the single-file analyzer tasks.
 It compares package names only, since the locked restore that runs first (`dotnet restore Xrypt.sln --locked-mode`)
