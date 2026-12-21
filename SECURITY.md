@@ -779,7 +779,8 @@ signal for the session the program runs in, or a screen saver on the session bus
 `org.gnome.ScreenSaver`) becoming active, which counts even when the screen saver only blanks the screen and does not lock
 it, because desktops lock in different ways and not every locker sends logind's signal. On macOS it is the
 `com.apple.screenIsLocked` notification. A sleeping laptop keeps its memory powered, and locking stops the backends and
-zeroes the vault's key first. A password still being checked on the lock screen at that moment opens nothing, and the
+zeroes the vault's key first. If neither notice arrives, the idle time still counts the sleep, and once
+it is over, input does not start it again. A password still being checked on the lock screen at that moment opens nothing, and the
 lock screen asks for it again.
 
 None of the three systems waits for work a handler leaves for later once the computer is told to sleep. On sleep (and

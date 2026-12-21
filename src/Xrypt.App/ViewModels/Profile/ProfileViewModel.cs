@@ -887,8 +887,9 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>The announcement last made, in seconds left; larger than any other until the countdown starts.</summary>
     private int _announcedAt = int.MaxValue;
 
-    /// <summary>Called by the window on any user input.</summary>
-    public void NotifyActivity() => _idle.Restart(Clock(), DateTime.UtcNow);
+    /// <summary>Called by the window on any user input. It postpones the idle lock, but not one that is already
+    /// due.</summary>
+    public void NotifyActivity() => _idle.Input(AppServices.Instance.AutoLockMinutes, Clock(), DateTime.UtcNow);
 
     /// <summary>Returns the time left before an idle lock after <paramref name="lockMinutes"/> minutes without
     /// input. A clock set back does not postpone it, and a sleep the monotonic clock missed (Linux, macOS) still

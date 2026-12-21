@@ -19,11 +19,22 @@ internal sealed class IdleWatch
 
     public IdleWatch(long now, DateTime nowUtc) => Restart(now, nowUtc);
 
-    /// <summary>Starts the idle time again, on input.</summary>
+    /// <summary>Starts the idle time again, whatever it had reached.</summary>
     public void Restart(long now, DateTime nowUtc)
     {
         _since = now;
         _sinceUtc = nowUtc;
+    }
+
+    /// <summary>Starts the idle time again on input, unless its <paramref name="minutes"/> are already over. The caller
+    /// looks only every few seconds, so without this the first move of the mouse after a sleep would erase the time
+    /// asleep before anyone saw that it was too long.</summary>
+    public void Input(int minutes, long now, DateTime nowUtc)
+    {
+        if (!IsDue(minutes, busy: false, now, nowUtc))
+        {
+            Restart(now, nowUtc);
+        }
     }
 
     /// <summary>Returns the time left before <paramref name="minutes"/> minutes without input are over, zero or less

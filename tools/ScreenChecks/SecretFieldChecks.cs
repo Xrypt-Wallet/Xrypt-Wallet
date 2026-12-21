@@ -740,6 +740,7 @@ internal static partial class Program
                 now += Minutes(4);
                 bool putOff = !shell.CloseIdleLockedSettings() && ReferenceEquals(shell.Current, opened);
                 now += Minutes(2);
+                shell.NotifyActivity(); // too late: the time is over, and the next look closes them
 
                 // A download of Tor or monero-wallet-rpc in progress keeps them open, however long it takes.
                 opened.TorSetup.Installing = true;

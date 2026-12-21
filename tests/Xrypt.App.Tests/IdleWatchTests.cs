@@ -63,11 +63,35 @@ public sealed class IdleWatchTests
     {
         IdleWatch idle = Watch();
         TimeSpan four = TimeSpan.FromMinutes(4);
-        idle.Restart(Mono(four), Noon + four);
+        idle.Input(5, Mono(four), Noon + four);
         TimeSpan eight = TimeSpan.FromMinutes(8);
         Assert.False(idle.IsDue(5, busy: false, Mono(eight), Noon + eight));
         TimeSpan nine = TimeSpan.FromMinutes(9);
         Assert.True(idle.IsDue(5, busy: false, Mono(nine), Noon + nine));
+    }
+
+    /// <summary>The first input after a sleep comes before the next look at the clock, and must not hide that the time was
+    /// over.</summary>
+    [Fact]
+    public void InputAfterTheTimeIsOverDoesNotPostponeTheLock()
+    {
+        IdleWatch idle = Watch();
+        long awake = Mono(TimeSpan.FromSeconds(2)); // the monotonic clock stood still during the sleep
+        idle.Input(5, awake, Noon.AddHours(1));
+        Assert.True(idle.IsDue(5, busy: false, awake, Noon.AddHours(1)));
+
+        idle = Watch();
+        idle.Input(5, Mono(FiveMinutes), Noon + FiveMinutes);
+        Assert.True(idle.IsDue(5, busy: false, Mono(FiveMinutes), Noon + FiveMinutes));
+    }
+
+    [Fact]
+    public void InputWhileTheLockIsOffCountsWhenItIsTurnedOn()
+    {
+        IdleWatch idle = Watch();
+        TimeSpan hour = TimeSpan.FromHours(1);
+        idle.Input(0, Mono(hour), Noon + hour);
+        Assert.False(idle.IsDue(5, busy: false, Mono(hour), Noon + hour));
     }
 
     [Fact]

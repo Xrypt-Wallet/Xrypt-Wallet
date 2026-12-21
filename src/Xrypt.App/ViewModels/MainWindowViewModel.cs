@@ -242,7 +242,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public void NotifyActivity()
     {
         _profile?.NotifyActivity();
-        _lockedSettingsIdle.Restart(Clock(), DateTime.UtcNow);
+        _lockedSettingsIdle.Input(AppServices.Instance.AutoLockMinutes, Clock(), DateTime.UtcNow);
     }
 
     // ------------------------------------------------------------------ Settings opened from the lock screen
@@ -286,7 +286,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             }
 
             ScrubUiSecretsForLock(closeLockedSettings: false);
-            NotifyActivity(); // cleared once, then again only after another idle period
+            _lockedSettingsIdle.Restart(Clock(), DateTime.UtcNow); // cleared once, then again only after another idle period
             return true;
         }
 
