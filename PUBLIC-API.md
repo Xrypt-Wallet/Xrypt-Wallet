@@ -143,7 +143,9 @@ are tried on every open, so the work is the same whichever slot matches. Dispose
 
 Argon2id key derivation with bounded parameters (`Argon2Parameters`, with `Default` and `Validate`, which refuses
 more than 1 GiB of memory or 8 GiB of memory times passes for one derivation) and AES-256-GCM (`Encrypt`,
-`TryDecrypt`), plus `DeriveKey` and `RandomBytes`. A `VaultImage` is stricter: an unlock can derive four keys (two
+`TryDecrypt`), plus `DeriveKey` and `RandomBytes`. `DeriveKey` zeroes the memory it worked in before it returns or
+throws. It throws `ArgumentException` for an empty password and `OutOfMemoryException` when the system refuses the
+memory or a thread. A `VaultImage` is stricter: an unlock can derive four keys (two
 slots, each tried with the password as typed and in its composed form), so it refuses parameters whose memory times
 passes, times four, exceeds 8 GiB, which is 2 GiB for one derivation.
 

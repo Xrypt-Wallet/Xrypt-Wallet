@@ -191,7 +191,7 @@ is on. The steps are in [the guide](#enhanced-security-1), and the limits in
 | Price rates | Optional, off by default. The balance in USD, CAD, EUR or GBP beside XMR, from a chosen service (CoinGecko, Coinpaprika or Kraken), asked through the Tor or SOCKS route about every 5 minutes while a wallet is open. |
 | Check for updates | A button in Settings, under About, that asks GitHub once which release of this repository is the latest and says whether yours is it. Nothing checks on its own, and nothing is downloaded. The answer is not signed: a hostile network can hide a newer version or name one that does not exist, but it can install nothing. |
 | Themes | Settings, Appearance offers the dark theme (the default), a light theme, a Monero theme in black and orange, Dreamland in twilight purple and blue, Regal in white and gold, Sinister in black and gold, or the system's choice of dark or light. It is the same for every password. |
-| No custom key derivation, signing or proofs | Monero key derivation, signing and proofs are done by the official `monero-wallet-rpc`. The only cryptographic primitive written for the program is a Keccak-256 used to check address checksums, tested against Monero's own test vectors. The vault uses .NET's `AesGcm` and the Argon2id of the NuGet package `Konscious.Security.Cryptography.Argon2` 1.3.1. |
+| No custom Monero key derivation, signing or proofs | Monero key derivation, signing and proofs are done by the official `monero-wallet-rpc`. The program carries two pieces of cryptographic code of its own. A Keccak-256 checks address checksums and is tested against Monero's own test vectors. An Argon2id, with the BLAKE2b it needs, derives the vault key. It is adapted from the open-source library `Konscious.Security.Cryptography.Argon2` 1.3.1, which earlier versions used as it is, so that its memory can be erased, and it is tested against the published vectors, answers from the reference implementation, and that library. The vault is encrypted with .NET's `AesGcm`. |
 
 ## Getting started
 
@@ -942,7 +942,6 @@ and, for privacy, not the view key either.
 
 - Reproducible Windows and macOS builds (the Linux archive can be rebuilt and compared)
 - A second reviewer for each release (each one has a recorded self-review, which is not an audit)
-- A native Argon2, so the password copy the current library keeps can be erased (it needs a verified native build for each system)
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
 - Enhanced Security on Linux and macOS
@@ -957,8 +956,8 @@ it. For anything security-sensitive, use the private reporting process in
 [CHANGELOG.md](CHANGELOG.md), and the library's public API in [PUBLIC-API.md](PUBLIC-API.md).
 
 Xrypt is licensed under the [BSD 3-Clause License](LICENSE), the license Monero's own wallets use, and is provided as
-is, without warranty. The libraries built into it, and the Monero code it adapts, keep their own licenses (see
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+is, without warranty. The libraries built into it, and the code it adapts from Monero and from an Argon2 library,
+keep their own licenses (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
 
 Xrypt is built on the official Monero tools (`monerod`, `monero-wallet-rpc`) and drives them instead of reimplementing
 Monero's cryptography. The interface is built with [Avalonia](https://avaloniaui.net/), and QR codes come from

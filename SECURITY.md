@@ -38,7 +38,7 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 | Coercion | A duress password opens a decoy that looks like a real profile. | Copies of the vault taken at different times, a wipe flag read offline, and observation beyond the file. |
 | The local wallet RPC | Loopback only, TLS under a certificate made for each session that the program pins, per-session credentials, and a port-ownership check before every call. | A program running as you, which can read the session's files while the backend starts. On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
 | Download certificates | No revocation check is made, online or offline, and no missing certificate is fetched, so the TLS handshake for a download never leaves the chosen route (Tor or the user's proxy). What gets installed is decided by signatures: Tor and monero-wallet-rpc are installed only when their checksum list verifies with the publisher key built into Xrypt and the download matches the signed checksum. *Check for updates* connects under the same rule and downloads nothing. | A revoked but unexpired certificate is accepted. Whoever holds it can see or block a download, but cannot change what is installed without the publisher's signing key. For *Check for updates*, they can hide a newer version or name one that does not exist. |
-| Memory | The vault key is sealed in RAM on Windows; on Linux and macOS the pool is locked in RAM but readable by a whole-process capture. Password fields avoid strings. | Seeds and keys of the open profile, the memory of monero-wallet-rpc, and the Argon2 library's own copy of a password, which the program cannot zero (not observed after collection). |
+| Memory | The vault key is sealed in RAM on Windows; on Linux and macOS the pool is locked in RAM but readable by a whole-process capture. Password fields avoid strings. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
 | Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
 | Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
@@ -469,8 +469,6 @@ after it starts keeps that access.
 
 ## Memory
 
-A native Argon2 implementation could give Xrypt more control over clearing password copies. That change would require verified native builds for each supported platform and is deferred beyond 1.0.9.
-
 The following describes what a capture of the program's memory (a dump, a hibernation file, a cold-boot
 image) can give. It was measured on Linux with the runtime's own dump of the program and a reader of each
 monero-wallet-rpc's memory, through unlock, lock, a wrong password and the duress profile, after forced
@@ -514,7 +512,11 @@ garbage collections.
   note), which is escaped in those buffers rather than in the runtime's pooled one, and the sync
   cache's fingerprint of each wallet, which is not built as one string. An answer from wallet-rpc is turned
   into text only for an error. Password bytes, and a slot's padded JSON, are pinned and zeroed as soon as
-  they are used. The captures showed no Argon2 password copy after collection. Xrypt cannot guarantee erasure of copies held by the library. A pinned buffer
+  they are used. Argon2id works in memory of the program's own that the runtime does not manage. All of it is
+  zeroed before it goes back to the system: the hash of the password it starts from, the 256 MiB of blocks,
+  and the last block, from which the key could be computed again. That also happens when a derivation fails part
+  of the way, because the system refuses memory or a thread. While a key is being derived, that memory can be
+  captured, and it is not locked in RAM. A pinned buffer
   that a future fault leaves undisposed is zeroed when the runtime collects it, rather than kept until its
   memory is reused.
 - **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
@@ -531,17 +533,14 @@ garbage collections.
   not clear them. That applies to a seed, a seed passphrase or a key typed or pasted while creating or adding
   a wallet (they become strings in the wallet anyway), to a password while it is shown, to the HTTP
   connection's own buffers to wallet-rpc (dropped, not zeroed, when the backend stops at lock), and to the
-  wallet-rpc login of the session, a string while it runs. The Argon2 library does not clear its working
-  memory either (256 MiB for each key it derives). The key it derived is in that memory, with the last blocks
-  it could be computed again from, and an ordinary collection, even a compacting one, leaves that memory as
-  it is. Left alone, that memory kept copies of the decoy's slot key after a vault was created, still present
-  on the unlock screen, and the key of every unlock for the whole session beside the sealed copy. For that
-  reason every key derivation (an unlock, a password check or change, a new vault) ends with the runtime
-  returning to the system all the memory it can (a full, compacting collection that releases what is free),
-  and so does every lock. The program's own buffers for keys and passwords live where they do not keep that
-  collection from compacting the memory around them. On Linux, a unit test reads its own process's memory
-  after a derivation and finds no copy of the key; no such test runs on Windows or macOS. Freed memory that lies
-  between memory still in use can stay.
+  wallet-rpc login of the session, a string while it runs. To shorten that time, every key derivation (an
+  unlock, a password check or change, a new vault) ends with the runtime returning to the system all the memory
+  it can (a full, compacting collection that releases what is free), and so does every lock. The program's own
+  buffers for keys and passwords live where they do not keep that collection from compacting the memory around
+  them. Freed memory that lies between memory still in use can stay. The key derivation itself does not depend
+  on this. On Linux, a unit test reads its own process's memory after a derivation without that collection and
+  finds no copy of the password, the key or the last block. No such test runs on Windows or macOS, where the
+  tests check that the working memory is zero when it is freed.
 - **What it does not stop.** Code running inside the program's process can unseal whatever the program can.
   Memory paged to disk (swap, the page file, hibernation) holds whatever was in it, apart from the pool when
   its pages are locked, and only full-disk encryption covers that.
