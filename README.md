@@ -769,6 +769,17 @@ what that file shows first ([SECURITY.md](SECURITY.md#remember-sync-progress)). 
 minute with the setting off, a line under the sync bar says so, and its × dismisses it for good. Switching the
 network on the create screen resets generated seeds and heights.
 
+**A later start for an old wallet.** Manage, Backup & keys, *Change* next to the restore height suggests the block just
+before your oldest unspent coin, with how many blocks each unlock then skips and how many payments leave History.
+Nothing changes until you confirm it. The balance stays the same, because every unspent coin the scan found is in a
+later block. There is no suggestion while the wallet is syncing, for about a day after a payment, for a gain of less than
+10,000 blocks (about two weeks), or for a watch-only wallet, which cannot tell what was spent.
+
+- A payment you sent after the new height with older coins shows its change as received.
+- *Scan from the first height again* brings the older payments back. If you restore the wallet from its written seed,
+  start from that first height, not from the raised one.
+- Xrypt 1.0.9 and earlier do not know the first height, and unlocking the vault there once forgets it. Note it first.
+
 <p align="center">
   <img src="docs/screenshots/wallet-sync-hint.png" width="60%" alt="The sync bar during a rescan, with the hint about Remember sync progress" />
 </p>
@@ -929,7 +940,6 @@ and, for privacy, not the view key either.
 
 ## Planned work
 
-- Faster unlocks for old wallets without Remember sync progress (moving the stored restore height past spent history)
 - Reproducible Windows and macOS builds (the Linux archive can be rebuilt and compared)
 - A second reviewer for each release (each one has a recorded self-review, which is not an audit)
 - A native Argon2, so the password copy the current library keeps can be erased (it needs a verified native build for each system)

@@ -1432,7 +1432,14 @@ labels would be spent together. The coins are read the same way for every wallet
 Lowering the restore height scans again from the seed. Raising it first says what it hides, and is capped at
 what Xrypt can confirm the chain has reached. The new height is sealed with a new password for the wallet's own
 files, so files kept from the old scan never resume it. A change is refused while a payment waits to be checked
-or while the wallet is starting.
+or while the wallet is starting, and a raise also while the coins of the wallet cannot be read.
+
+The suggested later height keeps every unspent coin the scan found, over all accounts, frozen and locked coins
+included, less 720 blocks for a reorganization. A node that reports a low tip only lowers the suggestion, and a high
+one is capped by the clock. What cannot be detected is a node that withheld an old payment, gave false block heights,
+or reported a coin as spent when it is not: a raise keeps such a coin hidden for longer. If you suspect that, press
+*Scan from the first height again* with another node. The first height is stored in every slot of the vault, so it
+marks neither a decoy nor a raised wallet.
 
 ## Remember sync progress
 
