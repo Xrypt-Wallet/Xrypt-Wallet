@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using Xrypt.Engine.Memory;
 using Xrypt.Engine.Vault;
@@ -47,6 +48,34 @@ public class KeyDerivationMemoryTests
         Assert.Empty(CopiesInMemory(needles.Password, needles.Mask));
         Assert.Empty(CopiesInMemory(needles.Key, needles.Mask));
         Assert.Empty(CopiesInMemory(needles.LastBlock, needles.Mask));
+    }
+
+    /// <summary>Words of the blocks can end up on the stack of a lane's thread, and the system hands that stack to the next
+    /// thread as it is. A scan from another process found one word for each lane before the lanes cleared their stacks.
+    /// Which word it is depends on the compiler, so this test has every lane leave a mark there instead.</summary>
+    [Fact]
+    public async Task LanesClearTheirStacks()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        byte[] mask = RandomNumberGenerator.GetBytes(sizeof(ulong)), marked = RandomNumberGenerator.GetBytes(sizeof(ulong));
+        await Task.Run(() =>
+        {
+            var hooks = new Argon2Kdf.Hooks { FillingSegment = (pass, slice, _) => { if ((pass, slice) == (1, 3)) { MarkStack(marked, mask); } } };
+            Argon2Kdf.DeriveKey(new byte[NeedleBytes], new byte[VaultCipher.SaltSizeBytes], 1_024, 2, 4, new byte[NeedleBytes], default, default, hooks);
+        });
+        Assert.Empty(CopiesInMemory(marked, mask));
+    }
+
+    /// <summary>Fills 4 KiB of the stack with the unmasked mark and leaves it there.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void MarkStack(byte[] marked, byte[] mask)
+    {
+        Span<ulong> stack = stackalloc ulong[512];
+        stack.Fill(BitConverter.ToUInt64(marked) ^ BitConverter.ToUInt64(mask));
     }
 
     /// <summary>The scan finds a copy when there is one, or the test above would prove nothing.</summary>

@@ -381,7 +381,8 @@ public unsafe class Argon2KdfTests
         {
             using var cancel = new CancellationTokenSource();
             var watch = new Watch { FillingSegment = (p, s, l) => { if ((p, s, l) == (pass, slice, round % 4)) { cancel.Cancel(); } } };
-            Assert.ThrowsAny<OperationCanceledException>(() => DeriveWatched(watch, cancel: cancel.Token));
+            var stopped = Assert.ThrowsAny<OperationCanceledException>(() => DeriveWatched(watch, cancel: cancel.Token));
+            Assert.Equal(cancel.Token, stopped.CancellationToken); // the caller's own, not the one that stops the lanes
             Assert.True(watch.WasUsed);
             watch.AssertCleared();
         }
