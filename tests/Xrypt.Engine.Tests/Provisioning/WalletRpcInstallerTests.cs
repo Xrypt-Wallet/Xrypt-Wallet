@@ -20,7 +20,7 @@ public sealed partial class WalletRpcInstallerTests : IDisposable
     private const string Version = "0.18.9.9";
     private static readonly byte[] RpcBytes = Encoding.ASCII.GetBytes("#!/bin/sh\necho 'Monero wallet-rpc test build'\n");
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "xrt-installer-test-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = StagingFolder.NewPath("xrt-installer-test-");
     private readonly TestPgp _signer = new();
 
     public void Dispose()

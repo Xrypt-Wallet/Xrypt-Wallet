@@ -11,7 +11,7 @@ namespace Xrypt.Engine.Tests;
 /// where other accounts cannot swap them, and for installed copies, which must hold exactly what was verified.</summary>
 public sealed class ReleaseVerifierTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("xrttrust_").FullName;
+    private readonly string _dir = StagingFolder.Create("xrttrust_");
 
     public void Dispose()
     {

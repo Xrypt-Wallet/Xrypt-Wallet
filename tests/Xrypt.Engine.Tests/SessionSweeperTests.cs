@@ -10,7 +10,7 @@ namespace Xrypt.Engine.Tests;
 /// links or lookalike folders, and that shredding never follows a link out of its folder.</summary>
 public class SessionSweeperTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("xrthygiene_").FullName;
+    private readonly string _dir = StagingFolder.Create("xrthygiene_");
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 

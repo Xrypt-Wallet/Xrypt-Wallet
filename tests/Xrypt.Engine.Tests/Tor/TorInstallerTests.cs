@@ -25,7 +25,7 @@ public sealed partial class TorInstallerTests : IDisposable
 
     private static readonly byte[] TorBytes = Encoding.ASCII.GetBytes("#!/bin/sh\necho 'Tor version 9.9.9.99.'\n");
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "xrt-tor-installer-test-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = StagingFolder.NewPath("xrt-tor-installer-test-");
     private readonly TestPgp _signer = new();
 
     public void Dispose()

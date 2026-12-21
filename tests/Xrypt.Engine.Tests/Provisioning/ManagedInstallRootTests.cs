@@ -13,7 +13,7 @@ namespace Xrypt.Engine.Tests.Provisioning;
 [Collection(PinPolicyCollection.Name)]
 public sealed class ManagedInstallRootTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("xrtroots_").FullName;
+    private readonly string _dir = StagingFolder.Create("xrtroots_");
 
     public void Dispose()
     {
