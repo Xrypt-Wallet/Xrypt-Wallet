@@ -7,42 +7,106 @@ using Xunit;
 namespace Xrypt.Engine.Tests;
 
 /// <summary>
-/// Checks that a derived slot key leaves no copy in process memory outside the managed heap. The Argon2 library
-/// keeps the derived key in working memory it never clears, and a compacting collection does not overwrite freed
-/// memory, so each derivation has to end by returning that memory to the system. The test runs on Linux only,
-/// where it reads its own memory through /proc/self/mem.
+/// Checks that a key derivation leaves neither the password, nor the key, nor the last block the key is hashed from in the
+/// memory of the process. The derivation is called without the collection that <see cref="VaultCipher.DeriveKey"/> ends
+/// with, so it is the clearing that is tested and not the return of memory to the system. The memory test runs on Linux
+/// only, where it reads its own memory through /proc/self/mem.
 /// </summary>
 public class KeyDerivationMemoryTests
 {
-    [Fact]
-    public async Task DerivedKeyLeavesNoCopyInFreedMemory()
+    private const int NeedleBytes = 32;
+
+    /// <summary>What to look for, masked, so that the test itself never holds a clear copy.</summary>
+    private sealed class Needles
+    {
+        public byte[] Mask { get; } = RandomNumberGenerator.GetBytes(NeedleBytes);
+
+        public byte[] Password { get; } = RandomNumberGenerator.GetBytes(NeedleBytes); // a random masked password is a random password
+
+        public byte[] Key { get; } = new byte[NeedleBytes];
+
+        public byte[] LastBlock { get; } = new byte[NeedleBytes];
+    }
+
+    /// <summary>The system takes back a large allocation when it is freed, cleared or not. A small one stays in the process
+    /// for the next use, so that is where a derivation that did not clear its memory shows.</summary>
+    [Theory]
+    [InlineData(64, 1)]
+    [InlineData(64, 4)]
+    [InlineData(262_144, 4)]
+    public async Task DerivationLeavesNoCopyInMemory(int memoryKib, int lanes)
     {
         if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
-        byte[] mask = RandomNumberGenerator.GetBytes(VaultCipher.KeySizeBytes);
-        byte[] masked = await Task.Run(() => DeriveMasked(mask)); // a pool thread, as in the app
-        Assert.Empty(CopiesInMemory(masked, mask));
+        var needles = new Needles();
+        await Task.Run(() => Derive(needles, memoryKib, lanes)); // a pool thread, as in the app
+        Assert.Contains(needles.LastBlock, b => b != 0);
+        Assert.Empty(CopiesInMemory(needles.Password, needles.Mask));
+        Assert.Empty(CopiesInMemory(needles.Key, needles.Mask));
+        Assert.Empty(CopiesInMemory(needles.LastBlock, needles.Mask));
     }
 
-    /// <summary>Derives a key with the app's settings and returns it masked only, so the test never holds a clear
-    /// copy. Disposing the derived buffer zeroes it.</summary>
-    private static byte[] DeriveMasked(byte[] mask)
+    /// <summary>The scan finds a copy when there is one, or the test above would prove nothing.</summary>
+    [Fact]
+    public void ScanFindsACopyThatIsThere()
     {
-        using PinnedSecret password = PinnedSecret.FromPassword(Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToCharArray());
-        byte[] masked = new byte[mask.Length];
-        using PinnedSecret key = VaultCipher.DeriveKey(password, VaultCipher.RandomBytes(VaultCipher.SaltSizeBytes), VaultCipher.Argon2Parameters.Default);
-        for (int i = 0; i < masked.Length; i++)
+        if (!OperatingSystem.IsLinux())
         {
-            masked[i] = (byte)(key.Span[i] ^ mask[i]);
+            return;
         }
 
-        return masked;
+        var needles = new Needles();
+        using var copy = new PinnedSecret(NeedleBytes);
+        Unmask(needles.Password, needles.Mask, copy.Span);
+        Assert.NotEmpty(CopiesInMemory(needles.Password, needles.Mask));
     }
 
-    /// <summary>Lists the places in this process's readable, non-file mappings that hold the unmasked key.</summary>
+    /// <summary>A derivation still ends with a full collection, for text typed before it (see
+    /// <see cref="VaultCipher.DeriveKey"/>). Nothing in a derivation would cause one otherwise.</summary>
+    [Fact]
+    public void DerivationEndsWithAFullCollection()
+    {
+        using PinnedSecret password = PinnedSecret.FromPassword("throwaway".ToCharArray());
+        int before = GC.CollectionCount(GC.MaxGeneration);
+        using PinnedSecret key = VaultCipher.DeriveKey(password, new byte[VaultCipher.SaltSizeBytes], new(19_456, 2, 1));
+        Assert.True(GC.CollectionCount(GC.MaxGeneration) > before);
+    }
+
+    private static void Unmask(byte[] masked, byte[] mask, Span<byte> clear)
+    {
+        for (int i = 0; i < masked.Length; i++)
+        {
+            clear[i] = (byte)(masked[i] ^ mask[i]);
+        }
+    }
+
+    /// <summary>Derives a key and keeps it, and the block it was hashed from, masked only.</summary>
+    private static unsafe void Derive(Needles needles, int memoryKib, int lanes)
+    {
+        using var password = new PinnedSecret(NeedleBytes);
+        Unmask(needles.Password, needles.Mask, password.Span);
+        using var key = new PinnedSecret(NeedleBytes);
+        var hooks = new Argon2Kdf.Hooks
+        {
+            // The blocks end the memory, lane after lane. The last block of the first lane is the one the key comes from.
+            Clearing = (address, bytes) => Mask(new ReadOnlySpan<byte>((byte*)address + bytes - (memoryKib * 1024L) + ((memoryKib / lanes * 1024L) - 1024), NeedleBytes), needles.Mask, needles.LastBlock),
+        };
+        Argon2Kdf.DeriveKey(password.Span, new byte[VaultCipher.SaltSizeBytes], memoryKib, 4, lanes, key.Span, default, default, hooks);
+        Mask(key.Span, needles.Mask, needles.Key);
+    }
+
+    private static void Mask(ReadOnlySpan<byte> clear, byte[] mask, byte[] masked)
+    {
+        for (int i = 0; i < masked.Length; i++)
+        {
+            masked[i] = (byte)(clear[i] ^ mask[i]);
+        }
+    }
+
+    /// <summary>Lists the places in this process's readable, non-file mappings that hold the unmasked bytes.</summary>
     private static List<string> CopiesInMemory(byte[] masked, byte[] mask)
     {
         var copies = new List<string>();

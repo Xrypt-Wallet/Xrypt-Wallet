@@ -12,6 +12,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- The key derivation tests look at its memory. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Test sources live outside the project dir; default globbing must not double-include. -->
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
