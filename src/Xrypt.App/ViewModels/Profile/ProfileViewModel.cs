@@ -129,10 +129,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     private bool _disposed;
     private bool _lockRequested;
     private bool _switching;
-    // The last input on both clocks; the idle lock uses whichever reports the longer time (see
-    // SteadyClock.ElapsedSince).
-    private long _lastActivity = SteadyClock.Now();
-    private DateTime _lastActivityUtc = DateTime.UtcNow;
+    private readonly IdleWatch _idle = new(SteadyClock.Now(), DateTime.UtcNow);
 
     /// <summary>Gets or sets the monotonic time the idle lock is measured with (<see cref="SteadyClock"/>); a check can
     /// supply its own.</summary>
@@ -891,17 +888,12 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     private int _announcedAt = int.MaxValue;
 
     /// <summary>Called by the window on any user input.</summary>
-    public void NotifyActivity()
-    {
-        _lastActivity = Clock();
-        _lastActivityUtc = DateTime.UtcNow;
-    }
+    public void NotifyActivity() => _idle.Restart(Clock(), DateTime.UtcNow);
 
     /// <summary>Returns the time left before an idle lock after <paramref name="lockMinutes"/> minutes without
     /// input. A clock set back does not postpone it, and a sleep the monotonic clock missed (Linux, macOS) still
     /// counts.</summary>
-    internal TimeSpan LockRemaining(int lockMinutes) =>
-        TimeSpan.FromMinutes(lockMinutes) - SteadyClock.ElapsedSince(_lastActivity, _lastActivityUtc, Clock(), DateTime.UtcNow);
+    internal TimeSpan LockRemaining(int lockMinutes) => _idle.Remaining(lockMinutes, Clock(), DateTime.UtcNow);
 
     /// <summary>Handles the Keep it unlocked button on the countdown strip.</summary>
     [RelayCommand]
@@ -922,8 +914,9 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
                 int lockMinutes = AppServices.Instance.AutoLockMinutes;
                 if (lockMinutes > 0)
                 {
-                    TimeSpan remaining = LockRemaining(lockMinutes);
-                    if (remaining <= TimeSpan.Zero)
+                    long now = Clock();
+                    DateTime nowUtc = DateTime.UtcNow;
+                    if (_idle.IsDue(lockMinutes, busy: false, now, nowUtc))
                     {
                         Log.Info("Idle lock: locking now.");
                         LockImminent = false;
@@ -934,10 +927,10 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
                         return;
                     }
 
-                    LockImminent = remaining <= TimeSpan.FromSeconds(30);
+                    LockImminent = _idle.IsCountingDown(lockMinutes, now, nowUtc);
                     if (LockImminent)
                     {
-                        int seconds = Math.Max(1, (int)remaining.TotalSeconds);
+                        int seconds = Math.Max(1, (int)_idle.Remaining(lockMinutes, now, nowUtc).TotalSeconds);
                         LockCountdownText = $"Locking in {seconds} s";
                         foreach (int at in AnnouncedSeconds)
                         {

@@ -242,8 +242,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     public void NotifyActivity()
     {
         _profile?.NotifyActivity();
-        _lockedSettingsActivity = Clock();
-        _lockedSettingsActivityUtc = DateTime.UtcNow;
+        _lockedSettingsIdle.Restart(Clock(), DateTime.UtcNow);
     }
 
     // ------------------------------------------------------------------ Settings opened from the lock screen
@@ -252,8 +251,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// own.</summary>
     internal Func<long> Clock { get; set; } = SteadyClock.Now;
 
-    private long _lockedSettingsActivity = SteadyClock.Now();
-    private DateTime _lockedSettingsActivityUtc = DateTime.UtcNow;
+    private readonly IdleWatch _lockedSettingsIdle = new(SteadyClock.Now(), DateTime.UtcNow);
     private DispatcherTimer? _lockedSettingsTimer;
 
     /// <summary>Watches the Settings gate, or the Settings it opened, while no wallet is open, the same way a
@@ -261,8 +259,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// wallet.</summary>
     private void WatchLockedSettings()
     {
-        _lockedSettingsActivity = Clock();
-        _lockedSettingsActivityUtc = DateTime.UtcNow;
+        _lockedSettingsIdle.Restart(Clock(), DateTime.UtcNow);
         if (_lockedSettingsTimer is null && Dispatcher.UIThread.CheckAccess())
         {
             _lockedSettingsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -283,9 +280,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         // as a lock would (the screen stays, empty). A vault being created finishes first.
         if (Current is CreateWalletViewModel create && _profile is null)
         {
-            int idleMinutes = AppServices.Instance.AutoLockMinutes;
-            if (idleMinutes <= 0 || create.Busy
-                || SteadyClock.ElapsedSince(_lockedSettingsActivity, _lockedSettingsActivityUtc, Clock(), DateTime.UtcNow) < TimeSpan.FromMinutes(idleMinutes))
+            if (!_lockedSettingsIdle.IsDue(AppServices.Instance.AutoLockMinutes, create.Busy, Clock(), DateTime.UtcNow))
             {
                 return false;
             }
@@ -302,13 +297,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return false;
         }
 
-        int minutes = AppServices.Instance.AutoLockMinutes;
         // A change being written, or a Tor or monero-wallet-rpc download, finishes first, because closing would
         // drop the edits and leave the install running for a screen that no longer exists.
-        if (minutes <= 0
-            || Current is SettingsViewModel { Busy: true } or SettingsViewModel { TorSetup.Installing: true } or SettingsViewModel { Setup.Installing: true }
-                or SettingsGateViewModel { Busy: true }
-            || SteadyClock.ElapsedSince(_lockedSettingsActivity, _lockedSettingsActivityUtc, Clock(), DateTime.UtcNow) < TimeSpan.FromMinutes(minutes))
+        bool busy = Current is SettingsViewModel { Busy: true } or SettingsViewModel { TorSetup.Installing: true }
+            or SettingsViewModel { Setup.Installing: true } or SettingsGateViewModel { Busy: true };
+        if (!_lockedSettingsIdle.IsDue(AppServices.Instance.AutoLockMinutes, busy, Clock(), DateTime.UtcNow))
         {
             return false;
         }
