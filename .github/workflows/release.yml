@@ -176,7 +176,8 @@ jobs:
                 --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
               for job in "Build + unit tests (ubuntu-24.04)" "Build + unit tests (windows-2025)" \
                          "Integration + end-to-end vs real monero-wallet-rpc (private regtest chain)" \
-                         "Browser link extension (unit tests + build)" "UI smoke test + screenshots"; do
+                         "Browser link extension (unit tests + build)" "UI smoke test + screenshots" \
+                         "Reproducible Linux archive (two builds compared)"; do
                 if ! awk -F'\t' -v j="$job" '$1 == j && $2 == "completed" && $3 == "success" { ok = 1 } END { exit !ok }' <<<"$runs"; then
                   echo "::error::CI has not passed '$job' on ${GITHUB_SHA::7} (still running, failed or not run). Wait for CI to pass, then run again."; exit 1
                 fi
@@ -261,20 +262,32 @@ jobs:
       - name: Package graph matches the committed lock files
         run: dotnet restore Xrypt.sln --locked-mode
       - name: Publish (single file, self-contained)
+        if: matrix.rid != 'linux-x64'
         run: dotnet publish src/Xrypt.App/Xrypt.App.csproj -c Release -r ${{ matrix.rid }} -o out
       - name: The runtime packs inside it are the pinned ones
+        if: matrix.rid != 'linux-x64'
         shell: bash
         run: |
           bash tools/runtime-packs.sh check # hashes in tools/runtime-packs.sha512, since the lock files cannot describe these packs
           bash tools/runtime-packs.sh locks # the publish restore added nothing beyond the single-file analyzer tasks
+      # The Linux archive is built from the committed files alone in an SDK image named by digest, by the script anyone can
+      # run to rebuild it (RELEASE.md, Reproducible Linux archive). That script publishes with publish-linux.sh, which holds
+      # the publish to the lock files and the pinned runtime packs inside the image, and packs with tools/pack-linux.sh.
+      - name: Linux archive (locked restore, publish, pack and lock checks and packing, in the pinned SDK image)
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: bash tools/repro-linux.sh --output "dist/Xrypt-${TAG:-dev-${GITHUB_SHA::7}}-linux-x64.tar.gz"
       - name: The Linux package starts (it removes browser registrations under a throwaway home, and opens no window)
         if: matrix.rid == 'linux-x64'
         shell: bash
         run: |
           home=$(mktemp -d)
-          HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" out/Xrypt --remove-registrations
-          rm -rf "$home"
+          package=$(mktemp -d)
+          tar -C "$package" -xzf dist/*-linux-x64.tar.gz
+          HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" "$package/Xrypt" --remove-registrations
+          rm -rf "$home" "$package"
       - name: Package
+        if: matrix.rid != 'linux-x64'
         shell: bash
         run: |
           mkdir dist
@@ -285,12 +298,10 @@ jobs:
           cp "${docs[@]}" out/
           if [ "${{ matrix.rid }}" = "win-x64" ]; then
             (cd out && 7z a "../dist/${name}.zip" "${{ matrix.exe }}" "${docs[@]}")
-          elif [ "${{ matrix.rid }}" = "linux-x64" ]; then
-            # Owner 0 and no runner names. Extracted as root (sudo, into /opt), the files then belong to root and
-            # not to whichever local account happens to have the runner's numeric id.
-            tar -C out --owner=0 --group=0 --numeric-owner --sort=name -czf "dist/${name}.tar.gz" "${{ matrix.exe }}" "${docs[@]}"
           else
-            # The same with bsdtar on macOS, without ._ metadata files.
+            # Owner 0 and no runner names, as tools/pack-linux.sh does for Linux, with bsdtar and without ._ metadata
+            # files. Extracted as root, the files then belong to root and not to whichever local account happens to have
+            # the runner's numeric id.
             COPYFILE_DISABLE=1 tar -C out --uid 0 --gid 0 --uname root --gname wheel -czf "dist/${name}.tar.gz" "${{ matrix.exe }}" "${docs[@]}"
           fi
       - name: Installer (Windows; unsigned, like the zip)

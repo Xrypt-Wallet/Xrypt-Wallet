@@ -190,6 +190,19 @@ jobs:
         if: always()
         run: cat "$RUNNER_TEMP/mining.log" 2>/dev/null || echo "no mining log"
 
+  # The release builds its Linux archive with tools/repro-linux.sh. This builds it twice, the second time in another
+  # folder, on fewer processors and with the clock moved forward, and fails when any byte differs. The release gate
+  # requires this job (release.yml).
+  reproducible-linux:
+    name: Reproducible Linux archive (two builds compared)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the archive as the release does
+        run: bash tools/repro-linux.sh --output first.tar.gz
+      - name: Build it again in another folder, on two processors, dated three days later, and compare
+        run: bash tools/verify-reproducible.sh first.tar.gz --build-dir /elsewhere/deeper/xrypt-checkout --cpus 2 --fake-date +3d
+
   extension:
     name: Browser link extension (unit tests + build)
     runs-on: ubuntu-24.04
