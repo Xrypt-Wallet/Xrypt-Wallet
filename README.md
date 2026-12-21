@@ -653,7 +653,8 @@ every day. Files carry the payment between them, on a USB stick for example. Use
 
 1. On the offline computer, choose *No connection* in Settings, Network & privacy, and save. Copy `monero-wallet-rpc` to
    it by hand and choose it in Settings, Backend. Create or restore the wallet there. *No connection* stops
-   Xrypt only, so unplug the computer or turn its network off as well.
+   Xrypt only, so unplug the computer or turn its network off as well. Xrypt 1.0.9 and earlier do not know this
+   choice and would connect.
 2. On the online computer, add the same wallet as watch-only with its address and private view key. Set *Scan from* to a
    block before the first payment to this wallet. A wallet created without a connection does not know the current height.
 

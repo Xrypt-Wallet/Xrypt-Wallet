@@ -58,7 +58,9 @@ public sealed class OfflineSigningChainTests(ITestOutputHelper output)
         UnsignedPayment unsigned = await watcher.PrepareAsync([(alice, 1m), (bob, 2m)], 0, 1);
         Assert.Equal(3_000_000_000_000ul, unsigned.Amount);
 
-        // A new session of the signing wallet needs this one file only, because it carries the coins.
+        // A new session of the signing wallet needs this one file only, because it carries the coins. It has more than one
+        // address, as a wallet has once it was used, so the open creates them before it lets the backend scan.
+        full.SubaddressCounts[0] = 3;
         string signedFile;
         PaymentReview review;
         await using (MoneroWalletService offline = OfflineService())

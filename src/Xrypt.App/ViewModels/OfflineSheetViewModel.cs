@@ -74,6 +74,7 @@ public sealed partial class OfflineSheetViewModel : ObservableObject
     public string Heading => Step switch
     {
         OfflineStep.Save => "Payment to sign",
+        OfflineStep.Sign when Refused => "Payment not signed",
         OfflineStep.Sign => "You are signing",
         _ => "You are sending",
     };

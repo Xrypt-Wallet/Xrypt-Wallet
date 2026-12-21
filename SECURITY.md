@@ -1468,7 +1468,8 @@ choose which coins are spent, refuse to send, or keep a signed payment and send 
 again, Xrypt warns when recipients and amounts repeat, but only until the lock: nothing about signed payments is stored.
 
 **What the online computer learns.** It holds the private view key, so it sees every payment received. With key images it
-also sees what is spent, now and for every coin in the file. It never receives the spend key.
+also sees what is spent, now and for every coin in the file. A signed payment also
+carries its transaction key, so the watch-only wallet can prove that payment. It never receives the spend key.
 
 **What the node learns.** Importing key images sends all of them to the node in one request. A node could then tell that
 they belong to one wallet and recognize each later spend. The import therefore runs only with `monerod` on this computer

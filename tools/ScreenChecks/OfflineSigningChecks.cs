@@ -197,6 +197,7 @@ internal static partial class Program
                     string all = string.Join('\n', Texts(window));
                     if (!all.Contains(foreign, StringComparison.Ordinal) || !all.Contains("Change to an address that is not yours", StringComparison.Ordinal)
                         || TextOf(window, "OfflineReview.Unlock") != "Block 3,000,000" || TextOf(window, "OfflineReview.Refusal") != "The change is not yours."
+                        || TextOf(window, "OfflineReview.Heading") != "Payment not signed"
                         || Find<Button>(window, "OfflineReview.Confirm").IsEnabled || Visible(window, "OfflineReview.Password"))
                     {
                         failed.Add("a refused payment is not shown in full, or can be signed");
