@@ -104,6 +104,102 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
         Assert.Equal("replaced", await Handoff(app)); // and says why, so the user restarts Xrypt
     }
 
+    // ------------------------------------------------------------------ the same under Enhanced Security
+
+    [LinuxFact]
+    public async Task UnderEnhancedSecurityBothEndsStillAcceptTheProgramsOwnFileAndNoOther()
+    {
+        string app = Install("app");
+        string copy = Install("copy");
+        await ServeClosed(app);
+        Assert.Equal("answered", await Handoff(app));
+        Assert.Equal("answered", await Intrude(app));
+        Assert.Equal("closed", await Intrude(copy));
+        Assert.Equal("refused", await Handoff(copy));
+
+        Process old = Start(app, "intrude", _data);
+        Assert.Equal("started", await Word(old));
+        Replace(app);
+        await old.StandardInput.WriteLineAsync("go");
+        Assert.Equal("closed", await Word(old));
+        Assert.Equal("replaced", await Handoff(app));
+    }
+
+    /// <summary>Why there is a relay: a closed program that answers itself is refused by its own second launch.</summary>
+    [LinuxUserFact]
+    public async Task AClosedProgramThatAnswersItselfIsNotRecognized()
+    {
+        string app = Install("app");
+        Assert.Equal("ready", await Word(Start(app, "closed", _data)));
+        Assert.Equal("refused", await Handoff(app));
+    }
+
+    [LinuxUserFact]
+    public async Task UnderEnhancedSecurityOtherProgramsOfTheUserCannotReadTheProgram()
+    {
+        string app = Install("app");
+        Process open = Start(app, "serve", _data);
+        Assert.Equal("ready", await Word(open));
+        Assert.True(CanOpenMemory(open.Id)); // this test started it, which the kernel lets read it under any ptrace_scope
+        Assert.True(CanListDescriptors(open.Id));
+        open.StandardInput.Close();
+        await open.WaitForExitAsync();
+
+        (Process closed, _) = await ServeClosed(app);
+        Assert.False(CanOpenMemory(closed.Id));
+        Assert.False(CanListDescriptors(closed.Id));
+    }
+
+    [LinuxFact]
+    public async Task TheRelayServesOnlyAParentThatRunsFromItsOwnFile()
+    {
+        string app = Install("app");
+        Process relay = Start(app, "relay", _data, "9"); // started by this test, another program
+        await relay.WaitForExitAsync();
+        Assert.Equal(3, relay.ExitCode);
+    }
+
+    /// <summary>A pipe between the two could be opened again by any program of the user, past the check of the callers.</summary>
+    [LinuxFact]
+    public async Task TheRelayTalksToTheProgramOverASocketThatNobodyElseCanOpen()
+    {
+        string app = Install("app");
+        (_, int relay) = await ServeClosed(app);
+        string number = File.ReadAllText($"/proc/{relay}/cmdline").TrimEnd('\0').Split('\0')[^1];
+        string channel = $"/proc/{relay}/fd/{number}";
+        Assert.StartsWith("socket:", File.ResolveLinkTarget(channel, returnFinalTarget: false)!.Name);
+        Assert.ThrowsAny<IOException>(() => File.Open(channel, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose());
+    }
+
+    [LinuxFact]
+    public async Task TheRelayEndsWithTheProgramAndTheProgramNoticesWhenItEnds()
+    {
+        string app = Install("app");
+        (Process first, int relay) = await ServeClosed(app);
+        first.Kill();
+        Assert.True(await Wait.UntilAsync(() => !Directory.Exists($"/proc/{relay}")), "the relay outlived the program");
+
+        (Process second, relay) = await ServeClosed(app);
+        Assert.Equal("answered", await Handoff(app)); // over the socket the killed relay left behind
+        using (Process running = Process.GetProcessById(relay))
+        {
+            running.Kill();
+        }
+
+        Assert.Equal("stopped", await Word(second));
+    }
+
+    [LinuxFact]
+    public async Task TheProgramStartsItselfAgainWithoutTheDiagnosticsPort()
+    {
+        string temp = Directory.CreateDirectory(Path.Combine(_dir, "t")).FullName; // where the runtime puts its sockets
+        Process process = Start(Install("app"), start => (start.Environment["TMPDIR"], start.Environment["XRYPT_STUB"]) = (temp, "k\u00e9pt"),
+            "reexec", "a b", "", "\u00e9");
+        Assert.Equal($"first {process.Id}", await Word(process));
+        Assert.Equal($"second {process.Id} a b||\u00e9 k\u00e9pt", await Word(process)); // same process, arguments and environment
+        Assert.Empty(Directory.GetFiles(temp)); // neither a new port nor what the first start left
+    }
+
     // ------------------------------------------------------------------ the program that started the native host
 
     [LinuxFact]
@@ -170,7 +266,9 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
         File.Move(next, program, overwrite: true);
     }
 
-    private Process Start(string program, params string[] args)
+    private Process Start(string program, params string[] args) => Start(program, _ => { }, args);
+
+    private Process Start(string program, Action<ProcessStartInfo> change, params string[] args)
     {
         var start = new ProcessStartInfo(program)
         {
@@ -188,6 +286,7 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
         start.Environment["DOTNET_ROOT"] = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
         start.Environment.Remove("DOTNET_ROOT_X64");
         start.Environment.Remove("DOTNET_ROOT_ARM64");
+        change(start);
         Process process = Process.Start(start)!;
         _started.Add(process);
         return process;
@@ -202,6 +301,31 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
     }
 
     private async Task Serve(string program) => Assert.Equal("ready", await Word(Start(program, "serve", _data)));
+
+    /// <summary>Starts the program as it runs under Enhanced Security. Returns it and the process id of its relay.</summary>
+    private async Task<(Process Program, int Relay)> ServeClosed(string program)
+    {
+        Process process = Start(program, "serve-closed", _data);
+        Assert.Equal("ready", await Word(process));
+        return (process, int.Parse(await Word(process), System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static bool CanOpenMemory(int pid) => Can(() => File.OpenRead($"/proc/{pid}/mem").Dispose());
+
+    private static bool CanListDescriptors(int pid) => Can(() => Directory.GetFileSystemEntries($"/proc/{pid}/fd"));
+
+    private static bool Can(Action read)
+    {
+        try
+        {
+            read();
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
 
     private Task<string> Handoff(string program) => Word(Start(program, "handoff", _data));
 

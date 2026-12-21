@@ -7,6 +7,14 @@ using Xrypt.Engine.Memory;
 // One end of the Browser link channel as a process of its own, started by LinuxBrowserLinkProcessTests. It answers with
 // one word on standard output, which the test reads.
 //   serve <data folder>    the running app: the app's own server with its own peer check, until standard input ends
+//   serve-closed <data folder>
+//                          the running app under Enhanced Security: closed to other programs, with the app's own relay
+//                          holding the channel. It prints the relay's process id after "ready", and "stopped" when the
+//                          relay ends
+//   relay <data folder> <socket>
+//                          that relay
+//   closed <data folder>   the running app closed the same way, but answering itself, as it must not
+//   reexec                 the app's start with Enhanced Security: starts itself again without the diagnostics port
 //   handoff <data folder>  a second launch: the app's client, which checks the server before it sends
 //   intrude <data folder>  any program of the user: connects without checking anything, after a line on standard input
 //   parent                 the native host's check of the program that started it
@@ -17,6 +25,27 @@ if (args is ["parent"])
 {
     Console.WriteLine($"chrome={BrowserParent.IsVerified(CompanionCaller.Chrome)} firefox={BrowserParent.IsVerified(CompanionCaller.Firefox)} "
                       + $"replaced={BrowserParent.ParentWasReplaced(CompanionCaller.Firefox)}");
+    return 0;
+}
+
+if (args is ["relay", var relayData, var socket] && OperatingSystem.IsLinux())
+{
+    return await CompanionRelay.RunAsync(CompanionEndpoint.ForDataDirectory(relayData), Environment.ProcessPath, socket);
+}
+
+if (args is ["reexec", ..])
+{
+    int before = Environment.ProcessId;
+    if (!ProcessHardening.DiagnosticsPortClosed)
+    {
+        Console.WriteLine($"first {before}");
+        ProcessHardening.CloseDiagnosticsPort();
+        Console.WriteLine("not started again");
+        return 1;
+    }
+
+    Console.WriteLine($"second {before} {string.Join('|', args[1..])} {Environment.GetEnvironmentVariable("XRYPT_STUB")}");
+    Console.ReadLine();
     return 0;
 }
 
@@ -43,6 +72,31 @@ switch (mode)
         }
 
         return 0;
+
+    case "serve-closed":
+        await using (CompanionRelay? relay = await CompanionRelay.StartAsync(Environment.ProcessPath!, ["relay", data], TimeSpan.FromSeconds(30)))
+        {
+            ProcessHardening.Enable();
+            if (relay is null || !ProcessHardening.SelfProtected)
+            {
+                Console.WriteLine("failed");
+                return 1;
+            }
+
+            relay.Stopped += () => Console.WriteLine("stopped");
+            relay.Serve(asked => Task.FromResult(CompanionProtocol.Ok(asked.Id)));
+            Console.WriteLine("ready");
+            Console.WriteLine(relay.ProcessId);
+            while (Console.ReadLine() is not null)
+            {
+            }
+        }
+
+        return 0;
+
+    case "closed":
+        ProcessHardening.Enable();
+        goto case "serve";
 
     case "handoff":
         try

@@ -152,6 +152,27 @@ public sealed class CompanionEndpoint
         replaced = program is null && CompanionClient.SamePath(replacedProgram, expected);
         return CompanionClient.SamePath(program, expected);
     }
+
+    /// <summary>
+    /// Returns whether the process that started this one runs from the program file <paramref name="expectedProgram"/>
+    /// (Linux). The relay that holds the channel for a program closed to other programs asks this before it serves. Anything
+    /// that cannot be read counts as no, a parent that has ended included.
+    /// </summary>
+    [SupportedOSPlatform("linux")]
+    public static bool ParentRunsProgram(string? expectedProgram)
+    {
+        try
+        {
+            int? parent = BrowserParent.ParentFromStat(File.ReadAllText("/proc/self/stat"));
+            return parent is { } pid
+                   && CompanionClient.SamePath(UnixPeer.Resolve(UnixPeer.LinuxProgramOf(pid)), UnixPeer.Resolve(expectedProgram))
+                   && BrowserParent.ParentFromStat(File.ReadAllText("/proc/self/stat")) == pid; // not a reused id
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>The program on the other end of the Browser link channel runs a file that an update replaced since it

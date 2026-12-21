@@ -65,6 +65,25 @@ internal sealed class LinuxFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A Linux test about what one program of a user may do to another. Root may do everything, so as root it would
+/// prove nothing and is skipped. Where <c>XRYPT_REQUIRE_NORMAL_USER</c> is 1, running as root is a failure
+/// instead.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class LinuxUserFactAttribute : FactAttribute
+{
+    public LinuxUserFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "Runs on Linux only (it starts processes and reads them through /proc).";
+        }
+        else if (Environment.IsPrivilegedProcess && Environment.GetEnvironmentVariable("XRYPT_REQUIRE_NORMAL_USER") != "1")
+        {
+            Skip = "Runs as a normal user only: root reads every process, so nothing would be tested.";
+        }
+    }
+}
+
 /// <summary>Small waiting helpers for tests that watch something asynchronous. A test that talks to a real bus uses
 /// <see cref="UntilAsync"/>: blocking the test thread starves the bus library, whose read loop continues on the context of
 /// the test.</summary>
