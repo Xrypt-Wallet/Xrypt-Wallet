@@ -10,7 +10,8 @@ using FlaUI.UIA3;
 namespace Xrypt.Ui;
 
 /// <summary>
-/// Runs <see cref="WalletScenario"/> against the real published Xrypt.exe, closes it as a person does and checks what it
+/// Runs <see cref="WalletScenario"/> against the real published Xrypt.exe, checks while it runs that the port of its
+/// monero-wallet-rpc speaks TLS only (<see cref="BackendLinkCheck"/>), closes it as a person does and checks what it
 /// left behind: no monero-wallet-rpc still running, no wallet session folder in %TEMP%, nothing written beside the exe.
 /// The exit code is 0 when all of it passed. The arguments are the path to Xrypt.exe (with monero-wallet-rpc.exe beside
 /// it) and the screenshot folder.
@@ -88,7 +89,17 @@ internal static partial class Program
                 connectBrowsers: () => ConnectBrowsersAsync(driver, exe));
             try
             {
-                await scenario.RunAsync();
+                using var scenarioOver = new CancellationTokenSource();
+                Task<List<string>> backendLink = BackendLinkCheck.WatchAsync(log, scenarioOver.Token);
+                try
+                {
+                    await scenario.RunAsync();
+                }
+                finally
+                {
+                    await scenarioOver.CancelAsync();
+                    problems.AddRange(await backendLink);
+                }
 
                 // Now on the unlock screen, the arc-blue unlock button is captured as a screen capture sees it, since
                 // Enhanced Security has to make it disappear later, and then the connections made in Settings follow.
