@@ -105,7 +105,7 @@ address.
 | Address poisoning and lookalikes | Send and the confirmation call out an address that begins and ends with the same four characters as a contact's, one of the wallet's own, or one paid before, without being it. |
 | Screen capture, Recall, screen sharing | With [Enhanced Security](#enhanced-security) on, the window is left out of screenshots, recordings, Windows Recall and screen sharing. |
 | Hidden-VNC remote control | With Enhanced Security on, only input that Windows reports as coming from a device acts in Xrypt's window. Injected keys and clicks and faked window messages are dropped (Windows' own file dialogs are separate windows and take them), and Xrypt refuses to start on a hidden desktop. In every mode, no key press sends a payment, because *Send now* takes a click. |
-| Programs that read the window or its memory | With Enhanced Security on, the window answers no UI Automation requests, and other programs of your account cannot open Xrypt or its monero-wallet-rpc to read their memory. |
+| Programs that read the window or its memory | With Enhanced Security on, the window answers no UI Automation requests (Windows), and other programs of your account cannot open Xrypt or its monero-wallet-rpc to read their memory (Windows and Linux). |
 | A fake or tampered monero-wallet-rpc or tor | *Download & install* checks the release's signature against a key pinned in the program (binaryFate's for Monero, the Tor Browser Developers' for Tor) and the download against its signed SHA-256, or installs nothing. A validly signed list older than one this computer verified before is refused as a possible replay. Before every start, an installed copy must still match the hashes recorded at install. The backend is only ever started from a full path. |
 | An impostor on the wallet's port | monero-wallet-rpc listens on 127.0.0.1 only, on a random port, over TLS under a certificate made for that session, which is the only one the program accepts, and behind per-session credentials that never appear on a command line. Every call first checks that the port is still held by the process the program started, so no seed goes anywhere else. Web pages (cross-site requests, DNS rebinding) are refused. |
 | A tampered browser connection | At every start an integrity check confirms that each browser connection still leads to this Xrypt, byte for byte, and warns when one does not. Payments that come from the browser are confirmed in the program, never in the browser. |
@@ -745,6 +745,11 @@ password (with a wallet open, that wallet's). To turn it off without a working k
 start it with `--no-enhanced-security`. Restart Xrypt after turning it on, so its menus and lists are covered too.
 What it can and cannot do is in [SECURITY.md](SECURITY.md#enhanced-security).
 
+On Linux the setting protects memory only: from the next start, other programs of your account cannot read the
+memory of Xrypt or its wallet backend. It does not cover the screen or the keyboard, and Xrypt then shows its own
+window for choosing files instead of the desktop's
+([SECURITY.md](SECURITY.md#enhanced-security-on-linux)).
+
 ## Screens
 
 Every screen below is rendered from the program's real views by `tools/ScreenChecks` (headless, with demo data on
@@ -778,7 +783,7 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/settings-browser-link.png" alt="Browser link settings" /><br/>Connecting Chrome or Firefox, and monero: links. | <img src="docs/screenshots/wallet-send-browser-request.png" alt="A payment request from the browser" /><br/>A payment request from the browser, with its origin. |
 | <img src="docs/screenshots/extension-popup.png" alt="The extension popup" width="300" /><br/>The extension popup, which holds nothing. | <img src="docs/screenshots/wallet-send-confirm-request.png" alt="Confirming a browser request" /><br/>A browser request, sent only after Send now. |
 | <img src="docs/screenshots/wallet-request-held.png" alt="A held request" /><br/>A request held behind Open it while the form is in use. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="The integrity check warning" /><br/>The integrity check reporting a changed browser connection. |
-| <img src="docs/screenshots/settings-enhanced-security.png" alt="Enhanced Security" /><br/>Enhanced Security, off by default, Windows only. | <img src="docs/screenshots/wallet-enhanced-security-light.png" alt="Enhanced Security on in the light theme" /><br/>The green border of Enhanced Security, light theme. |
+| <img src="docs/screenshots/settings-enhanced-security.png" alt="Enhanced Security" /><br/>Enhanced Security on Windows, off by default. | <img src="docs/screenshots/wallet-enhanced-security-light.png" alt="Enhanced Security on in the light theme" /><br/>The green border of Enhanced Security, light theme. |
 | <img src="docs/screenshots/history-export.png" alt="Export CSV" /><br/>Export CSV: which rows, and whether notes and transaction IDs go in. | <img src="docs/screenshots/add-wallet-encrypted-backup.png" alt="Restoring from an encrypted backup" /><br/>Add a wallet from an encrypted seed backup. |
 | <img src="docs/screenshots/settings-update.png" alt="Check for updates" /><br/>Check for updates, only when pressed: a newer release and its page. | <img src="docs/screenshots/wallet-node-pill.png" alt="Node connection details" /><br/>How the node connection is protected, beside the route. |
 | <img src="docs/screenshots/settings-price-rates.png" alt="Price rates" /><br/>Price rates, off by default, with what each service learns. | <img src="docs/screenshots/settings-appearance.png" alt="Appearance" /><br/>Dark, Light, Monero, Dreamland, Regal, Sinister, or the system's choice. |
@@ -986,7 +991,7 @@ and, for privacy, not the view key either.
 - Reproducible Windows and macOS builds (the Linux archive can be rebuilt and compared)
 - A second reviewer for each release (each one has a recorded self-review, which is not an audit)
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
-- Enhanced Security on Linux and macOS
+- Enhanced Security on macOS
 - The Browser link on the Chrome Web Store, signed and updated by the store
 - An independent, professional security audit
 

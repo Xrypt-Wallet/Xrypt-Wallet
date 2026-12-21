@@ -323,6 +323,10 @@ unusual input device), it turns itself off again. It is kept on only once the cl
 input later, close Xrypt and start it once with `Xrypt.exe --no-enhanced-security`. See
 [SECURITY.md](../SECURITY.md#enhanced-security).
 
+On Linux the setting protects memory only: other programs of your account cannot read that of Xrypt or its wallet
+backend. The Browser link works as before, through a second Xrypt process (`Xrypt --browser-link-relay`) that you may
+see in a list of processes. If it ends, Xrypt says so, and the Browser link is off until you restart Xrypt.
+
 ## Development
 
 - `node --test extension/test/*.test.mjs` runs the extension's unit tests with Node's own runner and no dependencies.

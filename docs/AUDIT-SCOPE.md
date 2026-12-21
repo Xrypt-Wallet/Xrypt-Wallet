@@ -28,7 +28,7 @@ Sizes are rough line counts of source, tests not included.
 | Browser link: native messaging host, local channel, parent check, requests and consent, the extension | `src/Xrypt.Engine/Browser`, `src/Xrypt.App/Browser`, `extension/src` | 3,400 and 1,100 | Browser link |
 | Files: permissions, replacing and overwriting, synced-folder detection | `src/Xrypt.Engine/Files` | 2,500 | Files on disk |
 | Addresses, amounts, payment links and review text; the address checksum (Base58 and Keccak-256 are implemented here) | `src/Xrypt.Engine/Money` | 1,900 | Swapped and lookalike addresses |
-| The program's screens: send confirmation, locking, clipboard, Enhanced Security (Windows) | `src/Xrypt.App` | 38,000 | Locking, Enhanced Security |
+| The program's screens: send confirmation, locking, clipboard, Enhanced Security (Windows, Linux) | `src/Xrypt.App` | 38,000 | Locking, Enhanced Security |
 | Price rates and update check | `src/Xrypt.Engine/Pricing`, `src/Xrypt.Engine/Updates` | 900 | Price rates, Check for updates |
 | Build and release chain | `.github/workflows/`, `tools/`, `release-key/`, [RELEASE.md](../RELEASE.md) | scripts | Where a release comes from |
 

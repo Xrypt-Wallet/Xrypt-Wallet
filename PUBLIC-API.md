@@ -276,13 +276,17 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
   cannot be protected again zeroes it and ends the seal. An `OpenVault` keeps its slot key this way, one seal per
   session.
 - `CrashDumps.Suppress()` (Linux and macOS) sets the core-file limit of this process to zero, hard limit included, so
-  the programs it starts inherit it. The process stays dumpable, since the desktop portal refuses a non-dumpable
+  the programs it starts inherit it. It leaves the process dumpable, since the desktop portal refuses a non-dumpable
   caller's file dialogs. It returns false when the call was refused, and does nothing on Windows.
-- `ProcessHardening` (Windows): `Enable()` gives this process, and every child passed to `Track(process)` (before or
-  after), an access list that lets other programs of the user only query, wait for and end it, with no opening for
+- `ProcessHardening` (Windows and Linux). On Linux `Enable()` marks this process non-dumpable, so only root can read or
+  trace it, and every monero-wallet-rpc started from then on runs closed the same way; `Track` does nothing.
+  `CloseDiagnosticsPort()` starts the program again in the same process with `DOTNET_EnableDiagnostics=0` and returns
+  only when that is set already or was refused (`DiagnosticsPortClosed` tells which). `SelfTraced` is true when a
+  debugger was attached when the process was closed. On Windows `Enable()` gives this process, and every child passed
+  to `Track(process)` (before or after), an access list that lets other programs of the user only query, wait for and end it, with no opening for
   memory access or remote threads and no changing the list back. Threads keep their default access, and window hooks
-  still work. `Enabled`, `SelfProtected` (whether Windows applied it to this process), `ChildRefused` and the
-  `ChildProtectionRefused` event (raised once, on the starting thread, the first time Windows refuses it for a child),
+  still work. `Enabled`, `SelfProtected` (whether the system applied it to this process), `ChildRefused` and the
+  `ChildProtectionRefused` event (raised once, on the starting thread, the first time a child could not be protected),
   and `IsSupported`.
 - `InputTrust` (Windows): `IsAction(message)`, `IsTrusted(message, sentByAnotherThread, origin)`,
   `IsFromDevice(sentByAnotherThread, origin)` and `IsText`, which decide the key, button, wheel, pointer and text
@@ -662,6 +666,7 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
   logons. `PeerRunsProgram(pipe, expectedProgram)` (Linux and macOS) is true when the process at the other end of a
   connected socket runs as this user from that program file, read from the kernel (`SO_PEERCRED` and
   `/proc/<pid>/exe`, or `LOCAL_PEERPID` and `proc_pidpath`); what cannot be read counts as another program.
+  `ParentRunsProgram(expectedProgram)` (Linux) asks the same about the process that started this one.
   `PeerRunsProgram(pipe, expectedProgram, out replaced)` also says whether the peer runs that program from a file an
   update replaced since it started (`<path> (deleted)` on Linux), which still counts as another program.
   `CompanionClient.SendAsync(endpoint, request, connectTimeout, replyTimeout)` returns the reply, or null when

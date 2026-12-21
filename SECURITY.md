@@ -42,7 +42,7 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 | Memory | The vault key is sealed in RAM on Windows; on Linux and macOS the pool is locked in RAM but readable by a whole-process capture. Password fields avoid strings. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
 | Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
-| Malware | Clipboard and lookalike checks, and Enhanced Security on Windows. | A program running as you or as an administrator. |
+| Malware | Clipboard and lookalike checks, and Enhanced Security on Windows and, for memory alone, Linux. | A program running as you or as an administrator. |
 
 **Where Xrypt comes from.** The only official source is https://github.com/Xrypt-Wallet/Xrypt-Wallet (releases at
 `/releases`, and the Browser link in its `extension/` folder). The program shows that address in
@@ -468,6 +468,13 @@ Enhanced Security on, the child process is protected before anything else is don
 protect a process from its very first instruction here, and a program that opens it in the few milliseconds
 after it starts keeps that access.
 
+With Enhanced Security on, on Linux, the backend is closed to every program of your account, this one included, so
+the port check above cannot list its sockets. The session certificate proves the backend instead. Its key is never
+written to a file: it goes through a pipe to the backend alone, after Xrypt has seen that the backend is closed and
+that nobody traces it, so nothing else can complete a handshake on the port. The backend also answers only a client
+with a certificate that Xrypt makes for the session and keeps in memory, so a program that read the login from the
+session folder in time cannot use it.
+
 ## Memory
 
 The following describes what a capture of the program's memory (a dump, a hibernation file, a cold-boot
@@ -527,7 +534,7 @@ garbage collections.
   wallet-rpc, so they exist as text while shown and until memory is reused after they are hidden.
   Wallet info is behind the same password check and has the same rows for a decoy as for a real wallet.
   monero-wallet-rpc, a separate process, holds the open wallet's seed and private keys in its own memory for
-  as long as the wallet is open, and nothing in the program can protect that. A capture of the unlocked
+  as long as the wallet is open, and the program cannot wipe or seal that. A capture of the unlocked
   program, or of wallet-rpc, gives the open profile's wallets.
 - **Left in freed memory.** Text typed into an ordinary field exists as strings (the field's text, a new one
   per keystroke) that .NET cannot wipe. They stay in freed memory until it is reused, and a collection does
@@ -548,8 +555,9 @@ garbage collections.
 - **Crash dumps.** On Linux and macOS the program sets its core-file limit to zero as it starts, the hard limit
   included, so nothing can raise it again, and monero-wallet-rpc and tor inherit that limit. systemd-coredump
   honors the limit, but a crash handler that ignores it can still receive the memory of the program and of the
-  backends. The program does not mark itself non-dumpable on Linux: that leaves its files under `/proc` to root,
-  and the desktop portal that GNOME and KDE use for file dialogs then refuses every dialog the program opens. If a
+  backends. The program does not mark itself non-dumpable on Linux unless Enhanced Security is on: that leaves its
+  files under `/proc` to root, and the desktop portal that GNOME and KDE use for file dialogs then refuses every
+  dialog the program opens (see [Enhanced Security on Linux](#enhanced-security-on-linux)). If a
   crash still ends the program, it ends the backends first. On Windows nothing turns Windows Error Reporting
   off for the program: a crash queues a report with a small dump (thread stacks and memory near them), and where
   an administrator has turned on full local dumps (`LocalDumps`), a crash with a wallet open writes the whole of its
@@ -562,7 +570,7 @@ garbage collections.
   each other's memory: there too a program running as you can get a full dump of Xrypt, seeds included, through
   the port. `DOTNET_EnableDiagnostics=0` closes the port, but it cannot be set from inside the program (it has to
   be in the environment before the runtime starts). You can set it yourself, for your account, before starting
-  Xrypt. The program does not set it.
+  Xrypt. The program sets it only with Enhanced Security on, on Linux, where it starts itself again with it.
 
 Locking is the defense for what the program holds. It stops the backends (their memory goes with them),
 zeroes the vault key's pool, the password fields and the editing buffer, releases what memory it can, and
@@ -1694,6 +1702,14 @@ starts (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`), which then passes as Xrypt. On W
 only your local logons and the running program serves every caller it admits, while the native host and a second
 launch send only to a listener that runs from their own file, as before.
 
+With Enhanced Security on, on Linux, the running program is closed, and nobody but root can read which program file
+it runs from. A second process of the same program file then holds the channel, started before the program closes
+itself. It makes the same checks and the native host and a second launch check it as above. It passes requests on to
+the program over a socket pair that no other process can open, and holds no wallet and no vault. It serves only a
+parent that runs from its own file. A program that can read it (your account's programs, where
+`kernel.yama.ptrace_scope` is 0) sees payment requests and the replies described below, and can send requests of its
+own, which is what such a program can do to all of Xrypt without Enhanced Security.
+
 ### What the browser gets
 
 The native host passes back only the fields each kind of reply has, after checking them. Replies carry the state
@@ -1830,7 +1846,8 @@ what the popup lists against the page.
 
 ## Enhanced Security
 
-Settings, *Enhanced Security* (Windows, off by default). While it is on, the following applies.
+Settings, *Enhanced Security* (Windows and Linux, off by default). On Linux it protects memory only, see
+[Enhanced Security on Linux](#enhanced-security-on-linux). While it is on, on Windows, the following applies.
 
 - **Screen capture.** The window is left out of screenshots, screen recordings, Windows Recall, and the screen
   sharing and remote-viewing tools that capture the screen (`SetWindowDisplayAffinity` with
@@ -1901,6 +1918,45 @@ system folder alone; the libraries it ships with (the window toolkit and the fon
 default Windows search order, which starts with the program folder, so install Xrypt only in a folder no other
 account can write. Enhanced Security takes away the easy ways common malware watches and drives a wallet. It
 cannot make an infected computer safe.
+
+### Enhanced Security on Linux
+
+Without it, a program running as you can read the memory of Xrypt and of monero-wallet-rpc, seeds included. Where
+`kernel.yama.ptrace_scope` is 0 it does so directly (`/proc/<pid>/mem`, `ptrace`, `process_vm_readv`). Where it is 1,
+the default of Ubuntu and others, only a program that started Xrypt can, but any program running as you still gets a
+full dump of Xrypt, or its own library loaded into it, through the .NET diagnostics port. With it on:
+
+- **Xrypt** starts itself again with the diagnostics port closed (`DOTNET_EnableDiagnostics=0`, which also turns the
+  profiler variables off), and then marks itself non-dumpable (`PR_SET_DUMPABLE`) before anything secret is in memory.
+  The kernel then refuses all of the above to every program but root, the one that started Xrypt included.
+- **monero-wallet-rpc** runs from a copy in the session folder that may be run and not read (mode `0100`). The kernel
+  starts such a program non-dumpable, so it is closed from its first instruction. The copy is deleted once it runs.
+- **File dialogs** are drawn by Xrypt itself. The desktop portal refuses a program whose `/proc` files it cannot read,
+  and the GTK dialog would load the modules named in your GTK settings into Xrypt, which any program running as you
+  can write.
+- **The Browser link** and `monero:` links go through a second Xrypt process (see
+  [Browser link](#browser-link)).
+
+It takes effect at the next start, after Settings are saved. If a part does not work, Xrypt says so in a notice at
+start, or when a wallet backend starts, and goes on without that part. For example, a backend that is a script, or one
+whose session folder is on a file system mounted `noexec`, cannot be closed, nor can one started by root. Started with
+`--no-enhanced-security`, Xrypt turns the setting off. It does not stop:
+
+- root, or a program that can become root;
+- a program that changed something before Xrypt started: its files, its settings, or the environment and the
+  configuration files from which the system's libraries load code (`LD_PRELOAD`, for example);
+- a program that got into Xrypt in the moment between its start and its closing itself, for example as a debugger or by
+  opening its memory. It keeps that access. Where `ptrace_scope` is 1, only a program that started Xrypt can do that.
+  Xrypt reports a debugger that is still attached, and cannot see the rest. The backend has no such moment;
+- anything about the screen and the keyboard. On X11 any program can read the window, record keys and send keys and
+  clicks. In a Wayland session Xrypt runs as an X11 program through XWayland, so other X11 programs can still do so.
+  Programs can also read its text through the accessibility service. Settings says which kind of session it is;
+- reading what tor holds. The built-in tor is not closed. It has no wallet secret.
+
+This was measured on one Linux kernel (6.18, in WSL2) as an ordinary user, with `ptrace_scope` 0 and 1, and with
+xdg-desktop-portal 1.18.4 run on its own. It has not been tried on a full GNOME or KDE desktop.
+
+macOS has no such setting.
 
 ## Before you trust it with real funds
 
