@@ -1184,9 +1184,8 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>Reduces what a lock leaves in memory that the runtime freed but did not clear (strings of what
-    /// was typed or shown, the working memory of key derivation, from whose last blocks the derived key could be
-    /// recomputed). One full collection returns as much memory as possible to the system. Memory still in use is
-    /// untouched, and freed memory next to it may remain.</summary>
+    /// was typed or shown). One full collection returns as much memory as possible to the system. Memory still in use
+    /// is untouched, and freed memory next to it may remain.</summary>
     internal static void ReleaseFreedMemory() =>
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 }

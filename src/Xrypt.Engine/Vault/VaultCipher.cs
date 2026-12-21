@@ -1,6 +1,4 @@
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
-using Konscious.Security.Cryptography;
 using Xrypt.Engine.Memory;
 
 namespace Xrypt.Engine.Vault;
@@ -73,7 +71,7 @@ public static class VaultCipher
         }
         finally
         {
-            ReleaseArgon2Memory();
+            ReleaseFreedMemory();
         }
     }
 
@@ -139,48 +137,32 @@ public static class VaultCipher
         return b;
     }
 
-    // Kept in its own frame and never inlined, so that nothing the library allocated is still reachable once it
-    // returns and the collection that follows runs.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static PinnedSecret DeriveWithArgon2(PinnedSecret password, ReadOnlySpan<byte> salt, Argon2Parameters p)
     {
-        // The library takes a byte[] and keeps an internal copy that cannot be zeroed, but this copy can be. It
-        // is pinned because the derivation allocates hundreds of MiB, and a collection during it would otherwise
-        // move the array and leave the password in memory that nothing clears.
-        byte[] passwordCopy = GC.AllocateUninitializedArray<byte>(password.Length, pinned: true);
-        password.Span.CopyTo(passwordCopy);
-        byte[] saltCopy = salt.ToArray();
-        byte[]? raw = null;
+        if (password.Length == 0)
+        {
+            throw new ArgumentException("A key is not derived from an empty password.", nameof(password));
+        }
+
+        var key = new PinnedSecret(KeySizeBytes);
         try
         {
-            using var argon2 = new Argon2id(passwordCopy)
-            {
-                Salt = saltCopy,
-                DegreeOfParallelism = p.Parallelism,
-                MemorySize = p.MemoryKib,
-                Iterations = p.Iterations,
-            };
-
-            raw = argon2.GetBytes(KeySizeBytes);
-            return new PinnedSecret(raw);
+            Argon2Kdf.DeriveKey(password.Span, salt, p.MemoryKib, p.Iterations, p.Parallelism, key.Span);
+            return key;
         }
-        finally
+        catch
         {
-            CryptographicOperations.ZeroMemory(passwordCopy);
-            if (raw is not null)
-            {
-                CryptographicOperations.ZeroMemory(raw);
-            }
+            key.Dispose();
+            throw;
         }
     }
 
     /// <summary>
-    /// Returns the library's working memory to the system. Argon2 leaves its 256 MiB of blocks uncleared, the
-    /// derived key among them next to the blocks it could be recomputed from, and freed managed memory keeps its
-    /// contents even after a compacting collection. Without this step a slot key would remain readable after a
-    /// vault is created, and the key derived at unlock would sit in the clear for the whole session next to its
-    /// sealed copy. Each derivation therefore ends with a full, aggressive collection.
+    /// Returns to the system the memory the runtime freed but did not clear. Argon2 needs none of this, since
+    /// <see cref="Argon2Kdf"/> zeroes its own memory. It is for what was there before it: a seed or a passphrase typed into an
+    /// ordinary field leaves one string for each key pressed, and without this step they stay readable after a vault
+    /// is created or unlocked. Each derivation therefore ends with a full, aggressive collection, as each lock does.
     /// </summary>
-    private static void ReleaseArgon2Memory() =>
+    private static void ReleaseFreedMemory() =>
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 }

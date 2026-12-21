@@ -261,6 +261,13 @@ public unsafe class Argon2KdfTests
         Assert.Equal("D8D3E370006C169ED79C6A18E898781E571B9F9D581B4FBFDCFD8C66C993F48B", new string(password.Span));
     }
 
+    /// <summary>The package is for these tests. The program itself neither ships nor calls it.</summary>
+    [Fact]
+    public void TheEngineDoesNotUseThePackage()
+    {
+        Assert.DoesNotContain(typeof(VaultCipher).Assembly.GetReferencedAssemblies(), a => a.Name!.StartsWith("Konscious", StringComparison.Ordinal));
+    }
+
     // What is left behind.
 
     /// <summary>Watches one derivation: whether the memory held anything before it was cleared, whether all of it was zero when

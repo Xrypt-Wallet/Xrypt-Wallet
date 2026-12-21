@@ -1,12 +1,13 @@
 # Third-party notices
 
-Xrypt is licensed under the [BSD 3-Clause License](LICENSE). The program adapts code from Monero and is built from the libraries listed below, each under its own license, and this file reproduces their notices as those licenses require. The release archives and installers carry this file next to the executable.
+Xrypt is licensed under the [BSD 3-Clause License](LICENSE). The program adapts code from Monero and from Konscious.Security.Cryptography, and is built from the libraries listed below, each under its own license, and this file reproduces their notices as those licenses require. The release archives and installers carry this file next to the executable.
 
 ## Scope
 
 | Included | Notes |
 |---|---|
 | Code adapted from Monero | See [Monero](#monero). |
+| Code adapted from Konscious.Security.Cryptography | See [Argon2id and BLAKE2b](#argon2id-and-blake2b). |
 | The .NET runtime | The releases are self-contained, so the runtime is part of the executable. |
 | The NuGet packages listed below | A build for one platform contains only that platform's native libraries (Windows, Linux or macOS). |
 
@@ -18,6 +19,7 @@ The list follows the package lock files of the shipped projects (`src/Xrypt.App`
 
 - [Scope](#scope)
 - [Monero](#monero)
+- [Argon2id and BLAKE2b](#argon2id-and-blake2b)
 - [The .NET runtime](#the-net-runtime)
 - [NuGet packages](#nuget-packages)
 - [Inter font](#inter-font)
@@ -64,6 +66,34 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~~~
 
 The executable also embeds two public keys, which are used only to verify downloads. One is binaryFate's signing key, exported unchanged from `utils/gpg_keys/binaryfate.asc` in the Monero repository and covered by the license above. The other is the Tor Browser Developers' signing key, as published by Tor Project.
+
+## Argon2id and BLAKE2b
+
+`src/Xrypt.Engine/Vault/Argon2Kdf.cs` and `src/Xrypt.Engine/Vault/Blake2b.cs` are adapted from the source of the NuGet packages Konscious.Security.Cryptography.Argon2 1.3.1 and Konscious.Security.Cryptography.Blake2 1.1.1 ((c) 2024 Keef Aragon, as the packages state it), commit `4ed95a5377e411506ca6868409b5c7d7ecaa859b` of <https://github.com/kmaragon/Konscious.Security.Cryptography>. The packages themselves are used only by the tests and are not shipped. This is the project's `LICENSE` file, unchanged:
+
+~~~~~~
+MIT License
+
+Copyright (c) 2017 Keef Aragon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~~~
 
 ## The .NET runtime
 
@@ -117,8 +147,6 @@ SOFTWARE.
 | HarfBuzzSharp.NativeAssets.Linux | MIT | Copyright (c) 2015-2016 Xamarin, Inc.; Copyright (c) 2017-2018 Microsoft Corporation |
 | HarfBuzzSharp.NativeAssets.macOS | MIT | Copyright (c) 2015-2016 Xamarin, Inc.; Copyright (c) 2017-2018 Microsoft Corporation |
 | HarfBuzzSharp.NativeAssets.Win32 | MIT | Copyright (c) 2015-2016 Xamarin, Inc.; Copyright (c) 2017-2018 Microsoft Corporation |
-| Konscious.Security.Cryptography.Argon2 | MIT | (c) 2024 Keef Aragon |
-| Konscious.Security.Cryptography.Blake2 | MIT | (c) 2024 Keef Aragon |
 | MicroCom.Runtime | MIT | Copyright 2021 © Nikita Tsukanov |
 | QRCoder | MIT | Raffael Herrmann (the package author; the package states no copyright line) |
 | SharpZipLib | MIT | Copyright © 2000-2022 SharpZipLib Contributors |

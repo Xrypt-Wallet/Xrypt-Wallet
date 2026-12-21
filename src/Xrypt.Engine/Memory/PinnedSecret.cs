@@ -20,8 +20,8 @@ public sealed class PinnedSecret : IDisposable
     public PinnedSecret(int length)
     {
         // Allocated on the pinned object heap instead of pinned in place. An array pinned among ordinary objects
-        // stops compaction around it, which would keep freed secrets next to it (such as the Argon2 library's
-        // copies of a derived key) readable until disposal.
+        // stops compaction around it, which would keep freed secrets next to it (such as the strings of a typed
+        // seed) readable until disposal.
         _data = GC.AllocateArray<byte>(length, pinned: true);
     }
 
