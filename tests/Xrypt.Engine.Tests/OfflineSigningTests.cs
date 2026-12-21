@@ -222,6 +222,34 @@ public sealed class OfflineSigningTests
     }
 
     [Fact]
+    public async Task ASignedFileWithImpossibleContentIsRefused()
+    {
+        string viewKey = string.Concat(Enumerable.Repeat("01", 32));
+        string id = new('a', 64);
+        using var backend = new Backend(_ => "{\"key\":\"" + viewKey + "\"}");
+        await using MoneroWalletService wallet = backend.Open(offline: false);
+        var signing = new OfflineSigning(wallet, MoneroNetwork.Mainnet);
+
+        string Signed(string to, ulong amount, ulong fee = 5, string set = "aabb", string? txid = null)
+        {
+            using PinnedSecret key = ViewKey(1);
+            string json = JsonSerializer.Serialize(new { set, txid = txid ?? id, tx_key = id, fee, recipients = new[] { new SentDestination { Address = to, Amount = amount } } });
+            return OfflineFile.Write(OfflineFileKind.SignedPayment, MoneroNetwork.Mainnet, key, Encoding.UTF8.GetBytes(json));
+        }
+
+        SignedPayment good = await signing.ReadSignedAsync(Signed(Alice, 7));
+        Assert.Equal((id, 5ul, Alice, 7ul), (good.TxId, good.Fee, good.Recipients[0].Address, good.Recipients[0].Amount));
+        foreach (string file in new[]
+                 {
+                     Signed(Alice, ulong.MaxValue), // more than there is, once the fee is added
+                     Signed(Alice[..^1] + (Alice[^1] == '1' ? '2' : '1'), 7), Signed(Alice, 7, set: "not hex"), Signed(Alice, 7, txid: "short"),
+                 })
+        {
+            Assert.Equal(OfflineProblem.Damaged, (await Assert.ThrowsAsync<OfflineSigningException>(() => signing.ReadSignedAsync(file))).Problem);
+        }
+    }
+
+    [Fact]
     public async Task ABackendErrorIsNeverRepeated()
     {
         string secret = new('d', 64);
