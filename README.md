@@ -856,8 +856,9 @@ dotnet run --project src/Xrypt.App        # run the program
   wallet, contacts, a two-recipient send), on Linux in process and on Windows against the released exe, are
   described in [STAGENET-TESTING.md](STAGENET-TESTING.md#end-to-end-tests).
 
-Release builds (`dotnet publish`) are deterministic, and source paths in compiler output are mapped to `/src/`, so
-the published output does not depend on where the checkout sits. CI (GitHub Actions) runs all of the above on every push: unit tests on Linux, Windows and
+The release's Linux archive can be rebuilt from its tag and compared
+([RELEASE.md](RELEASE.md#reproducible-linux-archive)). Windows and macOS builds are not claimed to be reproducible.
+CI (GitHub Actions) runs all of the above on every push: unit tests on Linux, Windows and
 macOS, the regtest integration and end-to-end tests on Linux, the UI smoke test, and the Windows end-to-end test of
 the published exe. A release is drafted only after that Windows test passes on the exact zip being released (see
 [RELEASE.md](RELEASE.md#automated-releases)).
@@ -929,8 +930,8 @@ and, for privacy, not the view key either.
 ## Planned work
 
 - Faster unlocks for old wallets without Remember sync progress (moving the stored restore height past spent history)
-- Reproducible builds, starting with the Linux archive (a pinned SDK image and fixed timestamps)
-- A second reviewer, or a recorded self-review checklist, for each release
+- Reproducible Windows and macOS builds (the Linux archive can be rebuilt and compared)
+- A second reviewer for each release (each one has a recorded self-review, which is not an audit)
 - A native Argon2, so the password copy the current library keeps can be erased (it needs a verified native build for each system)
 - Key-image import for watch-only wallets (so they can see spends), and offline signing
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)

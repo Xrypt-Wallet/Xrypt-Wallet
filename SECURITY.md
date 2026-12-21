@@ -937,7 +937,8 @@ itself, and NuGet's checksum beside it must agree. The SDK brings its own copy o
 runs on, which is where the start of that system's executable comes from, so its host stubs (singlefilehost and
 apphost) must equal the same files in the pinned package. The pack's other files never reach a published program,
 so they are not compared. A publish restore may add nothing to the lock files beyond the
-single-file analyzer tasks. The files a release carries have a build attestation when GitHub can store one for the
+single-file analyzer tasks. The Linux archive is built in an SDK image named by its digest and can be rebuilt from its
+tag and compared ([RELEASE.md](RELEASE.md#reproducible-linux-archive)). The files a release carries have a build attestation when GitHub can store one for the
 repository (the release notes say so): `gh attestation verify <file> --repo <owner>/<repo>` says which workflow,
 commit and run made a file, which a `SHA256SUMS` made in the same run cannot. The binaries and installers
 themselves are unsigned; the list of their checksums is signed, as below. The Linux and macOS archives are packed
