@@ -43,6 +43,8 @@ public sealed class ReproducibleBuildTests
         Assert.Contains("\n    bash tools/pack-linux.sh release/linux-x64 \"$1\"\n", build, StringComparison.Ordinal);
         // Committed files only: a .git folder or an earlier build's output changes the program's bytes.
         Assert.Contains("archive --format=tar", build, StringComparison.Ordinal);
+        // With the monotonic clock left real, libfaketime ends some of .NET's timed waits at once and the faked build fails.
+        Assert.DoesNotContain("FAKETIME_DONT_FAKE_MONOTONIC", build, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"--mount|--volume|-v\s+""?[^\s""]*:/", build);
 
         string release = Read(".github", "workflows", "release.yml");

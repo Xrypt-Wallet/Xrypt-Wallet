@@ -40,11 +40,13 @@ inside() {
         apt-get update -qq > /dev/null
         apt-get install -y -qq --no-install-recommends faketime > /dev/null
         local lib=(/usr/lib/*/faketime/libfaketime.so.1)
-        export LD_PRELOAD=${lib[0]} FAKETIME=$XRYPT_FAKE_DATE FAKETIME_DONT_FAKE_MONOTONIC=1
+        # The monotonic clock is moved too (libfaketime's default). Leaving it real makes .NET's timed waits end at once,
+        # some of the time, and MSBuild then fails to start.
+        export LD_PRELOAD=${lib[0]} FAKETIME=$XRYPT_FAKE_DATE
         echo "==> The clock of this build reads $(date -u +%Y-%m-%d)"
     fi
     bash publish-linux.sh
-    unset LD_PRELOAD FAKETIME FAKETIME_DONT_FAKE_MONOTONIC
+    unset LD_PRELOAD FAKETIME
     bash tools/pack-linux.sh release/linux-x64 "$1"
 }
 
