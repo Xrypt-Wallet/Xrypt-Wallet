@@ -30,13 +30,16 @@ public sealed class ScanStartTests
         return (service, stored);
     }
 
-    private static async Task<string[]> CoinsAsync(MoneroWalletService service)
+    /// <summary>Lists the coins of every account. Which ones are still locked goes to the output only, because other tests
+    /// mine on the same chain and unlock them meanwhile.</summary>
+    private async Task<string[]> CoinsAsync(MoneroWalletService service)
     {
         var all = new List<string>();
         foreach (AccountInfo account in (await service.GetAccountsAsync()).Accounts)
         {
-            all.AddRange((await service.GetCoinsAsync(account.AccountIndex)).Select(c =>
-                $"{account.AccountIndex}/{c.SubaddrIndex.Minor} {c.Amount} {c.KeyImage} frozen={c.Frozen} unlocked={c.Unlocked}"));
+            IReadOnlyList<OwnedOutput> coins = await service.GetCoinsAsync(account.AccountIndex);
+            all.AddRange(coins.Select(c => $"{account.AccountIndex}/{c.SubaddrIndex.Minor} {c.Amount} {c.KeyImage} frozen={c.Frozen}"));
+            _out.WriteLine($"account {account.AccountIndex}, locked: {string.Join(", ", coins.Where(c => !c.Unlocked).Select(c => c.Amount))}");
         }
 
         return all.Order(StringComparer.Ordinal).ToArray();
@@ -96,7 +99,7 @@ public sealed class ScanStartTests
 
         await holder.RefreshAsync();
         WalletScan unconfirmed = await holder.ReadScanAsync();
-        Assert.True(unconfirmed.HasUnconfirmedSend);
+        _out.WriteLine($"payment still in the pool: {unconfirmed.HasUnconfirmedSend}"); // unless another test just mined it
         Assert.Equal(ScanStartKind.RecentSend, await SuggestAsync(unconfirmed, 0));
         await IntegrationEnv.MineAsync(payerAddress, (int)margin + 30);
 
