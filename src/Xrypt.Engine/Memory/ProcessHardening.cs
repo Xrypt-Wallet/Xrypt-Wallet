@@ -53,7 +53,8 @@ public static class ProcessHardening
     /// shares the memory of the program, and what the program hands it goes through a pipe that others could open.</summary>
     internal static bool StartsBackendsClosed => OperatingSystem.IsLinux() && SelfProtected;
 
-    /// <summary>Gets whether a wallet backend could not be protected during this run.</summary>
+    /// <summary>Gets whether a wallet backend could not be protected during this run (Windows; on Linux such a backend is not
+    /// used).</summary>
     public static bool ChildRefused { get; private set; }
 
     /// <summary>Raised, on the thread that started the backend, the first time one could not be protected. A

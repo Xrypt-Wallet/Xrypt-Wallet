@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using Xrypt.Engine.Memory;
 
 namespace Xrypt.Engine.Rpc;
@@ -14,27 +15,68 @@ namespace Xrypt.Engine.Rpc;
 /// first (<see cref="LinuxHardening.CloseSelf"/>), and the child shares its memory until the first exec, so there is no
 /// moment at which the child is open.
 /// </para>
+/// <para>
+/// The copies and the config file lie in memory and not in the session folder (<see cref="SealedFile"/>). A program of this
+/// account can rename its own file over any file there, and would then be the backend that receives the seed, or could
+/// drop the line of the config file that names the only client the backend answers.
+/// </para>
 /// </summary>
 internal static class ClosedBackend
 {
-    /// <summary>The folder of the copies in the session folder. They are deleted once the backend runs.</summary>
-    private const string FolderName = "bin";
-
     /// <summary>How long the child may take to become the backend.</summary>
     private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(10);
 
     private static ReadOnlySpan<byte> ElfMagic => [0x7F, (byte)'E', (byte)'L', (byte)'F'];
 
-    /// <summary>The copies one launch runs.</summary>
-    internal sealed record Copies(string Folder, string Backend, string? Setpriv);
-
-    /// <summary>Copies the backend, and <paramref name="setpriv"/> when there is one, into <paramref name="sessionDir"/>
-    /// as files that may be run but not read. Returns null when that cannot work: a script needs an interpreter that
-    /// reads it, and a copy can fail.</summary>
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    internal static Copies? Prepare(string backend, string? setpriv, string sessionDir)
+    /// <summary>The files one launch runs and reads. The child keeps those it inherited.</summary>
+    [SupportedOSPlatform("linux")]
+    internal sealed class Copies(SealedFile backend, SealedFile? setpriv) : IDisposable
     {
-        string folder = Path.Combine(sessionDir, FolderName);
+        private SealedFile? _config;
+
+        /// <summary>Gets the path at which the child runs the backend.</summary>
+        public string Backend => backend.Path;
+
+        /// <summary>Gets the hash of the bytes that run, to be checked instead of the file they were copied from.</summary>
+        public string BackendSha256 => backend.Sha256;
+
+        public string? Setpriv => setpriv?.Path;
+
+        /// <summary>Gets what the child has to inherit. It runs setpriv before it needs any of these.</summary>
+        public IReadOnlyList<SealedFile> Inherited => _config is null ? [backend] : [backend, _config];
+
+        /// <summary>Keeps <paramref name="config"/> for the backend, zeroes it, and returns the path at which the child reads
+        /// it.</summary>
+        /// <exception cref="IOException">The system made no such file.</exception>
+        public string AddConfig(byte[] config)
+        {
+            try
+            {
+                using var content = new MemoryStream(config, writable: false);
+                _config = SealedFile.Create(content, UnixFileMode.UserRead);
+                return _config.Path;
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(config);
+            }
+        }
+
+        public void Dispose()
+        {
+            backend.Dispose();
+            setpriv?.Dispose();
+            _config?.Dispose();
+        }
+    }
+
+    /// <summary>Copies the backend, and <paramref name="setpriv"/> when there is one, into files that may be run but not
+    /// read. Returns null when that cannot work: a script needs an interpreter that reads it, and the system can refuse
+    /// such files.</summary>
+    [SupportedOSPlatform("linux")]
+    internal static Copies? Prepare(string backend, string? setpriv)
+    {
+        SealedFile? copy = null;
         try
         {
             if (!IsElf(backend))
@@ -42,26 +84,13 @@ internal static class ClosedBackend
                 return null;
             }
 
-            Files.RestrictedFiles.EnsureDirectory(folder);
-            return new Copies(folder, Copy(backend, folder), setpriv is null ? null : Copy(setpriv, folder));
+            copy = Copy(backend);
+            return new Copies(copy, setpriv is null ? null : Copy(setpriv));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Remove(folder);
+            copy?.Dispose();
             return null;
-        }
-    }
-
-    /// <summary>Deletes the copies. A running program keeps its deleted file.</summary>
-    internal static void Remove(string folder)
-    {
-        try
-        {
-            Directory.Delete(folder, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // it goes with the session folder
         }
     }
 
@@ -69,7 +98,8 @@ internal static class ClosedBackend
     /// Waits until <paramref name="child"/> runs the program <paramref name="backend"/> (setpriv has replaced itself with
     /// it) and returns whether the kernel then keeps this account's programs out of it and none of them traces it. A
     /// tracer that attached to the child earlier would keep its hold, so it counts as no. A child that ended returns
-    /// true: there is nothing to read, and the launch reports the exit.
+    /// true: there is nothing to read, and the launch reports the exit. One that another program stopped never becomes the
+    /// backend, and counts as no.
     /// </summary>
     internal static async Task<bool> IsClosedOnceRunningAsync(Process child, string backend, CancellationToken ct)
     {
@@ -113,12 +143,10 @@ internal static class ClosedBackend
         return file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false) == start.Length && start.SequenceEqual(ElfMagic);
     }
 
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private static string Copy(string program, string folder)
+    [SupportedOSPlatform("linux")]
+    private static SealedFile Copy(string program)
     {
-        string copy = Path.Combine(folder, Path.GetFileName(program));
-        File.Copy(program, copy);
-        File.SetUnixFileMode(copy, UnixFileMode.UserExecute);
-        return copy;
+        using FileStream content = File.OpenRead(program);
+        return SealedFile.Create(content, UnixFileMode.UserExecute);
     }
 }

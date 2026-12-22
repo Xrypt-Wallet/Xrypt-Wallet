@@ -18,9 +18,39 @@ internal static class SessionSweeper
 
     /// <summary>Returns the PID file text. The program PID and start time let a still-running host built on this
     /// library be recognized even though its process name differs, and the child PID and start time keep a PID the
-    /// system has since reused from being mistaken for the child.</summary>
-    internal static string PidFileContents(int appPid, Process child) =>
-        string.Create(CultureInfo.InvariantCulture, $"app={appPid} appstart={OwnStartSeconds} child={child.Id} start={StartTicks(child)}\n");
+    /// system has since reused from being mistaken for the child. On Linux the kernel's own start marks follow
+    /// (<see cref="KernelStart"/>), which decide when they are there.</summary>
+    internal static string PidFileContents(int appPid, Process child)
+    {
+        string kernel = KernelStart(Environment.ProcessId) is { } app && KernelStart(child.Id) is { } backend
+            ? $" appkernel={app} childkernel={backend}"
+            : string.Empty;
+        return string.Create(CultureInfo.InvariantCulture, $"app={appPid} appstart={OwnStartSeconds} child={child.Id} start={StartTicks(child)}{kernel}\n");
+    }
+
+    /// <summary>Returns on Linux when process <paramref name="pid"/> started, as the kernel counts it: the id of this boot
+    /// and the clock ticks since it. .NET works out a start time from the wall clock, so after the clock is set a second
+    /// process reads another one, and a running program would look like one that is gone. Null on other systems and when it
+    /// cannot be read.</summary>
+    internal static string? KernelStart(int pid)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return null;
+        }
+
+        try
+        {
+            string stat = File.ReadAllText($"/proc/{pid}/stat");
+            string[] fields = stat[(stat.LastIndexOf(')') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries); // from the third field on
+            string boot = File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
+            return fields.Length > 19 && boot.Length > 0 ? $"{boot}/{fields[19]}" : null; // starttime is field 22
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Gets the start time of this process in Unix seconds, or 0 when it cannot be read.</summary>
     internal static long OwnStartSeconds => OwnStart.Value;
@@ -277,6 +307,7 @@ internal static class SessionSweeper
     {
         int appPid, childPid;
         long startTicks, appStart;
+        string appKernel, childKernel;
         try
         {
             string[] parts = RestrictedFiles.ReadBoundedText(Path.Combine(dir, PidFileName), 4096).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -284,6 +315,8 @@ internal static class SessionSweeper
             childPid = ParsePid(parts, "child=");
             startTicks = ParseNumber(parts, "start=");
             appStart = ParseNumber(parts, "appstart=");
+            appKernel = ParseText(parts, "appkernel=");
+            childKernel = ParseText(parts, "childkernel=");
         }
         catch
         {
@@ -299,12 +332,14 @@ internal static class SessionSweeper
         // session) has its own process name, so the owner is identified by the start time recorded as appstart rather
         // than by name. A record without appstart is matched by process name instead.
         if (appPid == Environment.ProcessId
-            || (appStart > 0 ? IsRunningSince(appPid, appStart) : IsRunning(appPid, Process.GetCurrentProcess().ProcessName)))
+            || (appKernel.Length > 0 && OperatingSystem.IsLinux() ? IsRunningSince(appPid, appKernel)
+                : appStart > 0 ? IsRunningSince(appPid, appStart)
+                : IsRunning(appPid, Process.GetCurrentProcess().ProcessName)))
         {
             return SessionState.OwnerAlive;
         }
 
-        KillIfWalletRpc(childPid, startTicks);
+        KillIfWalletRpc(childPid, startTicks, childKernel);
         return SessionState.Orphaned;
     }
 
@@ -313,6 +348,9 @@ internal static class SessionSweeper
         string? field = parts.FirstOrDefault(p => p.StartsWith(prefix, StringComparison.Ordinal));
         return field is not null && int.TryParse(field[prefix.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out int pid) ? pid : 0;
     }
+
+    private static string ParseText(string[] parts, string prefix) =>
+        parts.FirstOrDefault(p => p.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..] ?? string.Empty;
 
     private static long ParseNumber(string[] parts, string prefix)
     {
@@ -349,6 +387,25 @@ internal static class SessionSweeper
         }
     }
 
+    /// <summary>Works like <see cref="IsRunningSince(int, long)"/> with the kernel's start mark (<see cref="KernelStart"/>),
+    /// which has to be the same one.</summary>
+    internal static bool IsRunningSince(int pid, string kernelStart)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return !process.HasExited && (KernelStart(pid) is not { } actual || actual == kernelStart);
+        }
+        catch (ArgumentException)
+        {
+            return false; // no such process
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     /// <summary>Returns true when the process exists and still has the expected name, which a reused PID usually does not.</summary>
     private static bool IsRunning(int pid, string expectedName)
     {
@@ -363,7 +420,7 @@ internal static class SessionSweeper
         }
     }
 
-    private static void KillIfWalletRpc(int pid, long recordedStartTicks)
+    private static void KillIfWalletRpc(int pid, long recordedStartTicks, string kernelStart)
     {
         try
         {
@@ -371,12 +428,17 @@ internal static class SessionSweeper
             // Linux truncates process names to 15 characters ("monero-wallet-r"), so the stable prefix is compared.
             // With a recorded start time, only a process that started at that moment qualifies, because PIDs are
             // reused and the user's own monero-wallet-gui must not be killed for inheriting a dead child's PID. A
-            // record without a start time is judged by name alone. Linux derives the start time from a boot time each
+            // record without a start time is judged by name alone. A backend started closed runs from memory, and its name
+            // is then the number of a descriptor (ClosedBackend), which counts only with a start time. Linux derives the start time from a boot time each
             // process computes from the clock, so a later reading can differ slightly and is allowed the same
-            // two-second tolerance as the program's own start time.
-            bool isSameProcess = recordedStartTicks == 0
-                               || Math.Abs(StartTicks(process) - recordedStartTicks) <= TimeSpan.TicksPerSecond * StartToleranceSeconds;
-            if (!process.HasExited && isSameProcess && process.ProcessName.StartsWith("monero-wallet", StringComparison.OrdinalIgnoreCase))
+            // two-second tolerance as the program's own start time, unless the kernel's start mark was recorded.
+            bool isSameProcess = kernelStart.Length > 0 && OperatingSystem.IsLinux()
+                ? KernelStart(pid) == kernelStart
+                : recordedStartTicks == 0
+                  || Math.Abs(StartTicks(process) - recordedStartTicks) <= TimeSpan.TicksPerSecond * StartToleranceSeconds;
+            bool isBackend = process.ProcessName.StartsWith("monero-wallet", StringComparison.OrdinalIgnoreCase)
+                             || (OperatingSystem.IsLinux() && recordedStartTicks != 0 && process.ProcessName.All(char.IsAsciiDigit));
+            if (!process.HasExited && isSameProcess && isBackend)
             {
                 process.Kill();
                 process.WaitForExit(5000);
@@ -447,15 +509,18 @@ internal static class SessionSweeper
     /// Starts <paramref name="psi"/>. On Linux with a working <c>setpriv</c>, the child runs as
     /// <c>setpriv --pdeathsig SIGKILL -- &lt;binary&gt; ...</c> from a dedicated thread that stays alive until the
     /// returned handle is set, so the kernel kills the child however this process ends. Without <c>setpriv</c>, or on
-    /// other platforms, the child starts directly. <paramref name="setprivCopy"/> is the copy of setpriv to run instead
-    /// of the system's own (<see cref="ClosedBackend"/>).
+    /// other platforms, the child starts directly. <paramref name="copies"/> holds the copy of setpriv to run instead of
+    /// the system's own, and the files the child inherits (<see cref="ClosedBackend"/>).
     /// </summary>
     internal static async Task<(Process Process, ManualResetEventSlim? ParentThreadRelease)> StartWithParentDeathSignalAsync(
-        ProcessStartInfo psi, string threadName, string failureSubject, string? setprivCopy = null)
+        ProcessStartInfo psi, string threadName, string failureSubject, ClosedBackend.Copies? copies = null)
     {
-        if ((setprivCopy ?? SetprivPath) is not { } setpriv)
+        Process Start() => (OperatingSystem.IsLinux() && copies is not null ? StartWith(psi, copies.Inherited) : Process.Start(psi))
+                           ?? throw new InvalidOperationException($"{failureSubject} did not start.");
+
+        if (((OperatingSystem.IsLinux() ? copies?.Setpriv : null) ?? SetprivPath) is not { } setpriv)
         {
-            return (Process.Start(psi) ?? throw new InvalidOperationException($"{failureSubject} did not start."), null);
+            return (Start(), null);
         }
 
         string binary = psi.FileName;
@@ -471,7 +536,7 @@ internal static class SessionSweeper
         {
             try
             {
-                started.SetResult(Process.Start(psi) ?? throw new InvalidOperationException($"{failureSubject} did not start."));
+                started.SetResult(Start());
             }
             catch (Exception ex)
             {
@@ -494,6 +559,27 @@ internal static class SessionSweeper
         {
             release.Set();
             throw;
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    private static Process? StartWith(ProcessStartInfo psi, IReadOnlyList<Memory.SealedFile> inherited)
+    {
+        try
+        {
+            foreach (Memory.SealedFile file in inherited)
+            {
+                file.SetInherited(true);
+            }
+
+            return Process.Start(psi); // returns after the exec
+        }
+        finally
+        {
+            foreach (Memory.SealedFile file in inherited)
+            {
+                file.SetInherited(false);
+            }
         }
     }
 }

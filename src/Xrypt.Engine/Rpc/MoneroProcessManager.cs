@@ -37,6 +37,10 @@ public sealed record WalletRpcOptions
     /// program that takes the port between selection and binding. Tests only.</summary>
     internal int? FirstPortForTesting { get; init; }
 
+    /// <summary>Gets what is told the name of each method the session client calls, so a test can check their order. Tests
+    /// only.</summary>
+    internal Action<string>? CalledForTesting { get; init; }
+
     /// <summary>Gets whether the backend only makes or checks a wallet (it reads an address and stops), so it never reads
     /// a node's certificate first: a node not pinned yet is reached without checking its certificate, as before 1.0.7. A
     /// pinned node stays pinned.</summary>
@@ -81,7 +85,6 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
     // Enhanced Security on Linux: the child was started closed and alone holds the session's TLS key.
     private bool _isClosed;
-    private bool _isClosingRefused; // it did not work here, so this manager starts its child as usual
     private System.Security.Cryptography.X509Certificates.X509Certificate2? _clientCertificate;
     private readonly ConcurrentQueue<string> _stderrTail = new();
     private const int StderrTailMax = 60;
@@ -127,8 +130,8 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// nothing stores it here. Null when the launch used a stored pin, checked nothing, or has not read yet.</summary>
     public NodeCertificate? SessionCertificate { get; private set; }
 
-    /// <summary>Gets or sets whether a restore leaves the timed refresh of the backend off, so the scan waits until the
-    /// caller has created the wallet's subaddresses and turns it on. A scan that starts first skips a payment to an
+    /// <summary>Gets or sets whether opening a wallet leaves the timed refresh of the backend off, so the scan waits until the
+    /// caller has created the wallet's subaddresses and turns it on. Kept files can be older than the address counts. A scan that starts first skips a payment to an
     /// address more than 200 past the last one known, and never goes back for it.</summary>
     internal bool HoldsScan { get; set; }
 
@@ -320,6 +323,11 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             string walletDir = Path.Combine(_sessionDir!, "wallet");
             RestrictedFiles.WriteAllBytes(Path.Combine(walletDir, WalletFileName + ".keys"), files.Keys);
             RestrictedFiles.WriteAllBytes(Path.Combine(walletDir, WalletFileName), files.Cache);
+            if (HoldsScan)
+            {
+                await client.AutoRefreshAsync(false, ct).ConfigureAwait(false); // as in a restore
+            }
+
             EnsureBackendIsOurs(); // the wallet password is sent next
             if (typed is not null)
             {
@@ -383,13 +391,6 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             {
                 Log.WarnOnce("wallet-rpc-port-taken", "Another process took the monero-wallet-rpc port before it was bound. Trying another port.");
             }
-            catch (BackendNotClosedException)
-            {
-                // As on Windows, a wallet still opens where the protection does not work, and the user is told.
-                _isClosingRefused = true;
-                Xrypt.Engine.Memory.ProcessHardening.ReportChildOpen(".");
-                attempt--; // no port was at fault
-            }
         }
     }
 
@@ -401,7 +402,12 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         }
 
         ExecutableLocator.EnsureLaunchable(_walletRpcBinary);
-        Xrypt.Engine.Provisioning.WalletRpcInstaller.EnsureMatchesManifest(_walletRpcBinary);
+
+        // Copied first, so that the bytes that are checked are the bytes that run.
+        using ClosedBackend.Copies? copies = OperatingSystem.IsLinux() && Xrypt.Engine.Memory.ProcessHardening.StartsBackendsClosed
+            ? ClosedBackend.Prepare(_walletRpcBinary, SessionSweeper.SetprivPath) ?? throw new BackendNotClosedException()
+            : null;
+        Xrypt.Engine.Provisioning.WalletRpcInstaller.EnsureMatchesManifest(_walletRpcBinary, sha256: OperatingSystem.IsLinux() ? copies?.BackendSha256 : null);
 
         string? pin = null;
         if (!_options.Offline)
@@ -449,16 +455,8 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             nodeLines.CopyTo(config, login.Length);
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(login);
 
-            ClosedBackend.Copies? copies = null;
-            if (OperatingSystem.IsLinux() && Xrypt.Engine.Memory.ProcessHardening.StartsBackendsClosed && !_isClosingRefused)
+            if (copies is not null)
             {
-                copies = ClosedBackend.Prepare(_walletRpcBinary, SessionSweeper.SetprivPath, _sessionDir);
-                if (copies is null)
-                {
-                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(config);
-                    throw new BackendNotClosedException();
-                }
-
                 _clientCertificate = NewClientCertificate();
                 config = WithAllowedClient(config, NodePin.Of(_clientCertificate));
             }
@@ -466,7 +464,21 @@ public sealed class MoneroProcessManager : IAsyncDisposable
             PassedUntrustedDaemon = HasConfigLine(config, "untrusted-daemon=1"u8); // what wallet-rpc is told, read in place
             PassedAllowAnyCert = HasConfigLine(config, "daemon-ssl-allow-any-cert=1"u8);
             PassedOffline = HasConfigLine(config, "offline=1"u8);
-            WritePrivateFile(configFile, config); // zeroes config
+            if (OperatingSystem.IsLinux() && copies is not null)
+            {
+                try
+                {
+                    configFile = copies.AddConfig(config); // zeroes config
+                }
+                catch (IOException)
+                {
+                    throw new BackendNotClosedException();
+                }
+            }
+            else
+            {
+                WritePrivateFile(configFile, config); // zeroes config
+            }
 
             // The child serves its RPC over TLS with a certificate made for this session, and the clients accept that
             // certificate alone, so Digest (which authenticates only the client) is no longer the only proof: a process
@@ -487,7 +499,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
 
             var psi = new ProcessStartInfo
             {
-                FileName = copies?.Backend ?? _walletRpcBinary,
+                FileName = (OperatingSystem.IsLinux() ? copies?.Backend : null) ?? _walletRpcBinary,
                 WorkingDirectory = _sessionDir, // relative writes land in the folder that is shredded
                 UseShellExecute = false,
                 RedirectStandardInput = copies is not null, // carries the TLS key
@@ -580,11 +592,15 @@ public sealed class MoneroProcessManager : IAsyncDisposable
                 await WaitUntilReadyAsync(probe, port, ct).ConfigureAwait(false);
             }
 
-            client = new MoneroRpcClient(Endpoint, credential, serverPin, _clientCertificate);
+            client = new MoneroRpcClient(Endpoint, credential, serverPin, _clientCertificate) { CalledForTesting = _options.CalledForTesting };
 
             // The server read its config and its TLS key at startup (probe-109.sh: new handshakes still show the session
             // certificate after both files are gone), so from here the credentials and the key exist only in memory.
-            SecureDelete.File(configFile);
+            if (copies is null)
+            {
+                SecureDelete.File(configFile); // otherwise it is in the memory of the backend
+            }
+
             SecureDelete.File(tlsKeyFile);
             SecureDelete.File(tlsCertificateFile);
 
@@ -592,10 +608,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            if (ex is not BackendNotClosedException) // LaunchAsync starts it again and says so
-            {
-                Log.ErrorOnce("wallet-rpc-launch", "monero-wallet-rpc launch failed", ex);
-            }
+            Log.ErrorOnce("wallet-rpc-launch", "monero-wallet-rpc launch failed", ex);
 
             client?.Dispose(); // a failed launch releases the HttpClient and its handler
             await StopAsync().ConfigureAwait(false); // and leaves no process or session folder
@@ -690,20 +703,24 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         try
         {
             (Process process, ManualResetEventSlim? release) =
-                await SessionSweeper.StartWithParentDeathSignalAsync(psi, "wallet-rpc-parent", "monero-wallet-rpc", copies?.Setpriv).ConfigureAwait(false);
+                await SessionSweeper.StartWithParentDeathSignalAsync(psi, "wallet-rpc-parent", "monero-wallet-rpc", OperatingSystem.IsLinux() ? copies : null).ConfigureAwait(false);
             _parentThreadRelease = release;
             return process;
         }
         catch (System.ComponentModel.Win32Exception) when (copies is not null)
         {
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
-            throw new BackendNotClosedException(); // the session folder may be on a file system that runs no programs
+            throw new BackendNotClosedException(); // the system may run no programs from memory
         }
     }
 
     /// <summary>Signals that the backend could not be started closed (<see cref="ClosedBackend"/>). Nothing secret was
-    /// handed to it.</summary>
-    private sealed class BackendNotClosedException() : InvalidOperationException("The wallet backend could not be started with its memory closed.");
+    /// handed to it. It is never started open instead: any program of the account can make the closed start fail (it can stop
+    /// the child, or limit the files this process may open), and would then find an open backend that holds the seed.</summary>
+    internal sealed class BackendNotClosedException() : InvalidOperationException(
+        "Enhanced Security could not keep other programs out of the wallet backend, so the backend was not used. Try again. If this keeps " +
+        "happening, another program may be interfering, or this system does not support it. To open wallets without this protection, turn " +
+        "Enhanced Security off in Settings and restart Xrypt.");
 
     /// <summary>
     /// Writes the session's TLS key to the standard input of <paramref name="child"/>, which waits for it, once the child
@@ -715,7 +732,7 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     {
         try
         {
-            if (!await ClosedBackend.IsClosedOnceRunningAsync(child, copies.Backend, ct).ConfigureAwait(false))
+            if (!OperatingSystem.IsLinux() || !await ClosedBackend.IsClosedOnceRunningAsync(child, copies.Backend, ct).ConfigureAwait(false))
             {
                 throw new BackendNotClosedException();
             }
@@ -735,7 +752,6 @@ public sealed class MoneroProcessManager : IAsyncDisposable
         finally
         {
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
-            ClosedBackend.Remove(copies.Folder);
         }
     }
 

@@ -43,21 +43,53 @@ public class LinuxHardeningTests
         {
             string script = Path.Combine(dir, "script");
             await File.WriteAllTextAsync(script, "#!/bin/sh\n");
-            Assert.Null(ClosedBackend.Prepare(script, null, dir)); // the interpreter has to read it
-            Assert.Null(ClosedBackend.Prepare(Path.Combine(dir, "missing"), null, dir));
+            Assert.Null(ClosedBackend.Prepare(script, null)); // the interpreter has to read it
+            Assert.Null(ClosedBackend.Prepare(Path.Combine(dir, "missing"), null));
 
-            ClosedBackend.Copies copies = ClosedBackend.Prepare("/bin/sleep", null, dir)!;
+            using ClosedBackend.Copies copies = ClosedBackend.Prepare("/bin/sleep", null)!;
             Assert.Equal(UnixFileMode.UserExecute, File.GetUnixFileMode(copies.Backend));
+            Assert.Equal(Xrypt.Engine.Provisioning.ReleaseVerifier.Sha256Hex("/bin/sleep"), copies.BackendSha256);
             Assert.Equal(!Environment.IsPrivilegedProcess, await IsClosed(copies.Backend));
             Assert.False(await IsClosed("/bin/sleep"));
-
-            ClosedBackend.Remove(copies.Folder);
-            Assert.False(Directory.Exists(copies.Folder));
         }
         finally
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    /// <summary>What a child inherits cannot be changed by anyone, not even with the descriptor, and other children do not get
+    /// it.</summary>
+    [Fact]
+    public async Task ASealedFileIsHandedToOneChildAndNeverChanges()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using ClosedBackend.Copies copies = ClosedBackend.Prepare("/bin/cat", null)!;
+        byte[] config = "rpc-login=a:b\n"u8.ToArray();
+        string path = copies.AddConfig(config);
+        Assert.All(config, b => Assert.Equal(0, b));
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Assert.ThrowsAny<Exception>(() => File.WriteAllText(path, "rpc-login=c:d\n"));
+        Assert.ThrowsAny<Exception>(() => File.AppendAllText(path, "more"));
+
+        var psi = new ProcessStartInfo(copies.Backend) { ArgumentList = { path }, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        (Process child, ManualResetEventSlim? release) = await SessionSweeper.StartWithParentDeathSignalAsync(psi, "test", "cat", copies);
+        using (child)
+        {
+            Assert.Equal("rpc-login=a:b\n", await child.StandardOutput.ReadToEndAsync());
+            await child.WaitForExitAsync();
+            release?.Set();
+        }
+
+        // Started after it, without the copies.
+        using Process other = Process.Start(new ProcessStartInfo("/bin/cat", path) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        Assert.Equal(string.Empty, await other.StandardOutput.ReadToEndAsync());
+        await other.WaitForExitAsync();
+        Assert.NotEqual(0, other.ExitCode);
     }
 
     private static async Task<bool> IsClosed(string program)
