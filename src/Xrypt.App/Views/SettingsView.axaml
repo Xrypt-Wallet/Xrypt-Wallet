@@ -551,9 +551,9 @@
                                     </Grid>
                                     <!-- Switched off while saved as on: Save needs the password first, in the field next to it -->
                                     <StackPanel Spacing="6" IsVisible="{Binding EnhancedOffNeedsPassword}" AutomationProperties.AutomationId="Settings.EnhancedOffPanel">
-                                        <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Settings.EnhancedOffNote">
-                                            <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}"
-                                                       Text="Enter your password next to Save changes to turn this off."/>
+                                        <Border app:CloseButtons.Enabled="True" Classes="callout warning" AutomationProperties.AutomationId="Settings.EnhancedOffNote">
+                                            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextOnWarning}"
+                                                       Text="Type your password at the top of Settings to turn this off."/>
                                         </Border>
                                     </StackPanel>
                                     <Border app:CloseButtons.Enabled="True" Classes="callout warning" IsVisible="{Binding EnhancedSecurityIsLinux}"

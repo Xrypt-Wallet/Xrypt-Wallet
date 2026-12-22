@@ -123,9 +123,10 @@ internal static partial class Program
                                 failed.Add($"{what}: the amounts {b2} are not beside the balance {b1}");
                             }
 
-                            if (Caption().IsEffectivelyVisible)
+                            // It stays when it says what the amount is: not updated, or received by a watch-only wallet.
+                            if (Caption().IsEffectivelyVisible != vm.BalanceIsQualified)
                             {
-                                failed.Add($"{what}: the balance label still shows");
+                                failed.Add($"{what}: the balance label shows={Caption().IsEffectivelyVisible}, expected {vm.BalanceIsQualified}");
                             }
                         }
                         else if (!Caption().IsEffectivelyVisible)

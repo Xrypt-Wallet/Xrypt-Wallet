@@ -315,7 +315,7 @@
                     <RadioButton Classes="chip" GroupName="HistoryFilter" Content="Pending" AutomationProperties.AutomationId="History.FilterPending"
                                  IsChecked="{Binding HistoryFilter, Converter={x:Static conv:IntEqualsConverter.Instance}, ConverterParameter=3}"/>
                 </StackPanel>
-                <TextBox Grid.Column="4" Width="250" PlaceholderText="Search labels, notes, IDs" VerticalAlignment="Center"
+                <TextBox Grid.Column="4" Width="230" Margin="12,0,0,0" PlaceholderText="Search labels, notes, IDs" VerticalAlignment="Center"
                          AutomationProperties.AutomationId="History.Search" AutomationProperties.Name="Search transactions" Text="{Binding HistorySearch}">
                     <TextBox.InnerLeftContent>
                         <c:Icon Data="{StaticResource IconSearch}" Width="15" Height="15" Margin="10,0,0,0" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>

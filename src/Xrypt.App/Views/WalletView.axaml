@@ -157,8 +157,11 @@
             <Setter Property="MaxWidth" Value="420"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-        <Style Selector="Grid#WalletRoot.compact TextBlock.balanceCaption">
+        <Style Selector="Grid#WalletRoot.compact TextBlock.balanceCaption:not(.qualified)">
             <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="Border.callout.warning TextBlock.nodeNotice">
+            <Setter Property="Foreground" Value="{DynamicResource TextOnWarning}"/>
         </Style>
         <Style Selector="Grid#WalletRoot.compact ProgressBar">
             <Setter Property="MinHeight" Value="2"/>
@@ -349,7 +352,7 @@
                      and below it the value in a currency (Settings > Network & privacy > Price rates) -->
                 <Grid x:Name="BalanceArea" ColumnDefinitions="*,Auto,Auto,*" RowDefinitions="Auto,Auto">
                 <StackPanel x:Name="BalanceBlock" Spacing="4" HorizontalAlignment="Center">
-                    <TextBlock Text="{Binding BalanceLabel}" Classes="eyebrow balanceCaption" HorizontalAlignment="Center"/>
+                    <TextBlock Text="{Binding BalanceLabel}" Classes="eyebrow balanceCaption" Classes.qualified="{Binding BalanceIsQualified}" HorizontalAlignment="Center"/>
                     <StackPanel x:Name="AmountRow" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                         <!-- NamedTextBlock, because a plain TextBlock built from Runs has no accessible name in Avalonia -->
                         <!-- The balance: light whole numerals, a smaller fraction in bright blue, and its last eight decimals dimmed -->
@@ -452,11 +455,14 @@
                 </Grid>
             </Border>
             <!-- The node stopped answering and the wallet switched to a backup node (or none answered); closable -->
-            <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Wallet.NodeSwitched" Margin="0,14,0,0" Classes="callout"
+            <Border app:CloseButtons.Enabled="True" AutomationProperties.AutomationId="Wallet.NodeSwitched" Margin="0,14,0,0" Classes="callout" Classes.warning="{Binding NodeNoticeWarns}"
                     IsVisible="{Binding NodeSwitchNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                 <Grid ColumnDefinitions="Auto,*">
-                    <c:Icon Grid.Column="0" Data="{StaticResource IconNode}" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Top" Margin="0,1,12,0"/>
-                    <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.NodeSwitched.Text"
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconNode}" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Top" Margin="0,1,12,0"
+                            IsVisible="{Binding !NodeNoticeWarns}"/>
+                    <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Top" Margin="0,1,12,0"
+                            IsVisible="{Binding NodeNoticeWarns}"/>
+                    <TextBlock Grid.Column="1" Classes="nodeNotice" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="Wallet.NodeSwitched.Text"
                                AutomationProperties.LiveSetting="Polite" Text="{Binding NodeSwitchNotice}"/>
                 </Grid>
             </Border>

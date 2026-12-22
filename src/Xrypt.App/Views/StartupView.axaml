@@ -112,7 +112,7 @@
                         <Separator/>
                         <v:WalletRpcSetupPanel DataContext="{Binding Setup}"/>
                         <Button Classes="link" HorizontalAlignment="Left" Command="{Binding ContinueCommand}"
-                                AutomationProperties.AutomationId="Startup.SkipBackend" AutomationProperties.Name="Continue without it">
+                                AutomationProperties.AutomationId="Startup.SkipBackend" AutomationProperties.Name="Set up later in Settings">
                             <TextBlock Text="Set up later in Settings"/>
                         </Button>
                     </StackPanel>

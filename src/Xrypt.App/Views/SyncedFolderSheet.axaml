@@ -25,19 +25,20 @@
                         </Button>
                     </Grid>
                     <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Sync.Text" Text="{Binding Text}"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                        <Button x:Name="ChooseButton" Classes="accent" AutomationProperties.AutomationId="Sync.ChooseAnother" AutomationProperties.Name="Choose another folder"
+                    <!-- Three buttons are wider than the card, so they wrap -->
+                    <WrapPanel HorizontalAlignment="Right" Margin="0,-8,0,0">
+                        <Button x:Name="ChooseButton" Classes="accent" Margin="8,8,0,0" AutomationProperties.AutomationId="Sync.ChooseAnother" AutomationProperties.Name="Choose another folder"
                                 Command="{Binding ChooseAnotherCommand}">
                             <TextBlock Text="Choose another folder"/>
                         </Button>
-                        <Button AutomationProperties.AutomationId="Sync.SaveEncrypted" AutomationProperties.Name="Save encrypted instead" IsVisible="{Binding OffersEncrypted}"
+                        <Button Margin="8,8,0,0" AutomationProperties.AutomationId="Sync.SaveEncrypted" AutomationProperties.Name="Save encrypted instead" IsVisible="{Binding OffersEncrypted}"
                                 Command="{Binding SaveEncryptedCommand}">
                             <TextBlock Text="Save encrypted instead"/>
                         </Button>
-                        <Button AutomationProperties.AutomationId="Sync.SaveHere" AutomationProperties.Name="Save here anyway" Command="{Binding SaveHereCommand}">
+                        <Button Margin="8,8,0,0" AutomationProperties.AutomationId="Sync.SaveHere" AutomationProperties.Name="Save here anyway" Command="{Binding SaveHereCommand}">
                             <TextBlock Text="Save here anyway"/>
                         </Button>
-                    </StackPanel>
+                    </WrapPanel>
                 </StackPanel>
             </Border>
         </ScrollViewer>

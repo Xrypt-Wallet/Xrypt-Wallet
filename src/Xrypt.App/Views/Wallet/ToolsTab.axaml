@@ -46,7 +46,7 @@
                                      AutomationProperties.Name="Transaction key" Text="{Binding VerifyTxKey}"/>
                         </StackPanel>
                         <StackPanel Spacing="6">
-                            <TextBlock Text="Recipient address" Classes="eyebrow"/>
+                            <TextBlock Text="RECIPIENT ADDRESS" Classes="eyebrow"/>
                             <TextBox Classes="mono" FontSize="12" PlaceholderText="Address of the recipient" AutomationProperties.AutomationId="Proof.Address"
                                      AutomationProperties.Name="Destination address" Text="{Binding VerifyAddress}"/>
                         </StackPanel>

@@ -60,7 +60,7 @@
                             <c:HelpNote InfoId="Contacts.Header.Info" Title="Contacts" Summary="Contacts are shared across this profile."
                                         Detail="Contacts are encrypted in the vault and shared by wallets that use this password."/>
                             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !CanSpend}" AutomationProperties.AutomationId="Contacts.WatchOnlyNote"
-                                       Text="Switch to a wallet with a spend key to pay this contact."/>
+                                       Text="To pay a contact, copy the address and use Tools, Offline signing, or switch to a wallet with a spend key."/>
                         </StackPanel>
                     </Grid>
 

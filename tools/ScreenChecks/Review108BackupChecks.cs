@@ -112,6 +112,16 @@ internal static partial class Program
                         failed.Add($"{theme}: shown={shown}, names the service='{text}', focus on '{focused}', Save encrypted instead shown={encrypted}");
                     }
 
+                    Rect card = BoxIn(window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "Sheet"), window);
+                    foreach (string id in new[] { "Sync.ChooseAnother", "Sync.SaveEncrypted", "Sync.SaveHere" })
+                    {
+                        Rect button = BoxIn(Find<Button>(window, id), window);
+                        if (button.Left < card.Left + 27.5 || button.Right > card.Right - 27.5 || button.Bottom > card.Bottom - 23.5)
+                        {
+                            failed.Add($"{theme}: {id} {button} leaves the card {card}");
+                        }
+                    }
+
                     MeasureText(window, theme, "question text", "Sync.Text", failed);
                     MeasureText(window, theme, "question title", "Sync.Title", failed);
                     SaveFrame(window, outDir, "backup-sync-question" + suffix);
