@@ -11,8 +11,8 @@ told from a real one, either from the file or from inside the decoy.
 The vault is sealed with AES-256-GCM under an Argon2id key. Monero key derivation, transaction signing and proofs use the official
 `monero-wallet-rpc` on loopback. Xrypt also checks address checksums locally. A built-in Tor
 client, installed only after its signature verifies, carries node traffic and fails closed. Clipboard and
-lookalike-address checks, and the optional Enhanced Security mode on Windows, make the common wallet malware
-techniques harder to use.
+lookalike-address checks, and the optional Enhanced Security mode on Windows and, for memory alone, Linux, make the common wallet
+malware techniques harder to use.
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-beta%2C%20unaudited-red" alt="Status: beta, unaudited" />
@@ -121,18 +121,18 @@ to watch and drive a wallet. [SECURITY.md](SECURITY.md#enhanced-security) descri
   <img src="docs/screenshots/settings-enhanced-security.png" width="70%" alt="Settings with Enhanced Security" />
 </p>
 
-Settings, Enhanced Security (Windows, off by default) closes the common ways malware watches and drives a
-wallet. While it is on:
+Settings, Enhanced Security (Windows and Linux, off by default) closes the common ways malware watches and drives a
+wallet. On Linux it protects memory only. While it is on:
 
 | Protection | Effect |
 |---|---|
-| Screen capture | Screenshots, recordings, Windows Recall and screen sharing show nothing where Xrypt is (`WDA_EXCLUDEFROMCAPTURE`, the protection VeraCrypt uses). |
+| Screen capture | On Windows, screenshots, recordings, Windows Recall and screen sharing show nothing where Xrypt is (`WDA_EXCLUDEFROMCAPTURE`, the protection VeraCrypt uses). |
 | Input | Only key presses and clicks that Windows reports as coming from a device (keyboard, mouse, touchscreen or pen) act. Input injected with `SendInput`, and faked window messages, the way hidden-VNC malware drives a window, are dropped. |
-| Accessibility | The window answers no UI Automation or MSAA requests, so other programs can neither read its text (an address, a balance, a seed being shown) nor press its buttons that way. |
-| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
-| Hidden desktops | Xrypt refuses to start on a desktop other than the one you see, since hidden-VNC malware runs its programs on a desktop of its own. |
+| Accessibility | On Windows, the window answers no UI Automation or MSAA requests, so other programs can neither read its text (an address, a balance, a seed being shown) nor press its buttons that way. |
+| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Linux, only root can take one of Xrypt or its monero-wallet-rpc, from the next start on. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
+| Hidden desktops | On Windows, Xrypt refuses to start on a desktop other than the one you see, since hidden-VNC malware runs its programs on a desktop of its own. |
 
-A green border around the window shows that it is on. Turning it on asks for one click within 20 seconds and
+On Windows, a green border around the window shows that it is on. Turning it on asks for one click within 20 seconds and
 turns itself off again if that click does not get through. Turning it off in Settings takes your password.
 Screen readers, voice control, password-manager auto-type and remote-control tools cannot operate Xrypt while it
 is on. The steps are in [the guide](#enhanced-security-1), and the limits in
@@ -659,6 +659,11 @@ every day. Files carry the payment between them, on a USB stick for example. Use
 2. On the online computer, add the same wallet as watch-only with its address and private view key. Set *Scan from* to a
    block before the first payment to this wallet. A wallet created without a connection does not know the current height.
 
+<p align="center">
+  <img src="docs/screenshots/settings-no-connection.png" width="49%" alt="Settings with No connection chosen on the offline computer" />
+  <img src="docs/screenshots/offline-watch.png" width="49%" alt="Offline signing in a watch-only wallet: pay, export outputs, import key images" />
+</p>
+
 **Key images** show the watch-only wallet which coins are spent. It needs them before it can prepare a payment, and again
 for coins that arrive later.
 
@@ -675,6 +680,11 @@ for coins that arrive later.
    Compare each address with the one the recipient gave you, not with the other computer. Type your password and press
    *Sign*, then save the signed file.
 3. Online: *Open signed payment*, check it, and press *Send now*.
+
+<p align="center">
+  <img src="docs/screenshots/offline-sign.png" width="49%" alt="Offline signing on the computer without a connection: open a payment, export key images" />
+  <img src="docs/screenshots/offline-review-sign.png" width="49%" alt="The review before signing: recipient, fee and change read from the payment itself" />
+</p>
 
 If the answer of the node is lost, the wallet marks the payment as one to check. Look for it in History. You can open the
 same signed file and send it again without paying twice, because it spends the same coins. A payment prepared and signed a
@@ -784,6 +794,8 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/extension-popup.png" alt="The extension popup" width="300" /><br/>The extension popup, which holds nothing. | <img src="docs/screenshots/wallet-send-confirm-request.png" alt="Confirming a browser request" /><br/>A browser request, sent only after Send now. |
 | <img src="docs/screenshots/wallet-request-held.png" alt="A held request" /><br/>A request held behind Open it while the form is in use. | <img src="docs/screenshots/wallet-notice-integrity.png" alt="The integrity check warning" /><br/>The integrity check reporting a changed browser connection. |
 | <img src="docs/screenshots/settings-enhanced-security.png" alt="Enhanced Security" /><br/>Enhanced Security on Windows, off by default. | <img src="docs/screenshots/wallet-enhanced-security-light.png" alt="Enhanced Security on in the light theme" /><br/>The green border of Enhanced Security, light theme. |
+| <img src="docs/screenshots/settings-enhanced-security-linux.png" alt="Enhanced Security on Linux" /><br/>Enhanced Security on Linux, off by default, with what it cannot stop. | <img src="docs/screenshots/settings-no-connection.png" alt="No connection" /><br/>No connection, for a computer that only signs payments. |
+| <img src="docs/screenshots/offline-watch.png" alt="Offline signing, online side" /><br/>Offline signing in the watch-only wallet. | <img src="docs/screenshots/offline-review-sign.png" alt="Offline signing, review" /><br/>The payment as the offline computer decoded it, before signing. |
 | <img src="docs/screenshots/history-export.png" alt="Export CSV" /><br/>Export CSV: which rows, and whether notes and transaction IDs go in. | <img src="docs/screenshots/add-wallet-encrypted-backup.png" alt="Restoring from an encrypted backup" /><br/>Add a wallet from an encrypted seed backup. |
 | <img src="docs/screenshots/settings-update.png" alt="Check for updates" /><br/>Check for updates, only when pressed: a newer release and its page. | <img src="docs/screenshots/wallet-node-pill.png" alt="Node connection details" /><br/>How the node connection is protected, beside the route. |
 | <img src="docs/screenshots/settings-price-rates.png" alt="Price rates" /><br/>Price rates, off by default, with what each service learns. | <img src="docs/screenshots/settings-appearance.png" alt="Appearance" /><br/>Dark, Light, Monero, Dreamland, Regal, Sinister, or the system's choice. |
@@ -822,6 +834,11 @@ before your oldest unspent coin, with how many blocks each unlock then skips and
 Nothing changes until you confirm it. The balance stays the same, because every unspent coin the scan found is in a
 later block. There is no suggestion while the wallet is syncing, for about a day after a payment, for a gain of less than
 10,000 blocks (about two weeks), or for a watch-only wallet, which cannot tell what was spent.
+
+<p align="center">
+  <img src="docs/screenshots/wallet-manage-later-start.png" width="49%" alt="A suggested later start for an old wallet, with the blocks skipped and the payments that leave History" />
+  <img src="docs/screenshots/wallet-manage-first-height.png" width="49%" alt="After the change: the first height, and the button that scans from it again" />
+</p>
 
 - A payment you sent after the new height with older coins shows its change as received.
 - *Scan from the first height again* brings the older payments back. If you restore the wallet from its written seed,
