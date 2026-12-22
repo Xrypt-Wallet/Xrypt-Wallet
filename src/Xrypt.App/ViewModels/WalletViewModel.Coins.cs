@@ -263,6 +263,7 @@ public sealed partial class WalletViewModel
     internal void SetCoins(IReadOnlyList<OwnedOutput> outputs)
     {
         _outputs = outputs;
+        OnPropertyChanged(nameof(BalanceLabel));
         RebuildCoinRows();
     }
 

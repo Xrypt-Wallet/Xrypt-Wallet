@@ -18,7 +18,11 @@ public enum TorState
 
 /// <summary>Thrown when the built-in Tor is not connected, so traffic that must use it cannot be
 /// sent.</summary>
-public sealed class TorNotReadyException(string message, Exception? inner = null) : Exception(message, inner);
+public class TorNotReadyException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>Thrown when the chosen route cannot carry the address of a node (<see
+/// cref="Xrypt.Engine.Rpc.NodeProbe.RouteProblem"/>). Nothing was sent, and only that node is concerned.</summary>
+public sealed class NodeNeedsRouteException(string message) : TorNotReadyException(message);
 
 /// <summary>The bridges chosen in the settings: <see cref="TorBridgeConfig.Modes"/>, the pasted lines, and whether
 /// settings that could not be read leave the choice unknown, in which case Tor does not start until they are
@@ -203,6 +207,11 @@ public sealed partial class TorController : ObservableObject
             if (_stopping)
             {
                 throw new TorNotReadyException(StoppedWhileStarting);
+            }
+
+            if (_staysOffline())
+            {
+                throw new TorNotReadyException(AppServices.StaysOfflineText); // saved while this start waited for a stop
             }
 
             string binary = ResolveBinary();

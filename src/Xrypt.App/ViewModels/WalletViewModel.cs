@@ -326,8 +326,14 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Gets the label for the balance. A watch-only wallet cannot tell which outputs were
     /// spent (that needs the spend key), so it shows what was received instead of calling it a
-    /// balance.</summary>
-    public string BalanceLabel => IsOffline ? "BALANCE · NOT UPDATED" : IsViewOnly ? "RECEIVED · SPENDING NOT VISIBLE" : "BALANCE";
+    /// balance. Once the key image of every coin is imported, what was spent is subtracted.</summary>
+    public string BalanceLabel => IsOffline ? "BALANCE · NOT UPDATED"
+        : !IsViewOnly ? "BALANCE"
+        : _outputs.Count > 0 && _outputs.All(OfflineSigning.HasKeyImage) ? "BALANCE · AS OF THE LAST KEY IMAGES"
+        : "RECEIVED · SPENDING NOT VISIBLE";
+
+    /// <summary>Gets whether the label changes what the amount means, so a low window keeps it.</summary>
+    public bool BalanceIsQualified => IsOffline || IsViewOnly;
 
     private string SpendableWord => IsViewOnly ? "Unlocked" : "Spendable";
 
@@ -544,6 +550,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         Addresses.Clear();
         ReceiveAddress = string.Empty;
         ReceiveNotice = string.Empty;
+        ForgetReserveProof();
         OnPropertyChanged(nameof(SendAddressLookalike)); // knowledge of the other accounts stays (_knownByAccount)
         RequestRefreshSoon();
         _ = SoftRefreshAsync();
@@ -1291,7 +1298,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
         if (Has(m, "no connection to daemon") || Has(m, "connection to daemon"))
         {
-            return "The connection to the node was lost. Check the node in Settings, or try again soon.";
+            return "The connection to the node was lost. Check the node in Manage wallet, Name & node, or try again soon.";
         }
 
         if (Has(m, "double spend") || Has(m, "tx not possible") || Has(m, "transaction was rejected"))

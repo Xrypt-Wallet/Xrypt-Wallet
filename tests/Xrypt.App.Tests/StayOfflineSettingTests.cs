@@ -37,6 +37,22 @@ public sealed class StayOfflineSettingTests : IDisposable
         Assert.True(again is { StayOffline: true, UseBuiltInTor: true, ProxyAddress: "127.0.0.1:9150" });
     }
 
+    /// <summary>A text or a name that is no valid Unicode, and a name that is there twice, ask for a review and end neither the
+    /// start nor a save.</summary>
+    [Theory]
+    [InlineData("""{ "ReviewPending": "\ud800", "ProxyAddress": "" }""")]
+    [InlineData("""{ "ReviewPending": "x", "ProxyAddress": "", "ProxyAddress": "127.0.0.1:9150" }""")]
+    [InlineData("""{ "ReviewPending": "x", "\ud800": 1 }""")]
+    [InlineData("""{ "ReviewPending": "x", "DefaultDaemonAddress": "\ud800" }""")]
+    [InlineData("""{ "ReviewPending": "x", "Unknown": { "Inner": ["\ud800"] } }""")]
+    public void ADamagedFileIsReviewedAndCanBeSaved(string json)
+    {
+        AppSettings loaded = Load(json);
+        Assert.True(loaded.NeedsReview);
+        _ = loaded.Save(Path.Combine(_dir, "settings.json"));
+        Assert.True(AppSettings.Load(Path.Combine(_dir, "settings.json")).NeedsReview);
+    }
+
     [Fact]
     public void AValueThatCannotBeReadStaysOffline() =>
         Assert.True(Load("""{ "UseBuiltInTor": true, "ProxyAddress": "", "StayOffline": "maybe" }""").StayOffline);

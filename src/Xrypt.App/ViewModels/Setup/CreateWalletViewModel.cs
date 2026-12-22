@@ -1379,13 +1379,13 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             // The same rule as AddWalletViewModel: importing without the binary would skip the
             // address confirmation and seal a seed that was never opened.
             Error = "Importing a seed needs monero-wallet-rpc, so that the address of the wallet can be " +
-                    "checked before sealing. Install it (Download & install) and try again.";
+                    "checked before sealing. Install it in Settings, Backend, then type your seed again.";
             return (false, null);
         }
         catch (Exception ex) when ((ex as TorNotReadyException ?? ex.InnerException as TorNotReadyException) is { } route)
         {
             // Nothing was asked, so nothing is known about the seed; the route stopped it.
-            Error = AppServices.Instance.Settings.NeedsReview
+            Error = AppServices.Instance.Settings.NeedsReview || route is NodeNeedsRouteException
                 ? route.Message
                 : $"Tor is not installed or connected yet, so the {what} cannot be checked. {route.Message}";
             return (false, null);

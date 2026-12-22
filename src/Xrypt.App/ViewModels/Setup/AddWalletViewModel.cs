@@ -706,6 +706,12 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             return;
         }
 
+        if (AppServices.Instance.NodeRouteProblem(DaemonAddress) is { } route)
+        {
+            Error = route; // or the wallet check below would blame the seed
+            return;
+        }
+
         WalletCredentials? wallet = BuildWallet(name);
         if (wallet is null)
         {

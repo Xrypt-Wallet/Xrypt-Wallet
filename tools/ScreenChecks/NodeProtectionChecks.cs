@@ -20,7 +20,18 @@ internal static partial class Program
     {
         var failed = new List<string>();
         CheckProtectionStates(failed);
-        CheckProtectionFollowsTheNode(failed);
+        AppSettings settings = AppServices.Instance.Settings;
+        (bool tor, string proxy) = (settings.UseBuiltInTor, settings.ProxyAddress);
+        try
+        {
+            (settings.UseBuiltInTor, settings.ProxyAddress) = (false, "127.0.0.1:9050"); // an .onion node needs a route that carries it
+            CheckProtectionFollowsTheNode(failed);
+        }
+        finally
+        {
+            (settings.UseBuiltInTor, settings.ProxyAddress) = (tor, proxy);
+        }
+
         CheckProtectionScreens(outDir, failed);
         Expect(failed.Count == 0,
             "Node protection ok: the status label names each connection state, follows a switch of node and a failover, is readable and laid out in every theme, explains itself in a flyout that links to Manage, Name & node, and Manage shows the same words under the address.",

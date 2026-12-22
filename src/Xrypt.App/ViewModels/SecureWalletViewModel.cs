@@ -346,6 +346,12 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
             }
         }
 
+        if (AppServices.Instance.NodeRouteProblem(parent.DaemonAddress) is { } route)
+        {
+            Error = route; // the node cannot be reached this way, however long the wait
+            return;
+        }
+
         bool firstTime = IsFirstTime;
         bool fromNow = firstTime && RestoreMode == 2;
         Busy = true;
@@ -485,6 +491,10 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
         catch (FileNotFoundException)
         {
             Error = "monero-wallet-rpc is not available, so the wallet cannot open. Set it up in Settings first.";
+        }
+        catch (NodeNeedsRouteException ex)
+        {
+            Error = ex.Message; // Settings changed meanwhile
         }
         catch (TorNotReadyException)
         {

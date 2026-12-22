@@ -108,6 +108,21 @@ internal static partial class Program
             bool remoteHeld = HeldBack(AppServices.Instance.GetNetworkProxyAsync("http://node.example.org:18089"));
             bool walletHeld = HeldBack(AppServices.Instance.GetWalletProxyAsync("http://node.example.org:18089"));
             bool downloadHeld = HeldBack(AppServices.Instance.GetNetworkProxyAsync(null)); // the download of monero-wallet-rpc
+
+            // A name that only Tor or I2P knows is not looked up by any other route.
+            const string Onion = "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:18081";
+            bool i2pHeld = Refused("http://node.example.i2p:18081");
+            (app.UseBuiltInTor, app.ProxyAddress) = (false, string.Empty);
+            bool onionHeld = Refused(Onion) && Refused("http://node.example.i2p:18081");
+            (app.UseBuiltInTor, app.ProxyAddress) = (false, "127.0.0.1:9150");
+            Task<string?> own = AppServices.Instance.GetNetworkProxyAsync(Onion);
+            bool ownProxy = Finished(own, 10) && own.IsCompletedSuccessfully && own.Result == "127.0.0.1:9150";
+            (app.UseBuiltInTor, app.ProxyAddress) = (true, string.Empty);
+            if (!(i2pHeld && onionHeld && ownProxy))
+            {
+                failed.Add($".i2p held on Tor={i2pHeld}, .onion and .i2p held on Direct={onionHeld}, an own proxy reaches both={ownProxy}");
+            }
+
             Task<string?> local = AppServices.Instance.GetNetworkProxyAsync("http://127.0.0.1:38081");
             bool localDirect = Finished(local, 10) && local.IsCompletedSuccessfully && local.Result is null; // stays on this machine
             bool badge = AppServices.Instance.DescribeRoute("http://node.example.org:18089") == "Tor";
@@ -295,6 +310,11 @@ internal static partial class Program
             failed.Add($"choosing: Direct saved and said={direct}, Tor again saved and said={back}");
         }
     }
+
+    /// <summary>Returns whether the node may not be contacted by the chosen route.</summary>
+    private static bool Refused(string node) =>
+        Finished(AppServices.Instance.GetNetworkProxyAsync(node), 30) && AppServices.Instance.GetNetworkProxyAsync(node).IsFaulted
+        && AppServices.Instance.NodeRouteProblem(node) is { Length: > 0 };
 
     /// <summary>Returns whether the route was refused (<see cref="TorNotReadyException"/>), meaning nothing was sent at all.</summary>
     private static bool HeldBack(Task<string?> task) =>

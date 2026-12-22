@@ -63,7 +63,7 @@ public sealed partial class WalletViewModel
 
     /// <summary>Asks <paramref name="address"/> about itself the way this wallet would reach it (<see
     /// cref="NodeProxyAsync"/>), checking its certificate as <paramref name="trust"/> says.</summary>
-    private async Task<DaemonProbe> ProbeNodeAsync(string address, NodeTrust trust, CancellationToken ct, bool startTor) =>
+    internal async Task<DaemonProbe> ProbeNodeAsync(string address, NodeTrust trust, CancellationToken ct, bool startTor) =>
         await MoneroDiagnostics.ProbeDaemonInfoAsync(address, await NodeProxyAsync(address, ct, startTor), trust, ct);
 
     /// <summary>Returns the proxy a request to <paramref name="address"/> takes, the way this wallet would reach it: the
@@ -75,6 +75,16 @@ public sealed partial class WalletViewModel
         if (IsOffline)
         {
             throw new TorNotReadyException(OfflineNodeText);
+        }
+
+        if (AppServices.Instance.Settings.StayOffline)
+        {
+            throw new TorNotReadyException(AppServices.StaysOfflineText); // also for a wallet that is still connected
+        }
+
+        if (AppServices.Instance.NodeRouteProblem(address) is { } problem)
+        {
+            throw new NodeNeedsRouteException(problem);
         }
 
         string targetRoute = AppServices.Instance.DescribeRoute(address);
@@ -367,8 +377,12 @@ public sealed partial class WalletViewModel
     /// otherwise.</summary>
     [ObservableProperty] private string _nodeSwitchNotice = string.Empty;
 
-    private void ShowNodeSwitchNotice(string text, bool noneAnswered)
+    /// <summary>Gets whether the notice is about a changed certificate, which is a warning and not a routine switch.</summary>
+    [ObservableProperty] private bool _nodeNoticeWarns;
+
+    private void ShowNodeSwitchNotice(string text, bool noneAnswered, bool warns = false)
     {
+        NodeNoticeWarns = warns;
         _noticeSaysNoneAnswered = noneAnswered;
         NodeSwitchNotice = text;
         OnPropertyChanged(nameof(NodeSwitchNotice)); // reported again after being closed, so it shows again
@@ -435,12 +449,12 @@ public sealed partial class WalletViewModel
 
     /// <summary>Gets whether a switch is due: the node has been silent for <see cref="NodeFailoverAfter"/> (at least
     /// two checks), a backup exists, and nothing keeps the wallet where it is. Never for a secure wallet, which keeps
-    /// nothing, not even a list.</summary>
+    /// nothing, not even a list, and never once No connection is saved in Settings.</summary>
     internal bool FailoverDue =>
         _nodeFailingSince is { } since && _nodeFailures >= 2
         && SteadyClock.Elapsed(since, Clock()) >= TimeSpan.FromMilliseconds(_failoverAfterMs)
         && (_failoverRestsUntil is not { } rest || SteadyClock.IsDue(rest, Clock()))
-        && _secrets.BackupNodes.Count > 0 && IsReady && !_disposed && !PaymentInFlight && !IsSecureWallet;
+        && _secrets.BackupNodes.Count > 0 && IsReady && !_disposed && !PaymentInFlight && !IsSecureWallet && !AppServices.Instance.Settings.StayOffline;
 
     /// <summary>Switches to the first backup in list order that answers on the chain of this wallet, after the node
     /// stopped answering, by the same path as Switch to this node (a live switch, or a backend restart when the backup
@@ -455,7 +469,7 @@ public sealed partial class WalletViewModel
     /// The restart after the move reads such a backup again, and the wallet offers to pin what it showed.</summary>
     internal async Task FailOverAsync()
     {
-        if (IsSecureWallet || !_nodeGate.Wait(0))
+        if (IsSecureWallet || AppServices.Instance.Settings.StayOffline || !_nodeGate.Wait(0))
         {
             return;
         }
@@ -515,6 +529,10 @@ public sealed partial class WalletViewModel
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                 {
                     return; // locked in the meantime
+                }
+                catch (NodeNeedsRouteException)
+                {
+                    continue; // only this node needs another route, so the next one is tried
                 }
                 catch (TorNotReadyException)
                 {

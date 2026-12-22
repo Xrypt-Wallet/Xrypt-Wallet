@@ -564,7 +564,7 @@ public sealed partial class WalletViewModel
                     : stored
                         ? " In Manage wallet, Name & node, trust the new certificate or remove the pin."
                         : " In Manage wallet, Name & node, trust the new certificate or choose Use without checking."),
-                noneAnswered: true);
+                noneAnswered: true, warns: true);
         }
     }
 

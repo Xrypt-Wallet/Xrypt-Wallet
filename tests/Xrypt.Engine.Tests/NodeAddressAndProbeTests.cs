@@ -150,6 +150,31 @@ public class NodeAddressAndProbeTests
     public void LocalNodeIsTestedDirectly(int mode, string typed, string node) =>
         Assert.Equal(new NodeProbe(false, null), NodeProbe.ForUnsavedSettings(mode, typed, node));
 
+    /// <summary>An .onion or .i2p name on a route that does not carry it goes to a DNS server or a Tor exit, which could
+    /// answer with a node of its own, and the program trusts such a node by its name.</summary>
+    [Theory]
+    [InlineData("http://abcdefghijklmnop.onion:18081", false, false, "needs Tor")]
+    [InlineData("http://ABCDEFGHIJKLMNOP.ONION:18081", false, false, "needs Tor")]
+    [InlineData("http://abcdefghijklmnop.onion:18081", true, false, null)]
+    [InlineData("http://abcdefghijklmnop.onion:18081", false, true, null)]
+    [InlineData("https://node.i2p:18081", false, false, "needs an I2P proxy")]
+    [InlineData("https://node.i2p:18081", true, false, "needs an I2P proxy")]
+    [InlineData("https://node.i2p:18081", false, true, null)]
+    [InlineData("http://node.example:18081", false, false, null)]
+    [InlineData("http://onion.example:18081", false, false, null)]
+    [InlineData("not an address", false, false, null)]
+    [InlineData(null, false, false, null)]
+    public void ANameTheRouteCannotCarryIsRefused(string? node, bool builtInTor, bool ownProxy, string? says)
+    {
+        string? problem = NodeProbe.RouteProblem(node, builtInTor, ownProxy);
+        Assert.Equal(says is null, problem is null);
+        Assert.Contains(says ?? string.Empty, problem ?? string.Empty, StringComparison.Ordinal);
+
+        int mode = builtInTor ? NodeProbe.ModeBuiltInTor : ownProxy ? NodeProbe.ModeOwnProxy : NodeProbe.ModeDirect;
+        Exception? test = Record.Exception(() => NodeProbe.ForUnsavedSettings(mode, "127.0.0.1:9050", node));
+        Assert.Equal(problem, test?.Message); // the test in Settings follows the same rule
+    }
+
     [Fact]
     public void TorAndDirectModesKeepTheirRoutes()
     {

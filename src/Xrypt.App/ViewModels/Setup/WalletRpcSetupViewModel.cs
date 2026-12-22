@@ -71,7 +71,7 @@ public sealed partial class WalletRpcSetupViewModel : ViewModelBase
         ResultText = string.Empty;
         Progress = 0;
         ProgressKnown = false;
-        _cts = new CancellationTokenSource();
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(AppServices.Instance.WhileOnline);
         try
         {
             StageText = AppServices.Instance.Settings.UseBuiltInTor ? "Connecting to Tor\u2026" : string.Empty;

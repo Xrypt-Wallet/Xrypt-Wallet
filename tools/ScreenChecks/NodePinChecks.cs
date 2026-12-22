@@ -320,7 +320,7 @@ internal static partial class Program
                     Settle();
                     bool syncLine = vm.SyncText.StartsWith("The certificate of this node changed", StringComparison.Ordinal);
                     Border callout = Find<Border>(window, "Wallet.NodeSwitched");
-                    bool shown = callout.IsEffectivelyVisible && vm.NodeSwitchNotice.Contains("certificate", StringComparison.Ordinal);
+                    bool shown = callout.IsEffectivelyVisible && callout.Classes.Contains("warning") && vm.NodeSwitchNotice.Contains("certificate", StringComparison.Ordinal);
                     if (theme is AppTheme.Dark or AppTheme.Light)
                     {
                         SaveFrame(window, outDir, "wallet-cert-changed" + suffix);

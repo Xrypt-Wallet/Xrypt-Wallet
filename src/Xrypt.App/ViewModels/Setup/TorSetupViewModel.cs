@@ -65,7 +65,7 @@ public sealed partial class TorSetupViewModel : ViewModelBase
         ResultText = string.Empty;
         Progress = 0;
         ProgressKnown = false;
-        _cts = new CancellationTokenSource();
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(AppServices.Instance.WhileOnline);
         try
         {
             AppSettings s = AppServices.Instance.Settings;

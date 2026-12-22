@@ -596,7 +596,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
         // Enhanced Security is applied only after a successful save. A failed save leaves it unchanged, so
         // a retry still sees the change and applies it.
+        // The route is put back too, or this run would connect in a way that settings.json does not say.
         (bool enhancedBefore, bool confirmedBefore) = (AppServices.Instance.Settings.EnhancedSecurity, AppServices.Instance.Settings.EnhancedSecurityConfirmed);
+        (bool Offline, bool Tor, string Proxy) routeBefore = (AppServices.Instance.Settings.StayOffline, AppServices.Instance.Settings.UseBuiltInTor, AppServices.Instance.Settings.ProxyAddress);
         bool saved = false;
         try
         {
@@ -661,6 +663,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 OnPropertyChanged(string.Empty);
             }
 
+            if (s.StayOffline)
+            {
+                AppServices.Instance.EndDownloads();
+            }
+
             ApplyTorSetting(torWasOn, torPathBefore != torPath);
             Bridges.Refresh(); // the review is over, and the tor in use may be another
             AfterSave(enhancedChanged);
@@ -695,6 +702,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             if (!saved)
             {
                 (AppServices.Instance.Settings.EnhancedSecurity, AppServices.Instance.Settings.EnhancedSecurityConfirmed) = (enhancedBefore, confirmedBefore);
+                (AppServices.Instance.Settings.StayOffline, AppServices.Instance.Settings.UseBuiltInTor, AppServices.Instance.Settings.ProxyAddress) = routeBefore;
             }
 
             SavedMessage = "Settings could not be saved: " + ex.Message;
@@ -934,7 +942,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
 
         string vaultPath = AppServices.Instance.VaultPath;
-        string? kept = null;
+        string? kept = null, keptCopy = null;
         string tmp = vaultPath + ".tmp";
         try
         {
@@ -954,6 +962,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             // ReplaceFile leaves it empty, and the next start puts the new vault back from .tmp.
             VaultStore.RecoverInterruptedSwap(vaultPath); // a vault that lost its name is put back, and then kept below
             VaultStore.DiscardTemporary(vaultPath); // a vault a write cut short left there is overwritten, not truncated
+            keptCopy = VaultStore.KeepRecoveryOfMissingVault(vaultPath); // the copy may be newer than the backup
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp))
             {
                 fs.Write(bytes, 0, bytes.Length);
@@ -991,6 +1000,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             // A failed restore must never leave the user without a vault, so the original is put
             // back.
             string recovery = TryRollbackRestore(vaultPath, kept, tmp);
+            VaultStore.PutRecoveryBack(vaultPath, keptCopy);
             BackupResult = "The backup could not be restored: " + ex.Message + recovery;
         }
     }

@@ -736,7 +736,7 @@ internal static partial class Program
                     NodeGoesQuiet(vm, advance, 3);
                     Settle();
                     Border notice = Find<Border>(window, "Wallet.NodeSwitched");
-                    bool shown = notice.IsEffectivelyVisible;
+                    bool shown = notice.IsEffectivelyVisible && !notice.Classes.Contains("warning");
                     SaveFrame(window, outDir, "wallet-node-switched-" + name);
                     CheckAccessibleNames("wallet-node-switched-" + name, window);
                     if (Xrypt.App.CloseButtons.CloseButtonOf(notice) is { } close)

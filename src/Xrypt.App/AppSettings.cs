@@ -215,6 +215,23 @@ public sealed class AppSettings
         BridgesUnknown = false;
     }
 
+    /// <summary>Saves what the user has reviewed. When the file cannot be written, the review goes on and the network stays
+    /// closed, since the choices are nowhere but on the screen.</summary>
+    public void SaveReviewed(string path)
+    {
+        var review = (NeedsReview, ReviewPending, RouteUnknown, BridgesUnknown);
+        ConfirmReview();
+        try
+        {
+            Save(path);
+        }
+        catch
+        {
+            (NeedsReview, ReviewPending, RouteUnknown, BridgesUnknown) = review;
+            throw;
+        }
+    }
+
     /// <summary>The properties a save may write while <see cref="NeedsReview"/> holds: choices that say
     /// nothing about nodes, routes (Tor, proxy) or programs to run. Everything else, including any property
     /// added later, stays as the file has it until the user reviews Settings.</summary>
@@ -309,8 +326,15 @@ public sealed class AppSettings
         {
             using JsonDocument document = JsonDocument.Parse(text);
             root = document.RootElement.Clone();
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty property in root.EnumerateObject())
+                {
+                    _ = property.Name; // one that is no valid text throws here, and not at each lookup below
+                }
+            }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return DamagedFile(path, settings, "settings.json is damaged, so its choices are unknown.");
         }
@@ -343,7 +367,15 @@ public sealed class AppSettings
 
         if (root.TryGetProperty(nameof(ReviewPending), out JsonElement pending) && pending.ValueKind == JsonValueKind.String)
         {
-            settings.ReviewPending = pending.GetString(); // skipped above because it carries a JsonIgnore condition
+            // Skipped above because it carries a JsonIgnore condition. A text that cannot be read still asks for the review.
+            try
+            {
+                settings.ReviewPending = pending.GetString();
+            }
+            catch (InvalidOperationException)
+            {
+                settings.ReviewPending = "The settings were not checked.";
+            }
         }
 
         if (lost.Contains(nameof(StayOffline)))
@@ -567,9 +599,12 @@ public sealed class AppSettings
     {
         try
         {
-            return JsonNode.Parse(text) as JsonObject;
+            var json = JsonNode.Parse(text) as JsonObject;
+            _ = json?.Count; // reads the names now: one that is there twice throws here
+            _ = json?.ToJsonString(); // and this reads the values: text that is no valid Unicode throws here, not at the save
+            return json;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

@@ -96,6 +96,20 @@ public sealed class AppServices
     /// <summary>Said wherever something would need a connection while <see cref="AppSettings.StayOffline"/> is on.</summary>
     internal const string StaysOfflineText = "No connection is selected in Settings, so Xrypt contacts nothing.";
 
+    private CancellationTokenSource _online = new();
+
+    /// <summary>Gets a token for a download, canceled when No connection is saved while the download runs.</summary>
+    internal CancellationToken WhileOnline => _online.Token;
+
+    /// <summary>Ends the downloads under way, because No connection was saved.</summary>
+    internal void EndDownloads()
+    {
+        CancellationTokenSource ended = _online;
+        _online = new CancellationTokenSource();
+        ended.Cancel();
+        ended.Dispose();
+    }
+
     /// <summary>Returns the SOCKS proxy for traffic to <paramref name="destination"/> (a node URL, or null for general
     /// internet traffic such as downloads). That is the built-in Tor when it is on (started and awaited here, so
     /// nothing leaves directly in the meantime), otherwise the user's own proxy, otherwise null for a direct
@@ -104,7 +118,7 @@ public sealed class AppServices
     /// traffic never leaves the machine.</summary> <exception cref="TorNotReadyException">Thrown when built-in Tor is
     /// on but could not connect, or when the settings wait for review (<see cref="AppSettings.NeedsReview"/>; a node
     /// on this computer is still reachable), and for every destination while <see cref="AppSettings.StayOffline"/> is
-    /// on.</exception>
+    /// on. A <see cref="NodeNeedsRouteException"/> for an .onion or .i2p node the route cannot carry.</exception>
     public async Task<string?> GetNetworkProxyAsync(string? destination, CancellationToken ct = default)
     {
         if (Settings.StayOffline)
@@ -127,6 +141,11 @@ public sealed class AppServices
             return null;
         }
 
+        if (NodeRouteProblem(destination) is { } problem)
+        {
+            throw new NodeNeedsRouteException(problem);
+        }
+
         if (Settings.UseBuiltInTor)
         {
             return await Tor.EnsureStartedAsync(ct);
@@ -135,6 +154,11 @@ public sealed class AppServices
         string proxy = Settings.ProxyAddress.Trim();
         return proxy.Length > 0 ? proxy : null;
     }
+
+    /// <summary>Returns why the saved route cannot carry the address of the node at <paramref name="destination"/>, or null
+    /// when it can (<see cref="NodeProbe.RouteProblem"/>).</summary>
+    internal string? NodeRouteProblem(string? destination) =>
+        NodeProbe.RouteProblem(destination, Settings.UseBuiltInTor, !Settings.UseBuiltInTor && Settings.ProxyAddress.Trim().Length > 0);
 
     private async Task<string?> GetRateProxyAsync(CancellationToken ct)
     {
@@ -267,7 +291,7 @@ public sealed class AppServices
     public AttemptLimiter AttemptLimiter { get; }
 
     /// <summary>Gets what monero-wallet-rpc resolves to when the user set no explicit path (empty
-    /// when it is not next to the app, not on PATH and not installed by the app).</summary>
+    /// when it is neither installed by the app nor on PATH).</summary>
     public string ResolvedDefaultWalletRpcBinary => ResolveDefaultWalletRpcBinary();
 
     /// <summary>Gets the path used to launch monero-wallet-rpc: the explicit setting, otherwise the
@@ -304,8 +328,7 @@ public sealed class AppServices
             AppSettings.KeepCopyBeforeReviewSave(SettingsPath);
         }
 
-        Settings.ConfirmReview();
-        Settings.Save(SettingsPath);
+        Settings.SaveReviewed(SettingsPath);
     }
 
     /// <summary>Returns the hash a program (a monero-wallet-rpc or tor the installer did not place) was
@@ -441,21 +464,15 @@ public sealed class AppServices
         string exe = ExecutableLocator.WalletRpcFileName;
 
         // A copy placed by the in-app installer comes first, and only while its bytes still match the
-        // hash recorded after the signed checksum check, because a binary next to the app or on PATH can
-        // be replaced by whoever can write those folders. The user's own copy follows, next to this
-        // binary and then on PATH; either runs only from a folder others cannot change and with the hash
-        // first seen (ReleaseVerifier). The result is always an absolute path, because the launcher
-        // refuses bare names.
+        // hash recorded after the signed checksum check. The user's own copy on PATH follows, which runs
+        // only from a folder others cannot change and with the hash first seen (ReleaseVerifier). The
+        // folder of this program is not searched: the zip can be unpacked in Downloads, where a file of
+        // that name may be one the user never chose. The result is always an absolute path, because the
+        // launcher refuses bare names.
         string? installed = Xrypt.Engine.Provisioning.WalletRpcInstaller.FindInstalledVerified(WalletRpcInstallRoot);
         if (installed is not null)
         {
             return installed;
-        }
-
-        string local = Path.Combine(AppContext.BaseDirectory, exe);
-        if (File.Exists(local))
-        {
-            return local;
         }
 
         // An install whose hashes do not match (or whose install.json is missing) is not offered, because

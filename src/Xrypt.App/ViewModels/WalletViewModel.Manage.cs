@@ -313,6 +313,18 @@ public sealed partial class WalletViewModel
             return (NodeMoveResult.HeldBack, "This wallet is still starting. Pick the node again once it has started.");
         }
 
+        // The wallet keeps the connection it was opened with, and only that one.
+        if (AppServices.Instance.Settings.StayOffline)
+        {
+            return (NodeMoveResult.Refused, AppServices.StaysOfflineText);
+        }
+
+        // The backend would look such a name up in DNS, or hand it to a Tor exit.
+        if (AppServices.Instance.NodeRouteProblem(address) is { } problem)
+        {
+            return (NodeMoveResult.Refused, problem);
+        }
+
         // The backend keeps its route to nodes (see NodeSwitchNeedsRestart). When the new node needs the other
         // route, the backend is restarted for it; a live switch never bypasses Tor. Not while a payment is being
         // confirmed or sent.
@@ -884,7 +896,8 @@ public sealed partial class WalletViewModel
             // The skipped blocks are also where the scan learned of addresses that another copy of this wallet issued.
             // Without them it would not recognize a coin at such an address, even one after the new height. The counts
             // stay when the save fails, because those addresses exist either way.
-            foreach ((uint account, uint count) in scan?.AddressCounts ?? new Dictionary<uint, uint>())
+            // A wallet without a connection scans nothing, and what it lists beyond the saved addresses came from a file.
+            foreach ((uint account, uint count) in IsOffline || scan is null ? new Dictionary<uint, uint>() : scan.AddressCounts)
             {
                 _secrets.SubaddressCounts[account] = Math.Max(_secrets.SubaddressCounts.GetValueOrDefault(account), count);
             }
@@ -958,7 +971,7 @@ public sealed partial class WalletViewModel
 
         try
         {
-            (uint index, _) = await _wallet.NewAccountAsync(_cts.Token);
+            uint index = await NextAccountAsync(_cts.Token);
             _secrets.SubaddressCounts[index] = Math.Max(_secrets.SubaddressCounts.GetValueOrDefault(index), 1);
             if (label.Length > 0)
             {
@@ -989,6 +1002,31 @@ public sealed partial class WalletViewModel
         {
             Notice("No account could be created: " + Friendly(ex), error: true);
         }
+    }
+
+    /// <summary>Gets or sets what counts the accounts of the backend instead of asking it (for the checks).</summary>
+    internal Func<int>? AccountCountForCheck { get; set; }
+
+    /// <summary>Returns the index of a new account. On the computer that signs, an imported file has already added the
+    /// accounts of the other computer to the running wallet, and the vault saves them only when the user makes them here.
+    /// The next one of those is then taken, so that both computers count the same.</summary>
+    internal async Task<uint> NextAccountAsync(CancellationToken ct)
+    {
+        if (OfflineSigns)
+        {
+            uint next = 0;
+            while (_secrets.SavedAddresses(next) > 0)
+            {
+                next++;
+            }
+
+            if (next < (AccountCountForCheck?.Invoke() ?? (await _wallet.GetAccountsAsync(ct)).Accounts.Count))
+            {
+                return next;
+            }
+        }
+
+        return (await _wallet.NewAccountAsync(ct)).index;
     }
 
     [RelayCommand]

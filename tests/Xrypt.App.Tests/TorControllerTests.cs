@@ -88,6 +88,31 @@ public sealed class TorControllerTests
         return Task.CompletedTask;
     });
 
+    /// <summary>A start waits for a stop in progress. No connection saved meanwhile keeps Tor off.</summary>
+    [Fact]
+    public Task NoConnectionSavedWhileAStartWaitsKeepsTorOff() => UiThread.RunAsync(async () =>
+    {
+        bool offline = false;
+        int created = 0;
+        var tor = new TorController(() => Path.GetTempPath(), () => Path.GetTempPath(), () => "/bin/tor", () => true, null, () => offline);
+        tor.NewProcess = (_, _, _, _) =>
+        {
+            created++;
+            Thread.Sleep(200); // the start is under way when the stop comes
+            throw new IOException("no tor in the tests");
+        };
+        Task first = tor.EnsureStartedAsync();
+        Task stop = tor.StopAsync();
+        Assert.True(tor.StopInFlight);
+        int before = created;
+        Task waiting = tor.EnsureStartedAsync(); // a wallet that opens, for example
+        offline = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => first);
+        await stop;
+        await Assert.ThrowsAsync<TorNotReadyException>(() => waiting);
+        Assert.Equal(before, created);
+    });
+
     [Fact]
     public void RestartsResetOnlyAfterAStableRun()
     {

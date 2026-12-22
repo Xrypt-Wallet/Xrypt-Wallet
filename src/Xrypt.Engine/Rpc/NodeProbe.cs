@@ -48,7 +48,34 @@ public readonly record struct NodeProbe(bool StartBuiltInTor, string? Proxy)
             return new NodeProbe(false, proxy);
         }
 
+        if (RouteProblem(daemonAddress, builtInTor: networkMode == ModeBuiltInTor, ownProxy: false) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
         return new NodeProbe(networkMode == ModeBuiltInTor, null);
+    }
+
+    /// <summary>Returns why the node at <paramref name="address"/> may not be contacted by the chosen route, or null when it
+    /// may. An .onion name means something only to Tor, and an .i2p name only to an I2P proxy. On another route the name
+    /// goes to a DNS server or a Tor exit, which can answer with a server of its own, while the program trusts such a node
+    /// by its name alone.</summary>
+    public static string? RouteProblem(string? address, bool builtInTor, bool ownProxy)
+    {
+        if (ownProxy || !DaemonAddress.TryParse(address, out Uri uri))
+        {
+            return null;
+        }
+
+        string host = uri.IdnHost.TrimEnd('.');
+        if (host.EndsWith(".i2p", StringComparison.OrdinalIgnoreCase))
+        {
+            return "An .i2p node needs an I2P proxy. Set it as your own SOCKS proxy in Settings, or choose another node.";
+        }
+
+        return !builtInTor && host.EndsWith(".onion", StringComparison.OrdinalIgnoreCase)
+            ? "An .onion node needs Tor. Choose the built-in Tor or your own SOCKS proxy in Settings, or choose another node."
+            : null;
     }
 
     /// <summary>Returns true for host:port without a scheme and with a port from 1 to 65535, the only form the
