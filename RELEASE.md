@@ -255,8 +255,9 @@ seven expected files, and the release notes name the SDK, Inno Setup and WiX ver
 image decides the installer tools; the pinned versions are installed only where the image has none). It attests the
 files it attaches (who built them, from which commit and run) when GitHub can store an attestation for the
 repository, and the release notes say so. Check one with `gh attestation verify <file> --repo <owner>/<repo>`, which
-tells you what a `SHA256SUMS` made in the same run cannot. The Apple Silicon package is built on an Intel Mac and is
-not started before it ships.
+tells you what a `SHA256SUMS` made in the same run cannot. The Apple Silicon package is built on
+Linux, where the SDK signs it (ad hoc) as it does on a Mac. `tools/check-mac-signature.sh` checks that signature, and
+the program is not started on a Mac before it ships.
 
 The SDK the release is built with is exactly the one `global.json` names. Every workflow reads it from there, no newer
 patch is taken, and Dependabot proposes the next one. Raising it is a reviewed change, because the runtime packs inside

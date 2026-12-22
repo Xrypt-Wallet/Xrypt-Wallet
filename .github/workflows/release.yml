@@ -247,10 +247,10 @@ jobs:
         include:
           - { rid: win-x64,   os: windows-2025, exe: Xrypt.exe }
           - { rid: linux-x64, os: ubuntu-24.04,   exe: Xrypt }
-          # The Apple Silicon package is published from an Intel Mac, because GitHub's Apple Silicon runners (macos-15)
-          # stopped picking up this repository's jobs (capacity). Nothing here runs the package, and the SDK signs it
-          # as on any Mac.
-          - { rid: osx-arm64, os: macos-15-intel, exe: Xrypt }
+          # The Apple Silicon package is published on Linux, because GitHub often has no Mac free for this repository
+          # and a release then cannot be built. The SDK signs the program there as it does on a Mac (ad hoc), and a step
+          # below checks that signature. Nothing here runs the package.
+          - { rid: osx-arm64, os: ubuntu-24.04, exe: Xrypt }
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ needs.plan.outputs.tag }}
@@ -272,6 +272,10 @@ jobs:
         run: |
           bash tools/runtime-packs.sh check # hashes in tools/runtime-packs.sha512, since the lock files cannot describe these packs
           bash tools/runtime-packs.sh locks # the publish restore added nothing beyond the single-file analyzer tasks
+      - name: The macOS program is signed (a Mac with Apple Silicon starts no unsigned program)
+        if: matrix.rid == 'osx-arm64'
+        shell: bash
+        run: bash tools/check-mac-signature.sh out/${{ matrix.exe }}
       # The Linux archive is built from the committed files alone in an SDK image named by digest, by the script anyone can
       # run to rebuild it (RELEASE.md, Reproducible Linux archive). That script publishes with publish-linux.sh, which holds
       # the publish to the lock files and the pinned runtime packs inside the image, and packs with tools/pack-linux.sh.
@@ -301,10 +305,9 @@ jobs:
           if [ "${{ matrix.rid }}" = "win-x64" ]; then
             (cd out && 7z a "../dist/${name}.zip" "${{ matrix.exe }}" "${docs[@]}")
           else
-            # Owner 0 and no runner names, as tools/pack-linux.sh does for Linux, with bsdtar and without ._ metadata
-            # files. Extracted as root, the files then belong to root and not to whichever local account happens to have
-            # the runner's numeric id.
-            COPYFILE_DISABLE=1 tar -C out --uid 0 --gid 0 --uname root --gname wheel -czf "dist/${name}.tar.gz" "${{ matrix.exe }}" "${docs[@]}"
+            # Owner 0 and no runner names, as tools/pack-linux.sh does for Linux. Extracted as root, the files then belong
+            # to root and not to whichever local account happens to have the runner's numeric id.
+            tar --owner=root:0 --group=wheel:0 --mode=u=rwX,go=rX -C out -czf "dist/${name}.tar.gz" "${{ matrix.exe }}" "${docs[@]}"
           fi
       - name: Installer (Windows; unsigned, like the zip)
         if: matrix.rid == 'win-x64'

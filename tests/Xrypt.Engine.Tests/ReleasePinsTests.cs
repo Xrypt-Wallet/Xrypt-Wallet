@@ -76,7 +76,7 @@ public class ReleasePinsTests
         Assert.Contains("actions/attest-build-provenance@", release, StringComparison.Ordinal);
         Assert.Contains("merge-base --is-ancestor", release, StringComparison.Ordinal);
         // No runner account in a tarball: macOS is packed in the workflow, Linux by the shared packing script.
-        Assert.Contains("--uid 0 --gid 0 --uname root --gname wheel", release, StringComparison.Ordinal);
+        Assert.Contains("--owner=root:0 --group=wheel:0", release, StringComparison.Ordinal);
         Assert.Contains("--owner=0 --group=0 --numeric-owner", Read("tools", "pack-linux.sh"), StringComparison.Ordinal);
         Assert.Contains("--require-checksums", release, StringComparison.Ordinal);
 

@@ -53,6 +53,9 @@ public sealed class ReproducibleBuildTests
         Assert.Contains("      - name: Package\n        if: matrix.rid != 'linux-x64'\n", release, StringComparison.Ordinal);
         Assert.Contains("      - name: Publish (single file, self-contained)\n        if: matrix.rid != 'linux-x64'\n", release, StringComparison.Ordinal);
         Assert.Contains($"\"{CiJob}\"", release, StringComparison.Ordinal); // the release waits for the two builds to match
+        // No package waits for a Mac, which GitHub often has none of, and the macOS program built on Linux is checked for its signature.
+        Assert.DoesNotContain("os: macos", release, StringComparison.Ordinal);
+        Assert.Contains("if: matrix.rid == 'osx-arm64'\n        shell: bash\n        run: bash tools/check-mac-signature.sh out/", release, StringComparison.Ordinal);
 
         string ci = Read(".github", "workflows", "ci.yml");
         Assert.Contains($"name: {CiJob}\n", ci, StringComparison.Ordinal);
