@@ -9,6 +9,17 @@ namespace Xrypt.App.Views;
 
 public partial class MainWindow : Window
 {
+    static MainWindow()
+    {
+        // Any pointer, wheel or key input resets the idle lock timer, in this window and in the windows it owns: the file
+        // window that Xrypt draws itself (Enhanced Security on Linux) is one. The handlers tunnel, so they run whatever
+        // handles the event later. Input in a file window of the system never arrives here.
+        PointerMovedEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
+        PointerPressedEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
+        PointerWheelChangedEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
+        KeyDownEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
@@ -19,11 +30,6 @@ public partial class MainWindow : Window
             Classes.Add("motion");
         }
 
-        // Any pointer or key input resets the idle lock timer. The handlers tunnel, so they run
-        // whatever handles the event later.
-        AddHandler(PointerMovedEvent, OnUserActivity, RoutingStrategies.Tunnel);
-        AddHandler(PointerPressedEvent, OnUserActivity, RoutingStrategies.Tunnel);
-        AddHandler(KeyDownEvent, OnUserActivity, RoutingStrategies.Tunnel);
         FitBorderToCorners();
 
         if (Motion.Reduced)
@@ -134,11 +140,20 @@ public partial class MainWindow : Window
     private void UpdateBackdrop() =>
         Backdrop.Calm = _shell?.Current is ViewModels.UnlockViewModel or ViewModels.StartupViewModel;
 
-    private void OnUserActivity(object? sender, RoutedEventArgs e)
+    private static void OnUserActivity(Window window, RoutedEventArgs e)
     {
-        if (!EnhancedSecurity.IgnoresActivity) // while it is on, only device input keeps the wallet unlocked
+        if (EnhancedSecurity.IgnoresActivity)
         {
-            (DataContext as ViewModels.MainWindowViewModel)?.NotifyActivity();
+            return; // while it is on, only device input keeps the wallet unlocked
+        }
+
+        for (WindowBase? at = window; at is not null; at = at.Owner)
+        {
+            if (at is MainWindow { DataContext: ViewModels.MainWindowViewModel shell })
+            {
+                shell.NotifyActivity();
+                return;
+            }
         }
     }
 

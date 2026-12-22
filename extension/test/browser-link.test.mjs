@@ -762,6 +762,8 @@ test("a right-click in a frame names that frame's site, and a frame without a we
     assert.equal(await originFor("about:blank", "https://shop.example/pay", 7), "");
     assert.equal(await originFor("data:text/html,<p>pay</p>", "https://shop.example/pay", 7), "");
     assert.equal(await originFor("about:srcdoc", "https://shop.example/pay"), ""); // no frame id: still a frame
+    assert.equal(await originFor(undefined, "https://shop.example/pay", 7), ""); // a frame that never loaded a page
+    assert.equal(await originFor(undefined, "https://shop.example/pay", 0), "https://shop.example");
     // A blob: frame is named after the site that made it.
     assert.equal(await originFor("blob:https://cdn.example/0b1c2d3e-0000-4000-8000-000000000000", "https://shop.example/", 7), "https://cdn.example");
     assert.equal(await originFor("blob:null/0b1c2d3e-0000-4000-8000-000000000000", "https://shop.example/", 7), "");

@@ -60,21 +60,29 @@ internal static class AddressClipboard
     /// is told plainly what is running on the computer.</summary>
     private static async Task WatchAsync(IClipboard clipboard, string copied, int seq, MainWindowViewModel? shell, Action? swapped)
     {
-        if (await WatchForSwapAsync(() => clipboard.TryGetTextAsync(), clipboard.ClearAsync, copied, () => seq == Volatile.Read(ref _sequence), SwapWatchTime, TimeSpan.FromMilliseconds(100)))
+        bool told = false;
+        await WatchForSwapAsync(() => clipboard.TryGetTextAsync(), clipboard.ClearAsync, copied, () => seq == Volatile.Read(ref _sequence), SwapWatchTime, TimeSpan.FromMilliseconds(100), cleared =>
         {
-            Log.Warn("A different program swapped an address copied from Xrypt for another address.");
-            swapped?.Invoke();
-            shell?.ClipboardSwapped();
-        }
+            if (!told)
+            {
+                told = true;
+                Log.Warn("A different program swapped an address copied from Xrypt for another address.");
+                swapped?.Invoke();
+            }
+
+            shell?.ClipboardSwapped(cleared);
+        });
     }
 
     /// <summary>Runs the watch (a seam for the checks) and returns true when a different address replaced <paramref
-    /// name="copied"/> and was cleared. It keeps checking for the whole <paramref name="duration"/>, or until
-    /// <paramref name="current"/> reports a newer copy. A failed read, or a clipboard that is briefly empty or holds
+    /// name="copied"/>. Each one is cleared, for the whole <paramref name="duration"/> or until <paramref name="current"/>
+    /// reports a newer copy, because the program that swapped it can write its address again. <paramref name="swapped"/>
+    /// is told at the first swap whether the clear worked, and again when that changes. A failed read, or a clipboard that is briefly empty or holds
     /// other text, does not end the watch, because malware may empty or lock the clipboard before writing its own
     /// address.</summary>
-    internal static async Task<bool> WatchForSwapAsync(Func<Task<string?>> read, Func<Task> clear, string copied, Func<bool> current, TimeSpan duration, TimeSpan every)
+    internal static async Task<bool> WatchForSwapAsync(Func<Task<string?>> read, Func<Task> clear, string copied, Func<bool> current, TimeSpan duration, TimeSpan every, Action<bool>? swapped = null)
     {
+        bool? last = null;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (watch.Elapsed < duration && current())
         {
@@ -94,18 +102,23 @@ internal static class AddressClipboard
                 continue;
             }
 
+            bool cleared = true;
             try
             {
                 await clear();
             }
             catch
             {
-                // still true
+                cleared = false; // held open by another program, so the next turn tries again
             }
 
-            return true;
+            if (last != cleared)
+            {
+                last = cleared;
+                swapped?.Invoke(cleared);
+            }
         }
 
-        return false;
+        return last is not null;
     }
 }

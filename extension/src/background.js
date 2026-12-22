@@ -51,12 +51,13 @@ browserApi.contextMenus.onClicked.addListener(async (info) => {
 
 // Returns the origin of the frame holding the selection, since a page can embed another site. A blob: address carries
 // the origin of the site that made it. A frame inside the page with no web address of its own (srcdoc, about:blank,
-// data:) can be written by any frame around it, another site's included, so it is named after no site. Only a
-// selection in the page itself (frame 0, or no frame reported) names the page.
+// data:) can be written by any frame around it, another site's included, so it is named after no site. The browser
+// reports no address at all for a frame that never loaded a page, only its number. Only a selection in the page itself
+// (frame 0, or no frame reported) names the page.
 function selectionOrigin(info) {
   const webOrigin = (url) => originOf(url) || (/^blob:/iu.test(url) ? originOf(url.slice(5)) : "");
-  const inFrame = Boolean(info.frameUrl) && info.frameId !== 0;
-  return webOrigin(inFrame ? info.frameUrl : info.pageUrl || "");
+  const inFrame = info.frameId === undefined ? Boolean(info.frameUrl) : info.frameId !== 0;
+  return webOrigin((inFrame ? info.frameUrl : info.pageUrl) || "");
 }
 
 // Shows a problem on the toolbar button (a "!" with a tooltip) until the next request.

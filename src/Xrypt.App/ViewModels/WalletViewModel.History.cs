@@ -183,7 +183,7 @@ public sealed partial class WalletViewModel
         return after;
     }
 
-    private static bool SameHistory(IReadOnlyList<TransferEntry> shown, IReadOnlyList<TransferEntry> fresh)
+    internal static bool SameHistory(IReadOnlyList<TransferEntry> shown, IReadOnlyList<TransferEntry> fresh)
     {
         if (shown.Count != fresh.Count)
         {
@@ -193,7 +193,8 @@ public sealed partial class WalletViewModel
         for (int i = 0; i < fresh.Count; i++)
         {
             TransferEntry a = shown[i], b = fresh[i];
-            if (a.TxId != b.TxId || a.Type != b.Type || a.Height != b.Height || a.Amount != b.Amount || a.Timestamp != b.Timestamp)
+            if (a.TxId != b.TxId || a.Type != b.Type || a.Height != b.Height || a.Amount != b.Amount || a.Timestamp != b.Timestamp
+                || a.Locked != b.Locked || a.DoubleSpendSeen != b.DoubleSpendSeen)
             {
                 return false;
             }
@@ -369,17 +370,17 @@ public sealed partial class WalletViewModel
         return sb.ToString();
     }
 
-    /// <summary>Quotes a field per RFC 4180 and prefixes a quote to anything a spreadsheet would
+    /// <summary>Quotes a field per RFC 4180 and puts an apostrophe before anything a spreadsheet would
     /// evaluate as a formula (=, +, -, @), because a note is user text and must never become a
-    /// formula.</summary>
+    /// formula. A spreadsheet set to another separator splits the note itself at a semicolon, a tab or a
+    /// line break, and the quotes do not stop that, so the start of each such part counts too, also behind
+    /// spaces and quotes.</summary>
     internal static string CsvField(string value)
     {
-        if (value.Length == 0)
-        {
-            return string.Empty;
-        }
-
-        string v = value is ['=' or '+' or '-' or '@' or '\t' or '\r', ..] ? "'" + value : value;
+        string v = FormulaStart().Replace(value is ['\t' or '\r', ..] ? "'" + value : value, "$1$2'");
         return v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex("(^|[;\\t\\r\\n])([ \"]*)(?=[=+@-])", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex FormulaStart();
 }

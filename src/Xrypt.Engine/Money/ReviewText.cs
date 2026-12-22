@@ -125,12 +125,20 @@ public static class ReviewText
         return $"This request mentions {who}, but the address is not the one saved for {saved}.";
     }
 
-    /// <summary>Lower-cases the text and removes accents, so "Álice" and "alice" read the same.</summary>
+    /// <summary>Lower-cases the text and removes accents, so "Álice" and "alice" read the same. Half a character (a name cut
+    /// inside an emoji) counts as an unknown one, because <see cref="string.Normalize()"/> refuses it.</summary>
     private static string Fold(string? text)
     {
         string trimmed = (text ?? string.Empty).Trim();
         var sb = new StringBuilder(trimmed.Length);
-        foreach (char c in trimmed.Normalize(NormalizationForm.FormD))
+        foreach (Rune rune in trimmed.EnumerateRunes()) // a lone half reads as U+FFFD
+        {
+            sb.Append(rune);
+        }
+
+        string whole = sb.ToString();
+        sb.Clear();
+        foreach (char c in whole.Normalize(NormalizationForm.FormD))
         {
             if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
             {

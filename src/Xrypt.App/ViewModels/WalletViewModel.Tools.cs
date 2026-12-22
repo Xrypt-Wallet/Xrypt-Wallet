@@ -22,6 +22,16 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _verifyResult = string.Empty;
     [ObservableProperty] private bool _verifyOk;
 
+    // A result says "that address" and "this message", so it goes once a field it was made from changes, here and in the
+    // panels below. An answer that arrives after such a change is dropped.
+    partial void OnVerifyTxIdChanged(string value) => ForgetVerifyResult();
+
+    partial void OnVerifyTxKeyChanged(string value) => ForgetVerifyResult();
+
+    partial void OnVerifyAddressChanged(string value) => ForgetVerifyResult();
+
+    private void ForgetVerifyResult() => (VerifyOk, VerifyResult) = (false, string.Empty);
+
     /// <summary>Copies the transaction ID and key of the most recent send into the check
     /// panel.</summary>
     [RelayCommand]
@@ -60,15 +70,25 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        string asked = VerifyTxId;
         try
         {
-            VerifyTxKey = await _wallet.GetTxKeyAsync(VerifyTxId, _cts.Token);
+            string key = await _wallet.GetTxKeyAsync(asked, _cts.Token);
+            if (asked == VerifyTxId)
+            {
+                VerifyTxKey = key;
+            }
         }
         catch (Exception ex)
         {
-            VerifyResult = "No key could be found for that transaction (did this wallet send it?): " + Friendly(ex);
+            VerifyResult = asked == VerifyTxId
+                ? "No key could be found for that transaction (did this wallet send it?): " + Friendly(ex)
+                : string.Empty;
         }
     }
+
+    /// <summary>Gets or sets what the answers of the wallet wait for before they are shown (for the checks).</summary>
+    internal Task? HoldAnswersForCheck { get; set; }
 
     [RelayCommand]
     private async Task VerifyPaymentAsync()
@@ -88,16 +108,22 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        (string TxId, string Key, string Address) asked = (VerifyTxId, VerifyTxKey, VerifyAddress);
+        (bool Ok, string Text) result;
         try
         {
-            (ulong received, ulong confirmations, bool inPool) =
-                await _wallet.CheckTxKeyAsync(VerifyTxId, VerifyTxKey, VerifyAddress, _cts.Token);
-            (VerifyOk, VerifyResult) = DescribeVerifiedPayment(received, confirmations, inPool);
+            (ulong received, ulong confirmations, bool inPool) = await _wallet.CheckTxKeyAsync(asked.TxId, asked.Key, asked.Address, _cts.Token);
+            result = DescribeVerifiedPayment(received, confirmations, inPool);
         }
         catch (Exception ex)
         {
-            VerifyOk = false;
-            VerifyResult = "The payment could not be checked: " + Friendly(ex);
+            result = (false, "The payment could not be checked: " + Friendly(ex));
+        }
+
+        await (HoldAnswersForCheck ?? Task.CompletedTask);
+        if (asked == (VerifyTxId, VerifyTxKey, VerifyAddress))
+        {
+            (VerifyOk, VerifyResult) = result;
         }
     }
 
@@ -136,6 +162,8 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _signature = string.Empty;
     [ObservableProperty] private string _signNotice = string.Empty;
 
+    partial void OnSignMessageChanged(string value) => Signature = SignNotice = string.Empty;
+
     /// <summary>Signs a message with the main address of this wallet, proving control of
     /// it.</summary>
     [RelayCommand]
@@ -161,14 +189,21 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        string message = SignMessage;
+        (string Signature, string Notice) result;
         try
         {
-            Signature = await _wallet.SignMessageAsync(SignMessage, _cts.Token);
-            SignNotice = "Signed with your main address. Share the message, the address and this signature together.";
+            result = (await _wallet.SignMessageAsync(message, _cts.Token),
+                "Signed with your main address. Share the message, the address and this signature together.");
         }
         catch (Exception ex)
         {
-            SignNotice = "The message could not be signed: " + Friendly(ex);
+            result = (string.Empty, "The message could not be signed: " + Friendly(ex));
+        }
+
+        if (message == SignMessage)
+        {
+            (Signature, SignNotice) = result;
         }
     }
 
@@ -183,6 +218,14 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _checkMessageSignature = string.Empty;
     [ObservableProperty] private string _checkMessageResult = string.Empty;
     [ObservableProperty] private bool _checkMessageOk;
+
+    partial void OnCheckMessageChanged(string value) => ForgetCheckedMessage();
+
+    partial void OnCheckMessageAddressChanged(string value) => ForgetCheckedMessage();
+
+    partial void OnCheckMessageSignatureChanged(string value) => ForgetCheckedMessage();
+
+    private void ForgetCheckedMessage() => (CheckMessageOk, CheckMessageResult) = (false, string.Empty);
 
     /// <summary>Checks a signed message against the address of its signer.</summary>
     [RelayCommand]
@@ -202,35 +245,29 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        (string Message, string Address, string Signature) asked = (CheckMessage, CheckMessageAddress, CheckMessageSignature);
+        (bool Ok, string Text) result;
         try
         {
-            (bool good, string signatureType) = await _wallet.VerifyMessageWithTypeAsync(
-                CheckMessage, CheckMessageAddress, CheckMessageSignature, _cts.Token);
-            if (!good)
+            (bool good, string signatureType) = await _wallet.VerifyMessageWithTypeAsync(asked.Message, asked.Address, asked.Signature, _cts.Token);
+            result = (good, signatureType) switch
             {
-                CheckMessageOk = false;
-                CheckMessageResult = "Invalid: the signature does not match this message and address.";
-            }
-            else if (signatureType == "view")
-            {
-                CheckMessageOk = false;
-                CheckMessageResult = "This is not proof of ownership: it was signed with the view key, which shows only that the signer "
-                                     + "can see the payments of this address, not that they can spend from it.";
-            }
-            else if (signatureType == "spend")
-            {
-                CheckMessageOk = true;
-                CheckMessageResult = "Valid: the spend key of that address signed this message.";
-            }
-            else
-            {
-                CheckMessageOk = false;
-                CheckMessageResult = "Not verified: Xrypt does not know this kind of signature. Treat it as unverified.";
-            }
+                (false, _) => (false, "Invalid: the signature does not match this message and address."),
+                (_, "view") => (false, "This is not proof of ownership: it was signed with the view key, which shows only that the signer "
+                                       + "can see the payments of this address, not that they can spend from it."),
+                (_, "spend") => (true, "Valid: the spend key of that address signed this message."),
+                _ => (false, "Not verified: Xrypt does not know this kind of signature. Treat it as unverified."),
+            };
         }
         catch (Exception ex)
         {
-            CheckMessageResult = "The check could not run: " + Friendly(ex);
+            result = (false, "The check could not run: " + Friendly(ex));
+        }
+
+        await (HoldAnswersForCheck ?? Task.CompletedTask);
+        if (asked == (CheckMessage, CheckMessageAddress, CheckMessageSignature))
+        {
+            (CheckMessageOk, CheckMessageResult) = result;
         }
     }
 
@@ -240,6 +277,12 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _reserveMessage = string.Empty;
     [ObservableProperty] private string _reserveProof = string.Empty;
     [ObservableProperty] private string _reserveNotice = string.Empty;
+
+    partial void OnReserveAmountTextChanged(string value) => ForgetReserveProof();
+
+    partial void OnReserveMessageChanged(string value) => ForgetReserveProof();
+
+    private void ForgetReserveProof() => ReserveProof = ReserveNotice = string.Empty;
 
     /// <summary>Proves that this wallet holds at least an amount (empty means the whole account)
     /// without revealing the history of its addresses. Anyone holding the proof learns the proven
@@ -273,27 +316,30 @@ public sealed partial class WalletViewModel
             amount = a;
         }
 
+        (string Amount, string Message, uint Account) asked = (ReserveAmountText, ReserveMessage, AccountIndex);
+        (string Proof, string Notice) result;
         try
         {
             // wallet-rpc excludes frozen coins from a proof, with or without an amount. The coins frozen in the
             // vault are frozen there first, with nothing else querying the wallet in between, as for a payment,
             // because a scan could otherwise find a frozen coin after the freeze and include it in the proof.
             (string? wait, string? proof) = await BuildWithFrozenCoinsAsync(
-                () => _wallet.GetReserveProofAsync(amount, AccountIndex, ReserveMessage, _cts.Token), _cts.Token);
-            if (wait is not null || proof is null)
-            {
-                ReserveNotice = wait is not null ? FrozenProofWait : "The proof could not be created.";
-                return;
-            }
-
-            ReserveProof = proof;
-            ReserveNotice = amount is { } x
-                ? $"Proves {XmrAmount.Format(x)} XMR or more. Share it along with your main address and the message."
-                : "Proves the whole account apart from the coins you froze. Share it along with your main address and the message.";
+                () => _wallet.GetReserveProofAsync(amount, asked.Account, asked.Message, _cts.Token), _cts.Token);
+            result = wait is not null ? (string.Empty, FrozenProofWait)
+                : proof is null ? (string.Empty, "The proof could not be created.")
+                : (proof, amount is { } x
+                    ? $"Proves {XmrAmount.Format(x)} XMR or more. Share it along with your main address and the message."
+                    : "Proves the whole account apart from the coins you froze. Share it along with your main address and the message.");
         }
         catch (Exception ex)
         {
-            ReserveNotice = "The proof could not be created: " + Friendly(ex);
+            result = (string.Empty, "The proof could not be created: " + Friendly(ex));
+        }
+
+        await (HoldAnswersForCheck ?? Task.CompletedTask);
+        if (asked == (ReserveAmountText, ReserveMessage, AccountIndex))
+        {
+            (ReserveProof, ReserveNotice) = result;
         }
     }
 
@@ -309,6 +355,14 @@ public sealed partial class WalletViewModel
     [ObservableProperty] private string _checkReserveProof = string.Empty;
     [ObservableProperty] private string _checkReserveResult = string.Empty;
     [ObservableProperty] private bool _checkReserveOk;
+
+    partial void OnCheckReserveAddressChanged(string value) => ForgetCheckedReserve();
+
+    partial void OnCheckReserveMessageChanged(string value) => ForgetCheckedReserve();
+
+    partial void OnCheckReserveProofChanged(string value) => ForgetCheckedReserve();
+
+    private void ForgetCheckedReserve() => (CheckReserveOk, CheckReserveResult) = (false, string.Empty);
 
     [RelayCommand]
     private async Task CheckReserveProofAsync()
@@ -327,19 +381,26 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        (string Address, string Message, string Proof) asked = (CheckReserveAddress, CheckReserveMessage, CheckReserveProof);
+        (bool Ok, string Text) result;
         try
         {
-            (bool good, decimal total, decimal spent) = await _wallet.CheckReserveProofAsync(CheckReserveAddress, CheckReserveMessage, CheckReserveProof, _cts.Token);
-            CheckReserveOk = good && spent == 0m;
-            CheckReserveResult = !good
+            (bool good, decimal total, decimal spent) = await _wallet.CheckReserveProofAsync(asked.Address, asked.Message, asked.Proof, _cts.Token);
+            result = (good && spent == 0m, !good
                 ? "Invalid: the proof does not match this address and message."
                 : spent == 0m
                     ? $"Valid: that wallet holds at least {XmrAmount.Format(total)} XMR, all of it unspent."
-                    : $"The proof is valid, but {XmrAmount.Format(spent)} of the {XmrAmount.Format(total)} XMR it covers was spent after it was made.";
+                    : $"The proof is valid, but {XmrAmount.Format(spent)} of the {XmrAmount.Format(total)} XMR it covers was spent after it was made.");
         }
         catch (Exception ex)
         {
-            CheckReserveResult = "The check could not run: " + Friendly(ex);
+            result = (false, "The check could not run: " + Friendly(ex));
+        }
+
+        await (HoldAnswersForCheck ?? Task.CompletedTask);
+        if (asked == (CheckReserveAddress, CheckReserveMessage, CheckReserveProof))
+        {
+            (CheckReserveOk, CheckReserveResult) = result;
         }
     }
 

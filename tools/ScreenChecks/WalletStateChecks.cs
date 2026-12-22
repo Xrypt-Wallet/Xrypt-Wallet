@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Avalonia.Controls;
+using Xrypt.App;
 using Xrypt.App.ViewModels;
 using Xrypt.Engine.Logging;
 using Xrypt.Engine.Rpc;
@@ -159,9 +160,16 @@ internal static partial class Program
         TimeSpan left = profile.LockRemaining(10);
         bool nineLeft = Math.Abs((left - TimeSpan.FromMinutes(9)).TotalMilliseconds) < 1000;
 
-        Expect(dueAtOnce && thenWaits && dueLater && nineLeft,
+        // Once the time is over (a sleep can end it), input does not bring it back before the lock has seen it.
+        int limit = AppServices.Instance.AutoLockMinutes;
+        profile.NotifyActivity();
+        p += SteadyClock.DelayTicks((limit * 60_000) + 1000);
+        profile.NotifyActivity();
+        bool staysDue = limit > 0 && profile.LockRemaining(limit) <= TimeSpan.Zero;
+
+        Expect(dueAtOnce && thenWaits && dueLater && nineLeft && staysDue,
             "Clock ok: refreshes and the idle lock follow the monotonic clock.",
-            $"Clock: due at once={dueAtOnce}, then waits={thenWaits}, due after the interval={dueLater}, idle lock left={left}");
+            $"Clock: due at once={dueAtOnce}, then waits={thenWaits}, due after the interval={dueLater}, idle lock left={left}, input after the limit leaves it due={staysDue} (limit {limit})");
     }
 
     /// <summary>Checks that an account switch removes the figures of the last account at once, even while a refresh holds the

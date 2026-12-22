@@ -105,7 +105,7 @@ public sealed class CoinGeckoAdapter : RateAdapter
             rates = found;
             return found.Count > 0;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the second for text that is no valid Unicode
         {
             return false;
         }
@@ -164,7 +164,7 @@ public sealed class CoinpaprikaAdapter : RateAdapter
             rates = new Dictionary<string, decimal>(StringComparer.Ordinal) { [currency] = value };
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the second for text that is no valid Unicode
         {
             return false;
         }
@@ -233,7 +233,7 @@ public sealed class KrakenAdapter : RateAdapter
             rates = new Dictionary<string, decimal>(StringComparer.Ordinal) { [currency] = value };
             return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the second for text that is no valid Unicode
         {
             return false;
         }

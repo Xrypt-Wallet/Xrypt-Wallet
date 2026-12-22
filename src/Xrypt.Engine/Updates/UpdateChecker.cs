@@ -177,7 +177,7 @@ public sealed class UpdateChecker
             tag = name.GetString() ?? string.Empty;
             return tag.Length is > 0 and <= 32;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the second for text that is no valid Unicode
         {
             return false;
         }

@@ -98,6 +98,7 @@ public sealed class RateAdapterTests
     [InlineData("""{"monero":{"usd":152.31,"cad":"x"}}""")] // one bad quote discards the whole answer
     [InlineData("""{"monero":{"usd":152.31}} trailing""")]
     [InlineData("""{"monero":{"usd":152.31},""")] // cut off
+    [InlineData("""{"\ud800xy":1}""")] // a name that is no valid text, long enough to be compared with the one looked for
     public void CoinGeckoRejectsUndocumentedShape(string body)
     {
         Assert.False(new CoinGeckoAdapter().TryParse("USD", Utf8(body), out IReadOnlyDictionary<string, decimal> rates));
@@ -138,6 +139,7 @@ public sealed class RateAdapterTests
     [InlineData("""{"id":"xmr-monero","quotes":{"CAD":{"price":0}}}""")]
     [InlineData("""{"id":"xmr-monero-ai","quotes":{"CAD":{"price":209.5}}}""")] // another asset
     [InlineData("""{"id":5,"quotes":{"CAD":{"price":209.5}}}""")]
+    [InlineData("""{"id":"\ud800","quotes":{"CAD":{"price":209.5}}}""")] // no valid text
     [InlineData("""{"id":"btc-bitcoin","quotes":{"CAD":{"price":209.5}}}""")]
     public void CoinpaprikaRejectsUndocumentedShape(string body)
     {
@@ -185,6 +187,7 @@ public sealed class RateAdapterTests
     [InlineData("""{"error":"none","result":{"XMR/USD":{"c":["152.31","0.5"]}}}""")]
     [InlineData("""{"error":[],"result":{"XMR/USD":{"c":[152.31,0.5]}}}""")] // a number, where the documented price is a string
     [InlineData("""{"error":[],"result":{"XMR/USD":{"c":[]}}}""")]
+    [InlineData("""{"error":[],"result":{"XMR/USD":{"c":["\ud800","0.5"]}}}""")] // no valid text
     [InlineData("""{"error":[],"result":{"XMR/USD":{"c":["abc","0.5"]}}}""")]
     [InlineData("""{"error":[],"result":{"XMR/USD":{"c":["-1","0.5"]}}}""")]
     [InlineData("""{"error":[],"result":{"XMR/USD":{"c":["1e5","0.5"]}}}""")] // an exponent is not the documented text

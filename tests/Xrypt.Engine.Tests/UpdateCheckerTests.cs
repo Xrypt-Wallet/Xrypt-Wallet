@@ -102,6 +102,7 @@ public class UpdateCheckerTests
     [InlineData("""{"tag_name":"v1.0.9","draft":true}""")]
     [InlineData("""{"tag_name":"v1.0.9","prerelease":true}""")]
     [InlineData("""{"tag_name":"latest"}""")]
+    [InlineData("""{"tag_name":"\ud800"}""")] // no valid text
     [InlineData("""{"tag_name":"v1.0.9<script>"}""")]
     [InlineData("""{"tag_name":"v1.0.9 see https://elsewhere.example"}""")]
     [InlineData("""{"tag_name":"v11111.0.0"}""")]

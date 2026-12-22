@@ -30,6 +30,16 @@ public sealed class ReviewTextTests
     public void ShortAndEmptyAddressesAreGrouped(string? text, string expected) =>
         Assert.Equal(expected, ReviewText.InGroupsOfFour(text));
 
+    /// <summary>A name box that is full cuts an emoji in half. Such a name hides no other contact.</summary>
+    [Fact]
+    public void ANameCutInsideAnEmojiHidesNoOtherName()
+    {
+        string cut = new string('x', 59) + "\ud83d";
+        Assert.Equal(["Alice"], ReviewText.NamesMentioned("for alice", [cut, "Alice"]));
+        Assert.Equal(["Al\ude00"], ReviewText.NamesMentioned("for al\ud83d now", ["Al\ude00"]));
+        Assert.Empty(ReviewText.NamesMentioned("\ud83d", ["Alice"]));
+    }
+
     [Fact]
     public void TheEndsAreTheFirstAndLastSixCharacters()
     {

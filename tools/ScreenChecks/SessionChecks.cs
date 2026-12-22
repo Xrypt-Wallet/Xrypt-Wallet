@@ -358,9 +358,23 @@ internal static partial class Program
             return Task.CompletedTask;
         };
         TimeSpan tick = TimeSpan.FromMilliseconds(5), time = TimeSpan.FromSeconds(3);
-        Task<bool> evaded = AddressClipboard.WatchForSwapAsync(Script(mine, "throw", null, "", "lunch at noon", clipper), clear, mine, () => true, time, tick);
+        Task<bool> evaded = AddressClipboard.WatchForSwapAsync(Script(mine, "throw", null, "", "lunch at noon", clipper, null), clear, mine, () => true, TimeSpan.FromMilliseconds(300), tick);
         Run(evaded);
         bool caughtAfterGaps = evaded.Result && cleared == 1;
+
+        // It writes again after the clear, and later holds the clipboard open for a while.
+        var said = new List<bool>();
+        int clears = 0;
+        Task<bool> again = AddressClipboard.WatchForSwapAsync(Script(mine, clipper, "", clipper, clipper, clipper, null),
+            () => ++clears == 3 ? throw new IOException("busy") : Task.CompletedTask, mine, () => true, TimeSpan.FromMilliseconds(300), tick, said.Add);
+        Run(again);
+        bool clearedAgain = again.Result && clears == 4 && said.SequenceEqual([true, false, true]);
+        var warned = new MainWindowViewModel();
+        warned.ClipboardSwapped(cleared: false);
+        bool saysItIsLeft = warned.Notice.Contains("could not clear it", StringComparison.Ordinal);
+        warned.ClipboardSwapped(cleared: true);
+        clearedAgain &= saysItIsLeft && warned.Notice == MainWindowViewModel.ClipboardSwapNotice && warned.NoticesWaitingText.Length == 0;
+
         Task<bool> quiet = AddressClipboard.WatchForSwapAsync(Script(mine, "throw", "", "lunch at noon"), clear, mine, () => true, TimeSpan.FromMilliseconds(300), tick);
         Run(quiet);
         bool userCopyQuiet = !quiet.Result && cleared == 1;
@@ -392,9 +406,9 @@ internal static partial class Program
         Run(GuardedClipboard.ClearIfStillOursAsync(() => Task.FromResult<string?>("copied-later"), () => Task.CompletedTask, null, gap));
         keptNewerCopy &= !GuardedClipboard.RemembersAny;
 
-        Expect(caughtAfterGaps && userCopyQuiet && endsOnNewerCopy && retriedThenForgot && keptWhenFailed && forgotWhenGone && keptNewerCopy,
-            "Clipboard ok: the swap watch outlasts a failed read, an empty clipboard and other text, a failed clear is remembered and retried, and a copy made during a clear stays on record.",
-            $"Clipboard: caught after gaps={caughtAfterGaps}, user copy quiet={userCopyQuiet}, ends on a newer copy={endsOnNewerCopy}, " +
+        Expect(caughtAfterGaps && clearedAgain && userCopyQuiet && endsOnNewerCopy && retriedThenForgot && keptWhenFailed && forgotWhenGone && keptNewerCopy,
+            "Clipboard ok: the swap watch outlasts a failed read, an empty clipboard and other text, clears an address that is written again and says when it could not, a failed clear is remembered and retried, and a copy made during a clear stays on record.",
+            $"Clipboard: caught after gaps={caughtAfterGaps}, cleared again={clearedAgain} ({clears}, {string.Join('/', said)}), user copy quiet={userCopyQuiet}, ends on a newer copy={endsOnNewerCopy}, " +
             $"retried then forgot={retriedThenForgot} (tries {tries}), kept when it kept failing={keptWhenFailed}, forgot once gone={forgotWhenGone}, " +
             $"newer copy kept then cleared={keptNewerCopy}");
     }

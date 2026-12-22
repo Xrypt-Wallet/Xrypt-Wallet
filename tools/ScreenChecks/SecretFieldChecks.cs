@@ -749,12 +749,18 @@ internal static partial class Program
                 opened.Setup.Installing = true;
                 now += Minutes(30);
                 bool rpcKeeps = !shell.CloseIdleLockedSettings() && ReferenceEquals(shell.Current, opened);
+
+                // Input counts during the download, so the screen does not close in front of its user when it ends.
+                shell.NotifyActivity();
                 opened.Setup.Installing = false;
+                now += Minutes(4);
+                bool staysAfter = !shell.CloseIdleLockedSettings() && ReferenceEquals(shell.Current, opened);
+                now += Minutes(2);
 
                 bool closed = shell.CloseIdleLockedSettings() && shell.Current is UnlockViewModel && opened.CurrentPassword.IsEmpty;
-                if (!putOff || !torKeeps || !rpcKeeps || !closed)
+                if (!putOff || !torKeeps || !rpcKeeps || !staysAfter || !closed)
                 {
-                    failed.Add($"Settings: put off by input={putOff}, kept by a Tor install={torKeeps}, by a wallet-rpc install={rpcKeeps}, closed when idle={closed}");
+                    failed.Add($"Settings: put off by input={putOff}, kept by a Tor install={torKeeps}, by a wallet-rpc install={rpcKeeps}, open after input during it={staysAfter}, closed when idle={closed}");
                 }
             }
             else
