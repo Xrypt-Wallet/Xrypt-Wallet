@@ -51,8 +51,9 @@ internal static partial class Program
         return vm;
     }
 
-    private static PaymentReview OfflineReviewOf(string refusal = "", RepeatedPayment repeated = RepeatedPayment.None, ulong unlock = 0, ulong change = 2_121_000_000_000, params ReviewedRecipient[] to) => new()
+    private static PaymentReview OfflineReviewOf(string refusal = "", RepeatedPayment repeated = RepeatedPayment.None, ulong unlock = 0, ulong change = 2_121_000_000_000, uint changeAccount = 0, params ReviewedRecipient[] to) => new()
     {
+        ChangeAccount = changeAccount,
         Recipients = to.Length > 0 ? to : [new ReviewedRecipient(SampleAddress('5', 31), 1_250_000_000_000, IsOwn: false)],
         Fee = 30_660_000,
         Change = change,
@@ -120,6 +121,22 @@ internal static partial class Program
             AppTheme.Apply(AppTheme.Dark);
         }
 
+        // A watch-only wallet calls the amount a balance only once the key image of every coin is known.
+        WalletViewModel watch = OfflineTools(2, offline: false);
+        OwnedOutput Coin(char image) => new() { Amount = 1_000_000_000_000, Unlocked = true, TxHash = SampleTxId(7), KeyImage = image == '0' ? "01" + new string('0', 62) : new string(image, 64) };
+        var labels = new List<string>();
+        foreach (IReadOnlyList<OwnedOutput> coins in new IReadOnlyList<OwnedOutput>[] { [], [Coin('a')], [Coin('a'), Coin('0')] })
+        {
+            watch.SetCoins(coins);
+            labels.Add(watch.BalanceLabel);
+        }
+
+        const string received = "RECEIVED · SPENDING NOT VISIBLE";
+        if (!labels.SequenceEqual([received, "BALANCE · AS OF THE LAST KEY IMAGES", received]))
+        {
+            failed.Add($"watch-only label: {string.Join(" | ", labels)}");
+        }
+
         // Without a connection nothing can be sent from the form either, and the wallet does not claim to be synced.
         WalletViewModel full = OfflineTools(1, offline: true);
         full.SendAddress = SampleAddress('5', 31);
@@ -154,12 +171,23 @@ internal static partial class Program
                     Pump(900);
                     string shown = string.Join('\n', Texts(window));
                     if (TextOf(window, "OfflineReview.Total") != "1.25003066 XMR" || TextOf(window, "OfflineReview.Fee") != "0.00003066 XMR"
-                        || TextOf(window, "OfflineReview.Change") != "2.121 XMR" || !shown.Contains(known, StringComparison.Ordinal)
+                        || TextOf(window, "OfflineReview.Change") != "2.121 XMR" || TextOf(window, "OfflineReview.ChangeLabel") != "Change back to this wallet" || !shown.Contains(known, StringComparison.Ordinal)
                         || Visible(window, "OfflineReview.Unlock") || Visible(window, "OfflineReview.PaymentId") || Visible(window, "OfflineReview.Refusal"))
                     {
                         failed.Add($"ordinary payment: total '{TextOf(window, "OfflineReview.Total")}', fee '{TextOf(window, "OfflineReview.Fee")}', change '{TextOf(window, "OfflineReview.Change")}'");
                     }
 
+                    // Saving writes an unsigned payment, so the keyboard reaches that button and no other step's.
+                    vm.OfflineSheet = new OfflineSheetViewModel(OfflineStep.Save, vm.OfflineSheet!.Recipients, 1_250_030_660_000, 30_660_000);
+                    Pump(900);
+                    if (Find<Button>(window, "OfflineReview.Confirm") is not { Focusable: true, IsTabStop: true, IsEffectivelyEnabled: true })
+                    {
+                        failed.Add("the keyboard cannot reach Save the file");
+                    }
+
+                    SaveFrame(window, outDir, "offline-review-save" + SuffixOf(theme));
+                    vm.ShowReview(OfflineReviewOf());
+                    Pump(900);
                     if (IdOf(window.FocusManager?.GetFocusedElement()) != "OfflineReview.Heading" || Find<Button>(window, "OfflineReview.Confirm") is { Focusable: true })
                     {
                         failed.Add("the focus is not on the heading, or a key press can reach Sign");
@@ -204,6 +232,23 @@ internal static partial class Program
                     }
 
                     SaveFrame(window, outDir, "offline-review-refused" + SuffixOf(theme));
+                    vm.OfflineSheet?.CloseCommand.Execute(null);
+
+                    // Change to an account names it, and one the vault has not saved is not called a stranger's.
+                    vm.ShowReview(OfflineReviewOf(changeAccount: 3));
+                    Pump(900);
+                    if (TextOf(window, "OfflineReview.ChangeLabel") != "Change back to Account #3")
+                    {
+                        failed.Add($"change to an account: '{TextOf(window, "OfflineReview.ChangeLabel")}'");
+                    }
+
+                    vm.OfflineSheet?.CloseCommand.Execute(null);
+                    vm.ShowReview(OfflineReviewOf("Not saved.", change: 0, to: new ReviewedRecipient(foreign, 2_121_000_000_000, IsOwn: true, IsForeignChange: true)));
+                    Pump(900);
+                    if (!string.Join('\n', Texts(window)).Contains("Change to an address of this wallet that Xrypt does not use for change here", StringComparison.Ordinal))
+                    {
+                        failed.Add("change to an account that is not saved is not named as such");
+                    }
                 }
                 finally
                 {

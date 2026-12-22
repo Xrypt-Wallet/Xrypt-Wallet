@@ -73,22 +73,21 @@ public sealed partial class WalletViewModel
         : "To sign with this wallet, choose No connection in Settings on the computer that signs, then lock and unlock. " +
           "On the online computer, add this wallet as watch-only.";
 
-    private OfflineSigning? _offlineSigning;
+    /// <summary>What was signed since the unlock. It outlasts the backend, which a new restore height or Retry restarts.</summary>
+    private readonly SignedMemory _signed = new();
 
-    /// <summary>Gets the signing service of the open backend. One lasts as long as the backend, because it remembers what was
-    /// signed.</summary>
-    private OfflineSigning OfflineSigner => _offlineSigning ??= new OfflineSigning(_wallet, _secrets.Network);
+    internal OfflineSigning OfflineSigner => new(_wallet, _secrets.Network, _secrets.SavedAddresses, _signed);
 
     /// <summary>Starts over for a new backend: what was reviewed or not yet saved belonged to the one before.</summary>
     private void RaiseOffline()
     {
         CloseOffline();
-        _offlineSigning = null;
         OnPropertyChanged(nameof(IsOffline));
         OnPropertyChanged(nameof(OfflineWatches));
         OnPropertyChanged(nameof(OfflineSigns));
         OnPropertyChanged(nameof(OfflineNeeds));
         OnPropertyChanged(nameof(BalanceLabel));
+        OnPropertyChanged(nameof(BalanceIsQualified));
         RaiseNodeProtection();
     }
 
@@ -526,6 +525,7 @@ public sealed partial class WalletViewModel
         var to = review.Recipients.Select(r => (r.Address, r.Amount)).ToList();
         List<ConfirmLine> lines = OfflineLines(to, i => review.Recipients[i] switch
         {
+            { IsForeignChange: true, IsOwn: true } => "Change to an address of this wallet that Xrypt does not use for change here",
             { IsForeignChange: true } => "Change to an address that is not yours",
             { IsOwn: true } => "Address of this wallet",
             _ => null,
@@ -539,6 +539,8 @@ public sealed partial class WalletViewModel
         var sheet = new OfflineSheetViewModel(OfflineStep.Sign, lines, review.Total, review.Fee)
         {
             ChangeText = OfflineSheetViewModel.Xmr(review.Change),
+            ChangeLabel = review.ChangeAccount == 0 ? OfflineSheetViewModel.ChangeToThisWallet
+                : $"Change back to {new AccountChoice(review.ChangeAccount, AccountLabel(review.ChangeAccount)).Name}",
             UnlockText = review.UnlockTime == 0 ? string.Empty : UnlockTimeText(review.UnlockTime),
             PaymentIdText = review.PaymentId.Trim('0').Length == 0 ? string.Empty : review.PaymentId,
             Refusal = review.Refusal,

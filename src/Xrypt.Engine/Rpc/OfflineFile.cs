@@ -142,7 +142,7 @@ public static class OfflineFile
 
         if (fileNetwork != network)
         {
-            throw new OfflineSigningException(OfflineProblem.WrongNetwork, $"This file is for {Name(fileNetwork)}, and this wallet is on {Name(network)}.");
+            throw new OfflineSigningException(OfflineProblem.WrongNetwork, $"This file is for {Name(fileNetwork)}, and this wallet is on {Name(network)}. Switch to a wallet on that network.");
         }
 
         byte[] body;

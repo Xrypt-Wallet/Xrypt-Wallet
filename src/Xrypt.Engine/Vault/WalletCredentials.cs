@@ -297,6 +297,10 @@ public sealed class WalletCredentials
     /// are restored at every open, so a subaddress given to one payer is not given to the next.</summary>
     public Dictionary<uint, uint> SubaddressCounts { get; set; } = new();
 
+    /// <summary>Returns how many addresses of <paramref name="account"/> every open of this wallet creates again, and 0 for an
+    /// account that is not saved here. The wallet backend can know more accounts, which then end with the lock.</summary>
+    public uint SavedAddresses(uint account) => Rpc.MoneroWalletService.RestoredAddresses(SubaddressCounts, account);
+
     /// <summary>Gets or sets subaddress labels keyed "account/index", for example "0/3".</summary>
     public Dictionary<string, string> Labels { get; set; } = new();
 

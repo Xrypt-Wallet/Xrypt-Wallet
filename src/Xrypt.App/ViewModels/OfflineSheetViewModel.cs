@@ -53,6 +53,11 @@ public sealed partial class OfflineSheetViewModel : ObservableObject
     /// <summary>Gets the change, which returns to this wallet; empty on a computer that did not decode it.</summary>
     public string ChangeText { get; init; } = string.Empty;
 
+    internal const string ChangeToThisWallet = "Change back to this wallet";
+
+    /// <summary>Gets where the change goes, with the account when it is not the primary one.</summary>
+    public string ChangeLabel { get; init; } = ChangeToThisWallet;
+
     /// <summary>Gets when the payment unlocks, empty for a normal one.</summary>
     public string UnlockText { get; init; } = string.Empty;
 
@@ -93,9 +98,12 @@ public sealed partial class OfflineSheetViewModel : ObservableObject
         _ => "Check each address before sending. Monero payments are irreversible.",
     };
 
+    /// <summary>Gets whether confirming only writes the unsigned payment to a file, which a key press may do.</summary>
+    public bool IsSaveStep => Step == OfflineStep.Save;
+
     public string ConfirmText => Step switch
     {
-        OfflineStep.Save => "Save file…",
+        OfflineStep.Save => "Save the file…",
         OfflineStep.Sign => "Sign",
         _ => "Send now",
     };

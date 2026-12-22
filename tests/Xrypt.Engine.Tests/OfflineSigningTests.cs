@@ -117,9 +117,18 @@ public sealed class OfflineSigningTests
         return tx;
     }
 
-    private static PaymentReview Assess(TransferDescription tx, bool changeIsOwn = true, ulong[]? signedCoins = null, string[]? signedPayments = null) =>
-        OfflineSigning.Assess(tx, tx.Recipients.Select(r => new ReviewedRecipient(r.Address, r.Amount, IsOwn: false)).ToList(), changeIsOwn, "aa",
-            MoneroNetwork.Mainnet, new HashSet<ulong>(signedCoins ?? []), new HashSet<string>(signedPayments ?? []));
+    /// <summary>Reviews <paramref name="tx"/> in a wallet whose vault has saved accounts 0 to 2.</summary>
+    private static PaymentReview Assess(TransferDescription tx, SubaddressIndex? change = null, bool changeIsForeign = false, params (string Pays, ulong[] Coins)[] signed)
+    {
+        var memory = new SignedMemory();
+        foreach ((string pays, ulong[] coins) in signed)
+        {
+            memory.Add(pays, coins);
+        }
+
+        return OfflineSigning.Assess(tx, tx.Recipients.Select(r => new ReviewedRecipient(r.Address, r.Amount, IsOwn: false)).ToList(),
+            changeIsForeign ? null : change ?? new SubaddressIndex(), account => account <= 2 ? 1u : 0u, "aa", MoneroNetwork.Mainnet, memory);
+    }
 
     [Fact]
     public void AnOrdinaryPaymentIsShownExactlyAndAccepted()
@@ -137,12 +146,118 @@ public sealed class OfflineSigningTests
     [Fact]
     public void ChangeToAnotherWalletIsShownAsAPaymentAndNotSigned()
     {
-        PaymentReview review = Assess(Tx(), changeIsOwn: false);
+        PaymentReview review = Assess(Tx(), changeIsForeign: true);
         ReviewedRecipient first = review.Recipients[0];
-        Assert.True(first.IsForeignChange);
+        Assert.True(first is { IsForeignChange: true, IsOwn: false });
         Assert.Equal((Own, 690ul), (first.Address, first.Amount));
         Assert.Equal((0ul, 1000ul), (review.Change, review.Total));
         Assert.Contains("change", review.Refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ChangeReturnsOnlyToTheMainAddressOfASavedAccount()
+    {
+        PaymentReview saved = Assess(Tx(), new SubaddressIndex { Major = 2 });
+        Assert.Equal((string.Empty, 690ul, 2u), (saved.Refusal, saved.Change, saved.ChangeAccount));
+
+        // The keys are of this wallet, but nobody who restores it would look there.
+        foreach ((SubaddressIndex at, string said) in new[]
+                 {
+                     (new SubaddressIndex { Major = 3 }, "account #3, which is not saved"), (new SubaddressIndex { Major = 1200 }, "account #1200, which is not saved"),
+                     (new SubaddressIndex { Major = 1, Minor = 5000 }, "does not return to an account"),
+                 })
+        {
+            PaymentReview review = Assess(Tx(), at);
+            Assert.Contains(said, review.Refusal, StringComparison.Ordinal);
+            Assert.Equal((0ul, 1000ul, 0u), (review.Change, review.Total, review.ChangeAccount));
+            Assert.True(review.Recipients[0] is { IsForeignChange: true, IsOwn: true, Amount: 690 });
+        }
+    }
+
+    /// <summary>The backend finds every address asked about at one place, as after an import that added accounts.</summary>
+    private static Backend Decoding(uint major, uint minor, int recipients = 1, uint version = 65568)
+    {
+        string viewKey = string.Concat(Enumerable.Repeat("01", 32));
+        string to = string.Join(',', Enumerable.Repeat("{\"address\":\"" + Alice + "\",\"amount\":300}", recipients));
+        ulong paid = 300ul * (ulong)recipients;
+        return new Backend(method => method switch
+        {
+            "get_version" => "{\"version\":" + version + "}",
+            "query_key" => "{\"key\":\"" + viewKey + "\"}",
+            "import_outputs" => "{\"num_imported\":1}",
+            "describe_transfer" => "{\"desc\":[{\"amount_in\":" + (paid + 700) + ",\"amount_out\":" + (paid + 690) + ",\"fee\":10,\"change_amount\":690,\"change_address\":\"" + Own
+                                   + "\",\"extra\":\"" + KeyExtra + "\",\"recipients\":[" + to + "],\"sources\":[{\"amount\":" + (paid + 700) + ",\"global_index\":7}]}]}",
+            "get_address_index" => "{\"index\":{\"major\":" + major + ",\"minor\":" + minor + "}}",
+            "get_address" => "{\"address\":\"" + Own + "\",\"addresses\":[{\"address\":\"" + Alice + "\",\"address_index\":" + minor + "}]}",
+            _ => throw new InvalidOperationException("asked for " + method),
+        });
+    }
+
+    private static string PaymentFile()
+    {
+        using PinnedSecret key = ViewKey(1);
+        return OfflineFile.Write(OfflineFileKind.UnsignedPayment, MoneroNetwork.Mainnet, key, Encoding.UTF8.GetBytes("{\"outputs\":\"aa\",\"set\":\"bb\"}"));
+    }
+
+    [Fact]
+    public async Task AnAccountThatOnlyTheFileAddedIsNotTakenForAnOwnOne()
+    {
+        using var backend = Decoding(major: 1200, minor: 0);
+        await using MoneroWalletService wallet = backend.Open(offline: true);
+        var credentials = new WalletCredentials { SubaddressCounts = { [0] = 4, [2] = 1 } };
+        PaymentReview review = await new OfflineSigning(wallet, MoneroNetwork.Mainnet, credentials.SavedAddresses).ReviewAsync(PaymentFile());
+        Assert.Contains("account #1200, which is not saved", review.Refusal, StringComparison.Ordinal);
+
+        // Without a word from the vault, only the primary address counts.
+        using var second = Decoding(major: 1, minor: 0);
+        await using MoneroWalletService other = second.Open(offline: true);
+        Assert.NotEqual(string.Empty, (await new OfflineSigning(other, MoneroNetwork.Mainnet).ReviewAsync(PaymentFile())).Refusal);
+        PaymentReview known = await new OfflineSigning(other, MoneroNetwork.Mainnet, credentials.SavedAddresses).ReviewAsync(PaymentFile());
+        Assert.Equal((string.Empty, 1u), (known.Refusal, known.ChangeAccount));
+    }
+
+    [Fact]
+    public async Task ARecipientIsNamedOwnOnlyAtASavedAddress()
+    {
+        foreach ((uint minor, bool own) in new[] { (3u, true), (4u, false) })
+        {
+            using var backend = Decoding(major: 0, minor);
+            await using MoneroWalletService wallet = backend.Open(offline: true);
+            var credentials = new WalletCredentials { SubaddressCounts = { [0] = 4 } };
+            PaymentReview review = await new OfflineSigning(wallet, MoneroNetwork.Mainnet, credentials.SavedAddresses).ReviewAsync(PaymentFile());
+            Assert.Equal(own, review.Recipients.Single(r => r.Address == Alice).IsOwn);
+        }
+    }
+
+    [Fact]
+    public async Task ASetWithTooManyRecipientsIsRefusedBeforeEachIsAskedAbout()
+    {
+        using var backend = Decoding(0, 0, recipients: 17);
+        await using MoneroWalletService wallet = backend.Open(offline: true);
+        var refused = await Assert.ThrowsAsync<OfflineSigningException>(() => new OfflineSigning(wallet, MoneroNetwork.Mainnet).ReviewAsync(PaymentFile()));
+        Assert.Contains("more recipients", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("get_address_index", backend.Asked);
+    }
+
+    [Fact]
+    public async Task ABackendThatDoesNotCheckSetsIsNotAskedToOpenOne()
+    {
+        using var backend = Decoding(0, 0, version: 65567); // RPC 1.31, Monero 0.18.5.1
+        await using MoneroWalletService wallet = backend.Open(offline: true);
+        var refused = await Assert.ThrowsAsync<OfflineSigningException>(() => new OfflineSigning(wallet, MoneroNetwork.Mainnet).ReviewAsync(PaymentFile()));
+        Assert.Equal(OfflineProblem.NotAllowedHere, refused.Problem);
+        Assert.Contains("too old", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(["get_version"], backend.Asked);
+    }
+
+    [Fact]
+    public void SavedAddressesAreTheOnesAnOpenMakesAgain()
+    {
+        Assert.Equal([1u, 0u], new uint[] { 0, 1 }.Select(new WalletCredentials().SavedAddresses));
+        var some = new WalletCredentials { SubaddressCounts = { [0] = 5, [3] = 2 } };
+        Assert.Equal([5u, 1u, 1u, 2u, 0u], new uint[] { 0, 1, 2, 3, 4 }.Select(some.SavedAddresses));
+        var most = new WalletCredentials { SubaddressCounts = { [0] = uint.MaxValue, [uint.MaxValue] = 1 } };
+        Assert.Equal([10_000u, 1u, 0u, 0u], new uint[] { 0, 999, 1000, uint.MaxValue }.Select(most.SavedAddresses));
     }
 
     [Fact]
@@ -170,9 +285,13 @@ public sealed class OfflineSigningTests
     public void APaymentSignedBeforeIsNoticed()
     {
         string same = $"{Alice} 300";
-        Assert.Equal(RepeatedPayment.SameCoins, Assess(Tx(), signedCoins: [7], signedPayments: [same]).Repeated);
-        Assert.Equal(RepeatedPayment.PaysAgain, Assess(Tx(), signedCoins: [8], signedPayments: [same]).Repeated);
-        Assert.Equal(RepeatedPayment.None, Assess(Tx(), signedCoins: [8], signedPayments: [$"{Alice} 301"]).Repeated);
+        Assert.Equal(RepeatedPayment.SameCoins, Assess(Tx(), signed: (same, [7])).Repeated);
+        Assert.Equal(RepeatedPayment.PaysAgain, Assess(Tx(), signed: (same, [8])).Repeated);
+        Assert.Equal(RepeatedPayment.None, Assess(Tx(), signed: ($"{Alice} 301", [8])).Repeated);
+
+        // It cannot arrive together with the one that shares its coin, but it can with the one that pays the same.
+        Assert.Equal(RepeatedPayment.PaysAgain, Assess(Tx(), signed: [("another 5", [7]), (same, [8])]).Repeated);
+        Assert.Equal(RepeatedPayment.SameCoins, Assess(Tx(), signed: [("another 5", [7]), (same, [6, 7])]).Repeated);
     }
 
     [Theory]
@@ -181,6 +300,7 @@ public sealed class OfflineSigningTests
     [InlineData("KEY0209010000000000000000", true)] // encrypted payment ID, also the empty one Monero adds
     [InlineData("KEY0401KEYS", true)] // one key per output
     [InlineData("KEY02090100000000000000000209010000000000000000", false)]
+    [InlineData("KEY022100ID", false)] // plain payment ID, public on the chain even when it is empty
     [InlineData("KEY02020101", false)]
     [InlineData("KEY03210000", false)] // merge mining tag
     [InlineData("KEY00", false)]
@@ -189,6 +309,7 @@ public sealed class OfflineSigningTests
     public void ExtraDataOtherThanKeysAndAPaymentIdIsNoticed(string extra, bool known) =>
         Assert.Equal(known, OfflineSigning.HasOnlyKnownExtra(extra
             .Replace("KEYS", new string('b', 64), StringComparison.Ordinal)
+            .Replace("ID", new string('0', 64), StringComparison.Ordinal)
             .Replace("KEY", KeyExtra, StringComparison.Ordinal)));
 
     [Fact]

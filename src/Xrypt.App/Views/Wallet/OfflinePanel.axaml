@@ -28,7 +28,7 @@
                     <TextBlock Text="Offline signing" Classes="h2" VerticalAlignment="Center"/>
                 </StackPanel>
                 <c:HelpNote InfoId="Offline.Info" Title="offline signing" Summary="Keep the spend key on a computer that never connects."
-                            Detail="A watch-only wallet prepares a payment and saves it to a file. The full wallet on the offline computer reviews and signs it. The watch-only wallet then sends the signed file. The spend key never leaves the offline computer."/>
+                            Detail="A watch-only wallet prepares a payment and saves it to a file. The full wallet on the offline computer reviews and signs it. The watch-only wallet then sends the signed file. The spend key never leaves the offline computer. The online computer needs its own monerod, because key images are imported only there."/>
                 <TextBlock TextWrapping="Wrap" AutomationProperties.AutomationId="Offline.Needs" Text="{Binding OfflineNeeds}"
                            IsVisible="{Binding OfflineNeeds, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                 <TextBlock TextWrapping="Wrap" FontSize="12.5" AutomationProperties.AutomationId="Offline.Notice" AutomationProperties.LiveSetting="Polite"
@@ -71,7 +71,7 @@
                     </WrapPanel>
                     <Border conv:CloseButtons.Enabled="True" IsVisible="{Binding !CanImportKeyImages}" AutomationProperties.AutomationId="Offline.NeedsLocalNodeCallout">
                         <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}" AutomationProperties.AutomationId="Offline.NeedsLocalNode"
-                                   Text="Importing requires your own node on this computer. It shares every key image with the node, which can reveal future spending."/>
+                                   Text="Preparing a payment needs key images, and importing them needs your own node on this computer. The import shares every key image with the node, which can reveal future spending."/>
                     </Border>
                 </StackPanel>
             </Border>

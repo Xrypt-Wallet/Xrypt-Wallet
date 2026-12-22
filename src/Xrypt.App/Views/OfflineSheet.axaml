@@ -60,7 +60,7 @@
                                 <TextBlock Grid.Column="1" Classes="mono" FontSize="14" AutomationProperties.AutomationId="OfflineReview.Fee" Text="{Binding FeeText}"/>
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ChangeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                <TextBlock Text="Change back to this wallet" Classes="muted"/>
+                                <TextBlock Text="{Binding ChangeLabel}" Classes="muted" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" AutomationProperties.AutomationId="OfflineReview.ChangeLabel"/>
                                 <TextBlock Grid.Column="1" Classes="mono" FontSize="14" AutomationProperties.AutomationId="OfflineReview.Change" Text="{Binding ChangeText}"/>
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding UnlockText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
@@ -109,10 +109,12 @@
                     <Grid ColumnDefinitions="*,10,*">
                         <Button Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="42"
                                 AutomationProperties.AutomationId="OfflineReview.Cancel" Command="{Binding CloseCommand}"/>
-                        <!-- Like Send now, it takes no keyboard focus, so no key press can sign or send. -->
+                        <!-- Like Send now, Sign and Send now take no keyboard focus, so no key press can sign or send. Save the file does:
+                             the payment in it is not signed. -->
                         <Button x:Name="ConfirmButton" Grid.Column="2" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="42"
                                 AutomationProperties.AutomationId="OfflineReview.Confirm" AutomationProperties.Name="{Binding ConfirmText}"
-                                Command="{Binding ConfirmCommand}" IsEnabled="{Binding CanConfirm}" Focusable="False" IsTabStop="False">
+                                AutomationProperties.HelpText="Click it or use your screen reader’s activate command."
+                                Command="{Binding ConfirmCommand}" IsEnabled="{Binding CanConfirm}" Focusable="{Binding IsSaveStep}" IsTabStop="{Binding IsSaveStep}">
                             <TextBlock Text="{Binding ConfirmText}"/>
                         </Button>
                     </Grid>

@@ -118,6 +118,55 @@ public sealed class OfflineSigningChainTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task ChangeReturnsOnlyToAnAccountTheVaultSaved()
+    {
+        if (Skip()) { return; }
+
+        using var trap = new ConnectionTrap();
+        (WalletCredentials full, WalletCredentials watch) = await NewPairAsync(trap.Address);
+        await using MoneroWalletService online = IntegrationEnv.NewService();
+        await online.OpenAsync(watch);
+        var watcher = new OfflineSigning(online, IntegrationEnv.Network);
+        (uint index, string account) = await online.NewAccountAsync();
+        Assert.Equal(1u, index);
+        await FundAsync(online, watch.Address, watch.Address);
+
+        // Coins in account 1: monerod mines to main addresses only, so the same wallet, open elsewhere, moves them there.
+        await using (MoneroWalletService elsewhere = IntegrationEnv.NewService())
+        {
+            await elsewhere.OpenAsync(MoneroIntegrationTests.Secrets(full.Mnemonic, 0));
+            await elsewhere.RefreshAsync();
+            await elsewhere.RelaySendAsync((await elsewhere.PrepareSendAsync([(account, 5m)], 0, 1)).TxMetadata);
+        }
+
+        await IntegrationEnv.MineAsync(watch.Address, 12);
+        await online.RefreshAsync();
+        Assert.Contains((await online.GetAccountsAsync()).Accounts, a => a.AccountIndex == 1 && a.UnlockedBalance == MoneroRpcClient.XmrToAtomic(5m));
+        string outputs = await watcher.ExportOutputsAsync();
+
+        await using (MoneroWalletService offline = OfflineService())
+        {
+            await offline.OpenAsync(full);
+            var signer = new OfflineSigning(offline, IntegrationEnv.Network, full.SavedAddresses);
+            await signer.ImportOutputsAsync(outputs);
+
+            // The import added account 1 to the backend. The vault does not know it.
+            Assert.Equal(2, (await offline.GetAccountsAsync()).Accounts.Count);
+            await watcher.ImportKeyImagesAsync(await signer.ExportKeyImagesAsync());
+            string payment = (await watcher.PrepareAsync([(watch.Address, 1m)], 1, 1)).FileText;
+            PaymentReview refused = await signer.ReviewAsync(payment);
+            Assert.Contains("account #1, which is not saved", refused.Refusal, StringComparison.Ordinal);
+            Assert.Equal(0ul, refused.Change);
+
+            full.SubaddressCounts[1] = 1;
+            PaymentReview review = await signer.ReviewAsync(payment);
+            Assert.Equal((string.Empty, 1u), (review.Refusal, review.ChangeAccount));
+            Assert.True(review.Change > 0 && review.Recipients.Single().IsOwn);
+            Assert.StartsWith("xrypt-offline 1 signed-payment", await signer.SignAsync(review), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task SigningSideOpensNoConnection()
     {
         if (Skip()) { return; }
