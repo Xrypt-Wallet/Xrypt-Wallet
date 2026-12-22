@@ -128,12 +128,13 @@ public sealed class ReleaseVerifierTests : IDisposable
         string ownGroup = Rpc.SessionSweeper.EffectiveGid().ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + Environment.UserName;
         try
         {
+            // The folders above it answer with the private group, since a checkout can be group-writable (umask 002).
             ReleaseVerifier.UnixGroupSharedForTesting.Value = _ => false; // no other account in the group
-            ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? ownGroup : null;
+            ReleaseVerifier.UnixGroupForTesting.Value = _ => ownGroup;
             Assert.Null(ReleaseVerifier.UnsafeLocationReason(bin));
-            ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? "20:staff" : null;
+            ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? "20:staff" : ownGroup;
             Assert.Contains("folder", ReleaseVerifier.UnsafeLocationReason(bin));
-            ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? ownGroup.Split(':')[0] + ":users" : null; // your gid with a shared group name
+            ReleaseVerifier.UnixGroupForTesting.Value = path => path == own ? ownGroup.Split(':')[0] + ":users" : ownGroup; // your gid with a shared group name
             Assert.Contains("folder", ReleaseVerifier.UnsafeLocationReason(bin));
             ReleaseVerifier.UnixGroupForTesting.Value = _ => null; // the group cannot be read
             Assert.Contains("folder", ReleaseVerifier.UnsafeLocationReason(bin));
