@@ -135,11 +135,13 @@ public sealed class OfflineSigningChainTests(ITestOutputHelper output)
         await using var pm = new MoneroProcessManager(IntegrationEnv.WalletRpc!, options);
         using MoneroRpcClient rpc = await pm.StartFromSeedAsync(full);
         Assert.True(pm.PassedOffline);
+        // A backend closed by Enhanced Security hides its sockets from this program too, so only the traps count then.
+        bool closed = ProcessHardening.StartsBackendsClosed;
         var remote = new HashSet<string>(StringComparer.Ordinal);
         using var stop = new CancellationTokenSource();
         Task watching = Task.Run(async () =>
         {
-            while (!stop.IsCancellationRequested)
+            while (!closed && !stop.IsCancellationRequested)
             {
                 remote.UnionWith(RemoteEnds(pm.ProcessId!.Value, pm.Endpoint!.Port));
                 await Task.Delay(20);
@@ -158,7 +160,7 @@ public sealed class OfflineSigningChainTests(ITestOutputHelper output)
 
         await stop.CancelAsync();
         await watching;
-        output.WriteLine($"other ends seen: {(remote.Count == 0 ? "none" : string.Join(", ", remote))}; node trap {node.Connections}, proxy trap {proxy.Connections}");
+        output.WriteLine($"other ends seen: {(closed ? "not visible" : remote.Count == 0 ? "none" : string.Join(", ", remote))}; node trap {node.Connections}, proxy trap {proxy.Connections}");
         Assert.Empty(remote);
         Assert.Equal((0, 0), (node.Connections, proxy.Connections));
 
