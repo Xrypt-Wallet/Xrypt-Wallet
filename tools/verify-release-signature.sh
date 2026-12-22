@@ -5,9 +5,12 @@
 # line saying why not, and exits non-zero on any failure. It refuses to run while release-key/FINGERPRINT says
 # PENDING, and it uses the network only with --download.
 #
-#   verify-release-signature.sh <dir>                    <dir>/SHA256SUMS and <dir>/SHA256SUMS.asc
+#   verify-release-signature.sh <dir> [tag]              <dir>/SHA256SUMS and <dir>/SHA256SUMS.asc
 #   verify-release-signature.sh --download <tag> [dir]   fetches both from the published release first
-#   verify-release-signature.sh --files <dir>            also checks every other file in <dir> against SHA256SUMS
+#   verify-release-signature.sh --files <dir> [tag]      also checks everything else in <dir> against SHA256SUMS
+#
+# With a tag, the list must be that release's own: every file it names starts with Xrypt-<tag>-. The signature alone
+# does not say which release it belongs to, so the signed list of an older one passes without a tag.
 #
 # --download takes the repository from GITHUB_REPOSITORY (owner/name), or Xrypt-Wallet/Xrypt-Wallet. The script runs
 # under the bash 3.2 of macOS as well, so it uses no associative arrays and no GNU-only options.
@@ -18,7 +21,7 @@ fail() {
   exit 1
 }
 
-usage="usage: verify-release-signature.sh <dir> | --download <tag> [dir] | --files <dir>"
+usage="usage: verify-release-signature.sh <dir> [tag] | --download <tag> [dir] | --files <dir> [tag]"
 mode=dir
 tag=""
 dir=""
@@ -27,14 +30,18 @@ case "${1:-}" in
     { [ $# -eq 2 ] || [ $# -eq 3 ]; } || fail "$usage"
     mode=download; tag=$2; dir=${3:-} ;;
   --files)
-    [ $# -eq 2 ] || fail "$usage"
-    mode=files; dir=$2 ;;
+    { [ $# -eq 2 ] || [ $# -eq 3 ]; } || fail "$usage"
+    mode=files; dir=$2; tag=${3:-} ;;
   "" | -*)
     fail "$usage" ;;
   *)
-    [ $# -eq 1 ] || fail "$usage"
-    dir=$1 ;;
+    { [ $# -eq 1 ] || [ $# -eq 2 ]; } || fail "$usage"
+    dir=$1; tag=${2:-} ;;
 esac
+semver='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+if [ "$mode" = download ] || [ -n "$tag" ]; then
+  [[ $tag =~ $semver ]] || fail "'$tag' is not a version tag such as v1.2.3 or v1.2.3-rc.1."
+fi
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 key="$root/release-key/xrypt-releases.asc"
@@ -62,8 +69,6 @@ chmod 700 "$work/gnupg"
 export GNUPGHOME="$work/gnupg" # a throwaway keyring that holds the release key and nothing else
 
 if [ "$mode" = download ]; then
-  semver='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-  [[ $tag =~ $semver ]] || fail "'$tag' is not a version tag such as v1.2.3 or v1.2.3-rc.1."
   repo=${GITHUB_REPOSITORY:-Xrypt-Wallet/Xrypt-Wallet}
   repo_name='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
   [[ $repo =~ $repo_name ]] || fail "'$repo' is not a repository name (owner/name)."
@@ -142,6 +147,12 @@ listed=$(awk '
   { line = $0; sub(/\r$/, "", line) }
   length(line) > 66 && substr(line, 1, 64) ~ /^[0-9a-fA-F]+$/ && (substr(line, 65, 2) == "  " || substr(line, 65, 2) == " *") { print substr(line, 67) }' "$dir/SHA256SUMS")
 [ -n "$listed" ] || fail "SHA256SUMS lists no file."
+if [ -n "$tag" ]; then
+  # The part after the tag is compared too, so that v1.2.3 does not take the list of v1.2.3-rc.1.
+  other=$(printf '%s\n' "$listed" | awk -v p="Xrypt-$tag-" '
+    (index($0, p) != 1 || substr($0, length(p) + 1) !~ /^(win|linux|osx|browser)-/) && !found { found = 1; print }')
+  [ -z "$other" ] || fail "SHA256SUMS is not the list of $tag: it names $other."
+fi
 
 if [ "$mode" = files ]; then
   if command -v sha256sum > /dev/null 2>&1; then
@@ -152,9 +163,12 @@ if [ "$mode" = files ]; then
     fail "Neither sha256sum nor shasum is installed."
   fi
   checked=0
+  shopt -s dotglob nullglob # hidden files are files of the folder too
   for path in "$dir"/*; do
-    [ -f "$path" ] || continue
     name=${path##*/}
+    if [ -L "$path" ] || [ ! -f "$path" ]; then
+      fail "$name is not a plain file. The folder may hold only the files of the release."
+    fi
     case "$name" in SHA256SUMS | SHA256SUMS.asc) continue ;; esac
     # Lines are "<64 hex digits>  <name>" (or " *<name>"), as sha256sum writes them.
     expected=$(awk -v n="$name" '

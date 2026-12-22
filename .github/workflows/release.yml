@@ -168,7 +168,9 @@ jobs:
 
             # A draft is made only for a commit on which CI has finished and passed. The integration suite (the
             # byte-for-byte proxy test among them), the headless end-to-end and the screen checks run there, not here.
-            # A job still running counts as not passed, so wait for CI and run again. The macOS jobs (on GitHub's Intel
+            # One commit can have several CI runs (its branch, a pull request, the default branch), so every one of them
+            # counts: a job still running or failed in any of them stops the release, whatever the others say. Wait for
+            # CI, or re-run its failed jobs, which replaces their result, and run again. The macOS jobs (on GitHub's Intel
             # image, see ci.yml) count only when they ran: a job no runner took ends cancelled, so cancelled and skipped
             # pass there and only a macOS job that ran and failed stops the release. Their names must match ci.yml's.
             if [ "$publish" = "true" ]; then
@@ -178,8 +180,8 @@ jobs:
                          "Integration + end-to-end vs real monero-wallet-rpc (private regtest chain)" \
                          "Browser link extension (unit tests + build)" "UI smoke test + screenshots" \
                          "Reproducible Linux archive (two builds compared)"; do
-                if ! awk -F'\t' -v j="$job" '$1 == j && $2 == "completed" && $3 == "success" { ok = 1 } END { exit !ok }' <<<"$runs"; then
-                  echo "::error::CI has not passed '$job' on ${GITHUB_SHA::7} (still running, failed or not run). Wait for CI to pass, then run again."; exit 1
+                if ! awk -F'\t' -v j="$job" '$1 == j { if ($2 == "completed" && $3 == "success") ok = 1; else if ($2 != "completed" || ($3 != "cancelled" && $3 != "skipped")) bad = 1 } END { exit !(ok && !bad) }' <<<"$runs"; then
+                  echo "::error::CI has not passed '$job' on ${GITHUB_SHA::7} (still running or failed in one of its runs, or not run). Wait for CI to pass, or re-run its failed jobs, then run again."; exit 1
                 fi
               done
               for job in "Build + unit tests (macos-15-intel)" "Integration vs real monero-wallet-rpc on macOS (private regtest chain)"; do
@@ -553,7 +555,8 @@ jobs:
 
   # Before Publish: a manual run with check_draft, from the default branch at the commit the draft was built from. It
   # fails visibly when the draft was built from another commit, has no SHA256SUMS.asc, or has one that does not verify
-  # over SHA256SUMS with the key in release-key/FINGERPRINT. It checks that signature only, not the other files.
+  # over SHA256SUMS with the key in release-key/FINGERPRINT, or when that list is another version's. It does not check
+  # the other files.
   draft-signature:
     name: Signature of the draft (before Publish)
     needs: plan
@@ -592,10 +595,10 @@ jobs:
             fi
             gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$dir/$name"
           done
-          if ! result=$(bash tools/verify-release-signature.sh "$dir" 2>&1); then
+          if ! result=$(bash tools/verify-release-signature.sh "$dir" "$TAG" 2>&1); then
             echo "::error::The signature over SHA256SUMS of the draft for $TAG did not verify: $result Do not press Publish."; exit 1
           fi
-          echo "The draft for $TAG holds SHA256SUMS.asc, a valid signature over SHA256SUMS by the release key: $result This checks that signature only; the files of the draft are checked against SHA256SUMS by the maintainer's own check before Publish." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "The draft for $TAG holds SHA256SUMS.asc, a valid signature over SHA256SUMS by the release key: $result This checks that signature and that the list is the one of $TAG; the files of the draft are checked against SHA256SUMS by the maintainer's own check before Publish." | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Publishing a draft creates its tag, and the run that starts builds nothing. The maintainer adds SHA256SUMS.asc to
   # the draft before publishing (RELEASE.md, Signing the checksums). This job cannot undo a publish, but it fails loudly

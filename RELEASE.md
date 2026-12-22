@@ -132,17 +132,18 @@ that one public key, or when any file in the repository looks like a secret key.
 1. Download `SHA256SUMS` and the release's files from the draft into an empty folder (a draft's files need
    `gh release download` or the API, not the public link) and check them with `sha256sum -c SHA256SUMS`.
 2. Sign the list: `gpg --local-user <fingerprint>! --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS`.
-3. Check it as the workflow will: `bash tools/verify-release-signature.sh <folder>` prints `OK`, or why not.
-   `--files <folder>` also checks every other file in the folder against `SHA256SUMS`.
+3. Check it as the workflow will: `bash tools/verify-release-signature.sh <folder> <tag>` prints `OK`, or why not. With the
+   tag, a signed list of another version is refused.
 4. Upload `SHA256SUMS.asc` to the draft.
-5. Download `SHA256SUMS` and `SHA256SUMS.asc` from the draft again into a new folder and run the check once more, so
-   what is published is what was checked.
+5. Download every file of the draft again into a new folder and run
+   `bash tools/verify-release-signature.sh --files <folder> <tag>`, so what is published is what was checked. It also
+   checks each file against `SHA256SUMS` and refuses a folder that holds anything else or lacks a listed file.
 6. Run the Release workflow by hand from the default branch, at the commit the draft was built from, with `version`
    set to the draft's tag and `check_draft` ticked. It builds nothing and changes nothing. It fails, in red, when the
    run's commit is not on the default branch, when there is not exactly one draft for that tag, when the draft was
    built from another commit (the check uses this commit's `release-key/` and verify script), or when the draft has
-   no `SHA256SUMS.asc` or one that does not verify over `SHA256SUMS` with the pinned key. It checks that signature
-   only: that the draft's files match `SHA256SUMS` is step 5's check.
+   no `SHA256SUMS.asc` or one that does not verify over `SHA256SUMS` with the pinned key, or when that list
+   names another version's files. It checks nothing else: that the draft's files match `SHA256SUMS` is step 5's check.
 
 **Rule: the signature is verified before the Publish button.** Press Publish only when step 5 printed `OK` and the
 `draft-signature` job of step 6 passed. The workflow never offers or presses Publish, and a draft without a verified
@@ -229,8 +230,9 @@ not match `<ReleaseVersion>` in `Xrypt.App.csproj` (or `<Version>` when there is
 `CHANGELOG.md` has no `## <version>` section, if a release already exists for it (draft or published), if a tag of
 that name already exists on another commit, or unless CI has finished and passed on the commit (the unit tests on
 Linux and Windows, the integration and headless end-to-end suites, the screen checks, the extension and the two
-matching builds of the Linux archive; the macOS jobs count when they ran). A CI run still going counts as not passed,
-so wait for it and run again. After building, it starts the Linux package once (`--remove-registrations` under a throwaway home), runs the Windows
+matching builds of the Linux archive; the macOS jobs count when they ran). A commit can have several CI runs (its
+branch, a pull request, `main`), and all of them count: one still going, or a job that failed in one of them, stops the
+release even when another run passed. A macOS job stops it only when it failed, not while it runs or waits for a machine. Wait for CI, or re-run the failed jobs, which replaces their result, and run again. After building, it starts the Linux package once (`--remove-registrations` under a throwaway home), runs the Windows
 end-to-end test (`e2e-windows.yml`) on the very `win-x64` zip it built, and drafts
 nothing if that test fails. The release notes are a warning header followed by that CHANGELOG section. A version with
 a hyphen (`-rc.1`, for example) is marked as a pre-release, so it never shows as the repository's latest release. The
@@ -274,7 +276,8 @@ the release after publishing, so a pack that is not the pinned one stops the rel
 A manual run with `check_draft` and the draft's `version` only checks the draft, and the plan job builds and drafts
 nothing in such a run. Its `draft-signature` job (which asks for write access, because only an account with push access
 sees a draft and its files; it changes nothing) fetches `SHA256SUMS` and `SHA256SUMS.asc` from the draft and runs
-`tools/verify-release-signature.sh` on them, and fails visibly when the signature is missing or does not verify. It
+`tools/verify-release-signature.sh` on them, and fails visibly when the signature is missing, does not verify or covers
+the list of another version. It
 runs only from a commit on the default branch, and only when the draft's `target_commitish` is that commit, because
 it trusts that commit's `release-key/` and verify script. It is the last check before Publish ([Signing the
 checksums](#signing-the-checksums), step 6). `check_draft` without a `version` is an error, and so is a manual run

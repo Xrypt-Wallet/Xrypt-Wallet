@@ -100,7 +100,7 @@ public sealed class S610WorkflowGuardTests
         Assert.Equal(2, Regex.Matches(release, "persist-credentials: false").Count);                // the release and draft-signature jobs (S6-17, D15)
         Assert.Equal(3, Regex.Matches(release, @"releases\?per_page=100").Count);                   // plan, again with write access (S6-02), the draft check (D15)
         Assert.Contains("needs.plan.outputs.check_draft == 'true'", release, StringComparison.Ordinal);    // a draft is checked before Publish (D15)
-        Assert.Contains("bash tools/verify-release-signature.sh \"$dir\"", release, StringComparison.Ordinal);
+        Assert.Contains("bash tools/verify-release-signature.sh \"$dir\" \"$TAG\"", release, StringComparison.Ordinal);
 
         // I1: the draft check runs only from the default branch, at the commit the draft was built from, because it uses
         // that commit's release key and verify script; and a run from a tag names the same version as its tag.
@@ -119,6 +119,49 @@ public sealed class S610WorkflowGuardTests
         Assert.DoesNotContain("apt-get install -y --no-install-recommends monero", ci, StringComparison.Ordinal);
         Assert.Contains("81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92", ci, StringComparison.Ordinal);
         Assert.Contains("MinimumVersion", ci, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs the check of release.yml over the CI runs of a commit. One commit has a run for its branch, for a pull
+    /// request and for the default branch, and a pass in one of them does not outweigh a failure in another.</summary>
+    [Fact]
+    public void AReleaseNeedsEveryCiRunOfTheCommit()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // no awk there; the workflow runs it on Linux
+        }
+
+        string release = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "release.yml"));
+        string rule = Regex.Match(release, @"if ! awk -F'\\t' -v j=""\$job"" '([^']+)' <<<""\$runs""").Groups[1].Value;
+        Assert.NotEmpty(rule);
+
+        Assert.True(Accepts("completed\tsuccess"));
+        Assert.True(Accepts("completed\tsuccess", "completed\tsuccess"));
+        Assert.True(Accepts("completed\tcancelled", "completed\tsuccess"));
+        Assert.False(Accepts());
+        Assert.False(Accepts("completed\tcancelled"));
+        Assert.False(Accepts("completed\tskipped"));
+        foreach (string bad in new[] { "completed\tfailure", "completed\ttimed_out", "completed\tstartup_failure", "in_progress\t", "queued\t" })
+        {
+            Assert.False(Accepts(bad));
+            Assert.False(Accepts(bad, "completed\tsuccess"));
+            Assert.False(Accepts("completed\tsuccess", bad));
+        }
+
+        bool Accepts(params string[] rows)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("awk") { RedirectStandardInput = true, UseShellExecute = false };
+            foreach (string arg in new[] { "-F\\t", "-v", "j=the job", rule })
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
+            using System.Diagnostics.Process awk = System.Diagnostics.Process.Start(psi)!;
+            awk.StandardInput.Write("another job\tcompleted\tfailure\n" + string.Concat(rows.Select(r => "the job\t" + r + "\n")));
+            awk.StandardInput.Close();
+            Assert.True(awk.WaitForExit(30_000));
+            return awk.ExitCode == 0;
+        }
     }
 
     [Fact]

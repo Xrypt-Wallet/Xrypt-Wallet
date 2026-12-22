@@ -119,6 +119,78 @@ public sealed class ReleaseSignatureScriptTests
     }
 
     [Fact]
+    public void ASignedListOfAnotherVersionIsRefused()
+    {
+        if (!Supported)
+        {
+            return;
+        }
+
+        using var box = new Sandbox();
+        string home = box.NewHome();
+        string fpr = box.InstallNewKey(home);
+        string release = box.Release();
+        box.Sign(home, fpr, release);
+
+        Assert.Equal((0, "OK\n"), box.Script("verify-release-signature.sh", release, "v9.9.9"));
+        Assert.Equal((0, "OK\n"), box.Script("verify-release-signature.sh", "--files", release, "v9.9.9"));
+        foreach (string other in new[] { "v9.9.10", "v9.9.9-rc.1", "v9.9.8" })
+        {
+            AssertFails(box.Script("verify-release-signature.sh", release, other), $"SHA256SUMS is not the list of {other}: it names Xrypt-v9.9.9-linux-x64.tar.gz.");
+            AssertFails(box.Script("verify-release-signature.sh", "--files", release, other), "is not the list of " + other);
+        }
+
+        AssertFails(box.Script("verify-release-signature.sh", release, "9.9.9"), "is not a version tag");
+
+        // The names of a pre-release start with the version it leads to.
+        release = box.Release("rc", "v9.9.9-rc.1");
+        box.Sign(home, fpr, release);
+        AssertFails(box.Script("verify-release-signature.sh", release, "v9.9.9"), "is not the list of v9.9.9");
+        Assert.Equal(0, box.Script("verify-release-signature.sh", release, "v9.9.9-rc.1").Code);
+    }
+
+    [Fact]
+    public void EverythingInTheFolderIsCheckedOrRefused()
+    {
+        if (!Supported || OperatingSystem.IsWindows())
+        {
+            return; // it makes a symbolic link
+        }
+
+        using var box = new Sandbox();
+        string home = box.NewHome();
+        string fpr = box.InstallNewKey(home);
+        string release = box.Release();
+        box.Sign(home, fpr, release);
+        void Refused(string name, string reason)
+        {
+            AssertFails(box.Script("verify-release-signature.sh", "--files", release), name + " " + reason);
+            Assert.Equal(0, box.Script("verify-release-signature.sh", release).Code); // the list itself is fine
+        }
+
+        string hidden = Path.Combine(release, ".hidden");
+        File.WriteAllText(hidden, "x");
+        Refused(".hidden", "is not listed in SHA256SUMS");
+        File.Delete(hidden);
+
+        DirectoryInfo sub = Directory.CreateDirectory(Path.Combine(release, "sub"));
+        Refused("sub", "is not a plain file");
+        sub.Delete();
+
+        string link = Path.Combine(release, "link");
+        File.CreateSymbolicLink(link, "/nonexistent/xrypt");
+        Refused("link", "is not a plain file");
+        File.Delete(link);
+
+        // A link in the place of a listed file.
+        string archive = Path.Combine(release, "Xrypt-v9.9.9-win-x64.zip");
+        string moved = Path.Combine(box.Dir, "moved.zip");
+        File.Move(archive, moved);
+        File.CreateSymbolicLink(archive, moved);
+        Refused("Xrypt-v9.9.9-win-x64.zip", "is not a plain file");
+    }
+
+    [Fact]
     public void ASignatureByAnotherKeyWithTheSameUserIdIsRejected()
     {
         if (!Supported)
@@ -418,11 +490,11 @@ public sealed class ReleaseSignatureScriptTests
         }
 
         /// <summary>Makes a release folder with two archives and their SHA256SUMS, as the release job writes it.</summary>
-        public string Release(string name = "release")
+        public string Release(string name = "release", string tag = "v9.9.9")
         {
             string dir = Directory.CreateDirectory(Path.Combine(Dir, name)).FullName;
             var sums = new StringBuilder();
-            foreach (string file in new[] { "Xrypt-v9.9.9-linux-x64.tar.gz", "Xrypt-v9.9.9-win-x64.zip" })
+            foreach (string file in new[] { $"Xrypt-{tag}-linux-x64.tar.gz", $"Xrypt-{tag}-win-x64.zip" })
             {
                 byte[] bytes = Encoding.ASCII.GetBytes("archive " + file);
                 File.WriteAllBytes(Path.Combine(dir, file), bytes);

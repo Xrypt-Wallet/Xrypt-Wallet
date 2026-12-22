@@ -71,7 +71,8 @@ public sealed class S603CiGateTests
         string release = Release();
         string required = ConditionAfter(release, "Build + unit tests (ubuntu-24.04)");
         Assert.Contains("$2 == \"completed\" && $3 == \"success\"", required, StringComparison.Ordinal);
-        Assert.DoesNotContain("cancelled", required, StringComparison.Ordinal);
+        Assert.Contains("exit !(ok && !bad)", required, StringComparison.Ordinal); // a run that was cancelled or skipped passes only beside one that succeeded
+        Assert.Contains("ok = 1; else if ($2 != \"completed\" ||", required, StringComparison.Ordinal);
         foreach (string job in new[]
                  {
                      "Build + unit tests (windows-2025)", "Integration + end-to-end vs real monero-wallet-rpc (private regtest chain)",
