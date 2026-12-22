@@ -91,6 +91,14 @@ public sealed partial class VaultStore
 
     public static bool Exists(string path) => File.Exists(path);
 
+    /// <summary>Returns whether a password belongs to something at <paramref name="path"/>: a vault, or the recovery copy of one
+    /// that is missing, which the lock screen restores.</summary>
+    public static bool IsLockedHere(string path) => Exists(path) || IsMissingWithRecovery(path);
+
+    /// <summary>Loads what <see cref="IsLockedHere"/> found, for <see cref="CheckPassword"/> only.</summary>
+    public static VaultStore LoadForPasswordCheck(string path) =>
+        IsMissingWithRecovery(path) ? new VaultStore(path, LoadRecovery(path)) : Load(path);
+
     /// <summary>Overwrites and deletes <c>&lt;vault&gt;.tmp</c>, which a write cut short (a crash, a power cut, a
     /// failed swap) can leave beside the vault: a complete or partial vault, both slots included. Truncating it for
     /// the next write, or deleting it plainly, would leave those blocks in free space. Call it before writing that
@@ -473,10 +481,7 @@ public sealed partial class VaultStore
             _image = current;
             SettlePendingWipe(current);
             AfterWrite(appliedPendingWipe);
-            if (appliedPendingWipe)
-            {
-                RefreshTraceAfterWipe(slotIndex, key, salt);
-            }
+            TrySaveRecovery();
         }
     }
 
@@ -642,6 +647,10 @@ public sealed partial class VaultStore
     {
         byte[] data = image.Serialize();
         string tmp = _path + ".tmp";
+
+        // Renamed before the temporary file exists: with both there, a start after a stop in between takes the copy for the
+        // version the temporary file displaced, and the new vault then replaces it.
+        string? keptCopy = KeepRecoveryOfMissingVault(_path);
         try
         {
             DiscardTemporary(_path); // an earlier vault left there by a write cut short is overwritten, not truncated
@@ -657,11 +666,13 @@ public sealed partial class VaultStore
         catch (IOException) when (IsNameTaken(_path))
         {
             DiscardTemporary(_path);
+            PutRecoveryBack(_path, keptCopy);
             throw new IOException($"Nothing was created because a vault already exists at {_path}.");
         }
         catch
         {
             DiscardTemporary(_path);
+            PutRecoveryBack(_path, keptCopy);
             throw;
         }
     }
@@ -679,15 +690,30 @@ public sealed partial class VaultStore
                 return null;
             }
 
+            StoreOpened(match, candidate);
+            return match;
+        }
+    }
+
+    /// <summary>Writes what an unlock changed, and finishes the wipe when the password caused one. The vault on disk is
+    /// still as it was before the unlock.</summary>
+    private void StoreOpened(Opened match, VaultImage candidate)
+    {
+        lock (_sync)
+        {
             if (match.Wiped)
             {
+                // The earlier copies go before the write below, which uses up the flag that started this. A stop in
+                // between (a kill, a power cut) then leaves the flag set, and the next use of the password finishes the
+                // wipe; the other way round it would leave copies that nothing would ever remove.
                 ArmPendingWipe(match);
+                ShredSiblingCopies(_path);
             }
 
             // Every successful unlock rewrites the vault with the opened slot sealed under a new nonce, so a duress
             // unlock, which has to write, leaves the same modification time and temporary-file trace as a normal one.
-            // The write is silent and best effort. When it fails (a file locked by antivirus or backup software,
-            // read-only media, a full disk) the wallet still opens as usual, because an error here would make a
+            // The write is silent and best effort. When it fails (a file locked by antivirus or backup software, a disk
+            // that fills up) the wallet still opens as usual, because an error here would make a
             // duress unlock look different from a normal one exactly when that matters most. It is not logged for
             // the same reason: a log line stamped at the duress unlock would tell the same story. A wipe that could
             // not be written stays pending (see PendingWipes), and _image is left unchanged.
@@ -704,14 +730,13 @@ public sealed partial class VaultStore
                 // file, so a write now would mark the unlock as a duress one in file times and journals. The part
                 // is unreadable already (its keys came from the slot just destroyed), and the session drops it at its
                 // next write of the cache (see OpenVault).
-                ShredSiblingCopies(_path);
-                if (written)
-                {
-                    RefreshTraceAfterWipe(match.Slot.SlotIndex, match.Slot.Key, match.Slot.Salt);
-                }
+                ShredSiblingCopies(_path); // the version this write displaced still holds the wiped profile
             }
 
-            return match;
+            if (written)
+            {
+                TrySaveRecovery();
+            }
         }
     }
 
@@ -986,19 +1011,11 @@ public sealed partial class VaultStore
         // The atomic replace keeps a crash during the write from damaging the live vault, and the version it
         // displaces is overwritten in place instead of being left in free space. A failed swap still leaves a
         // complete vault.
-        if (!wipes)
+        if (passwordChange && !wipes)
         {
             try
             {
-                if (passwordChange)
-                {
-                    // A recovery copy must never preserve a revoked password.
-                    DiscardRecovery(_path);
-                }
-                else if (File.Exists(_path))
-                {
-                    TrySaveRecovery();
-                }
+                DiscardRecovery(_path); // a recovery copy must never preserve a revoked password
             }
             catch
             {
@@ -1130,6 +1147,7 @@ public sealed partial class VaultStore
                 store._image = image;
                 store.SettlePendingWipe(image);
                 ShredSiblingCopies(path); // the version this write displaced still holds the wiped profile
+                store.TrySaveRecovery();
             }
         }
     }

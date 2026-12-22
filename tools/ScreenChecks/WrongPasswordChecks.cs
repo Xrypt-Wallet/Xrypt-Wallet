@@ -83,10 +83,59 @@ internal static partial class Program
             bool recovered = opened is not null && guard.Failures == 0 && VaultStore.Load(path).CheckPassword(main);
             Expect(offered && recovered, "Damaged vault: recovery offered and unlocked with no penalty.",
                 $"Vault recovery: offered={offered}, recovered={recovered}, failures={guard.Failures}");
+            opened?.Dispose();
+            opened = null;
+            window.Close();
+
+            // Damaged, and so is the copy: nothing here can restore it, so the message says how to reach the backups.
+            byte[] whole = File.ReadAllBytes(path);
+            byte[] copy = File.ReadAllBytes(VaultStore.RecoveryPath(path));
+            File.WriteAllBytes(path, damaged);
+            File.WriteAllBytes(VaultStore.RecoveryPath(path), damaged);
+            var stuck = new UnlockViewModel(guard: guard);
+            stuck.Password.Set(password);
+            Run(stuck.UnlockCommand.ExecuteAsync(null), 60);
+            Expect(!stuck.CanRecover && guard.Failures == 0 && stuck.Error.Contains("move wallets.dat to another folder", StringComparison.Ordinal),
+                "Damaged vault without a copy ok: the lock screen says how to get to a backup.", $"Damaged vault without a copy: can recover={stuck.CanRecover}, '{stuck.Error}'");
+            File.WriteAllBytes(path, whole);
+            File.WriteAllBytes(VaultStore.RecoveryPath(path), copy);
+
+            // The file is gone and its copy is not: the lock screen says so, the password restores it, and a new vault can be
+            // set up instead.
+            File.Delete(path);
+            var missing = new UnlockViewModel(guard: guard);
+            missing.Unlocked += session => opened = session;
+            bool asked = false;
+            missing.NewVaultRequested += () => asked = true;
+            foreach (string theme in new[] { AppTheme.Light, AppTheme.Dark })
+            {
+                AppTheme.Apply(theme);
+                window = new MainWindow { DataContext = new MainWindowViewModel(missing), Width = 1080, Height = 760 };
+                window.Show();
+                Settle();
+                SaveFrame(window, outDir, "unlock-missing" + SuffixOf(theme));
+                if (theme != AppTheme.Dark)
+                {
+                    window.Close();
+                }
+            }
+
+            bool shown = missing.IsMissing && Find<Button>(window, "Unlock.Recover").IsEffectivelyVisible && Find<Button>(window, "Unlock.NewVault").IsEffectivelyVisible
+                         && missing.RecoverText.StartsWith("Your vault file is missing", StringComparison.Ordinal);
+            missing.SetUpNewVaultCommand.Execute(null);
+            missing.Password.Set("not the password");
+            Run(missing.UnlockCommand.ExecuteAsync(null), 60);
+            bool wrongCounts = opened is null && guard.Failures == 1 && missing.IsMissing && !File.Exists(path);
+            missing.Password.Set(password);
+            Run(missing.UnlockCommand.ExecuteAsync(null), 60); // Enter in the password box does the same as the button
+            bool restored = opened is not null && File.Exists(path) && guard.Failures == 1 && VaultStore.Load(path).CheckPassword(main);
+            Expect(shown && asked && wrongCounts && restored, "Missing vault ok: the lock screen offers its copy, a wrong password counts, and the right one restores it.",
+                $"Missing vault: shown={shown} ('{missing.RecoverText}'), new vault offered={asked}, a wrong password counts={wrongCounts}, restored={restored} ('{missing.Error}', {guard.Failures} failures)");
         }
         finally
         {
             app.VaultPath = saved;
+            AppTheme.Apply(AppTheme.Dark);
             opened?.Dispose();
             window?.Close();
             Directory.Delete(root, recursive: true);

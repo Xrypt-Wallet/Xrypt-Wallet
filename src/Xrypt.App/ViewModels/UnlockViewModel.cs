@@ -20,6 +20,7 @@ public sealed partial class UnlockViewModel : ViewModelBase
         _closing = closing ?? Task.CompletedTask;
         _guard = guard ?? AppServices.Instance.AttemptLimiter;
         _countdown = new WaitCountdown(_guard, waiting => IsWaiting = waiting);
+        IsMissing = !_guard.DestroyPending && VaultStore.IsMissingWithRecovery(AppServices.Instance.VaultPath);
         RefreshGuard();
     }
 
@@ -31,6 +32,31 @@ public sealed partial class UnlockViewModel : ViewModelBase
     private string _error = string.Empty;
 
     [ObservableProperty] private bool _canRecover;
+
+    /// <summary>Gets whether the vault file is gone while a copy of it is still there. The password then restores that
+    /// copy, since there is no file it could replace.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RecoverText))]
+    private bool _isMissing;
+
+    /// <summary>Gets the sentence above the restore button.</summary>
+    public string RecoverText => IsMissing
+        ? "Your vault file is missing, but a copy of it is still here. Enter your password to restore and open it."
+        : "Enter your password to restore the copy. Recent changes may be missing.";
+
+    partial void OnIsMissingChanged(bool value) => CanRecover = value;
+
+    /// <summary>Raised when the user sets up a new vault in place of the missing one, whose copy is kept.</summary>
+    public event Action? NewVaultRequested;
+
+    [RelayCommand]
+    private void SetUpNewVault()
+    {
+        if (IsMissing && CanType)
+        {
+            NewVaultRequested?.Invoke();
+        }
+    }
 
     [RelayCommand]
     private Task RecoverAsync() => CanRecover ? TryUnlockAsync(recover: true) : Task.CompletedTask;
@@ -51,6 +77,17 @@ public sealed partial class UnlockViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(CanType))]
     [NotifyPropertyChangedFor(nameof(HasPendingRequest))]
     private bool _held;
+
+    // The files go one after another during a destroy, so a missing vault says nothing then, and offering its copy would
+    // show what is going on.
+    partial void OnHeldChanged(bool value)
+    {
+        if (value)
+        {
+            IsMissing = false;
+            CanRecover = false;
+        }
+    }
 
     /// <summary>Gets whether the field and the button accept a password: not during a check, a wait or a
     /// destroy.</summary>
@@ -91,7 +128,7 @@ public sealed partial class UnlockViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private Task UnlockAsync() => TryUnlockAsync(recover: false);
+    private Task UnlockAsync() => TryUnlockAsync(recover: IsMissing);
 
     private async Task TryUnlockAsync(bool recover)
     {
@@ -166,9 +203,10 @@ public sealed partial class UnlockViewModel : ViewModelBase
             Xrypt.Engine.Logging.Log.Error("Unlock failed", ex);
             // A counter that cannot be written reveals nothing about counting here, because the lock screen
             // shows no count.
-            CanRecover = (recover || ex is InvalidDataException) && VaultStore.CanRecover(AppServices.Instance.VaultPath);
+            IsMissing = VaultStore.IsMissingWithRecovery(AppServices.Instance.VaultPath);
+            CanRecover = (recover || ex is InvalidDataException or FileNotFoundException) && VaultStore.CanRecover(AppServices.Instance.VaultPath);
             Error = ex is InvalidDataException or FileNotFoundException or IOException and not IOException { Message: AttemptLimiter.CannotSave }
-                ? ex.Message
+                ? ex.Message + (IsDamagedForGood(ex) ? NoCopyText : string.Empty)
                 : "The vault could not be opened.";
         }
         finally
@@ -184,6 +222,18 @@ public sealed partial class UnlockViewModel : ViewModelBase
             RefreshGuard();
         }
     }
+
+    /// <summary>What to do when the file is damaged and has no usable copy: Settings asks for the password, which cannot be
+    /// checked against that file, so its Restore from backup is out of reach until the file is moved.</summary>
+    private const string NoCopyText = " Close Xrypt, move wallets.dat to another folder and start Xrypt again. " +
+        "Then restore a backup (Settings, Vault & backup) or import your seed.";
+
+    /// <summary>Returns whether the file itself cannot be read and nothing here can replace it. A file of a newer version is
+    /// whole, and needs an update instead.</summary>
+    private bool IsDamagedForGood(Exception ex) => !CanRecover && ex is InvalidDataException
+        && (ex.Message.StartsWith("The vault file is damaged", StringComparison.Ordinal)
+            || ex.Message.StartsWith("The vault header is damaged", StringComparison.Ordinal)
+            || ex.Message.StartsWith("This is not a Xrypt file", StringComparison.Ordinal));
 
     private bool _left;
 

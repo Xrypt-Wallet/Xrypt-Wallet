@@ -209,7 +209,7 @@ public sealed class MultiWalletVaultTests : IDisposable
         {
             Assert.NotNull(VaultStore.Load(_path).Unlock(main));
             Assert.Equal(2, File.ReadAllBytes(_path)[4]);
-            Assert.True(File.Exists(recovery)); // the v1 file, both slots included
+            Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(recovery)); // the migrated file, so its size tells nothing
         }
 
         Assert.NotNull(VaultStore.Load(_path).Unlock(duress));

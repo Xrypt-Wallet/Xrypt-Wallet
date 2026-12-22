@@ -119,10 +119,12 @@
                            Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" IsVisible="{Binding Busy}"/>
             </Panel>
             <StackPanel IsVisible="{Binding CanRecover}" Spacing="8" Margin="0,10,0,0">
-                <TextBlock Text="Enter your password to restore the previous copy. Recent changes may be missing."
-                           TextWrapping="Wrap" TextAlignment="Center"/>
+                <TextBlock Text="{Binding RecoverText}" TextWrapping="Wrap" TextAlignment="Center"/>
                 <Button AutomationProperties.AutomationId="Unlock.Recover" Command="{Binding RecoverCommand}"
-                        Content="Restore previous copy and unlock" HorizontalAlignment="Center" IsEnabled="{Binding CanType}"/>
+                        Content="Restore the copy and unlock" HorizontalAlignment="Center" IsEnabled="{Binding CanType}"/>
+                <Button Classes="ghost" AutomationProperties.AutomationId="Unlock.NewVault" Command="{Binding SetUpNewVaultCommand}"
+                        Content="Set up a new vault instead" ToolTip.Tip="The copy stays in the same folder under a dated name"
+                        HorizontalAlignment="Center" IsVisible="{Binding IsMissing}" IsEnabled="{Binding CanType}"/>
             </StackPanel>
         </StackPanel>
 

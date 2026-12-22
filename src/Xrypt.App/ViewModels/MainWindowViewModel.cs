@@ -136,7 +136,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>Shows the startup splash, which runs the node and binary checks in the background, then moves to
-    /// vault creation (no vault) or unlock (vault exists).</summary>
+    /// vault creation (no vault) or unlock (a vault, or a copy of a missing one).</summary>
     private StartupViewModel BuildStartup()
     {
         var startup = new StartupViewModel();
@@ -146,7 +146,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             // one.
             if (ReferenceEquals(Current, startup))
             {
-                Current = startup.VaultExists ? BuildUnlock() : BuildCreate();
+                Current = BuildUnlockOrCreate();
             }
         };
         startup.SettingsRequested += OpenSettings;
@@ -162,7 +162,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         vm.Unlocked += OnUnlocked;
         vm.DestroyDue += DestroyNow;
         vm.PendingRequestDismissed += () => _pendingPayment = null;
+        vm.NewVaultRequested += () =>
+        {
+            if (ReferenceEquals(Current, vm))
+            {
+                Current = BuildCreate();
+            }
+        };
         return vm;
+    }
+
+    /// <summary>Shows the lock screen when there is a vault to open, or a copy of one whose file is gone, and vault
+    /// creation otherwise.</summary>
+    private ViewModelBase BuildUnlockOrCreate()
+    {
+        string path = AppServices.Instance.VaultPath;
+        return VaultStore.IsLockedHere(path) ? BuildUnlock() : BuildCreate();
     }
 
     /// <summary>Builds the lock screen as the shell does, counting with <paramref name="guard"/> (for the
@@ -338,7 +353,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         if (closeLockedSettings && SettingsOpen && _profile is null)
         {
             SettingsOpen = false;
-            Current = VaultStore.Exists(AppServices.Instance.VaultPath) ? BuildUnlock() : BuildCreate();
+            Current = BuildUnlockOrCreate();
         }
     }
 
@@ -671,7 +686,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
         // Locked with a vault on this computer: Settings choose the program that receives the seeds at
         // the next unlock, so they open only after one of the vault passwords.
-        if (_profile is null && VaultStore.Exists(AppServices.Instance.VaultPath))
+        if (_profile is null && VaultStore.IsLockedHere(AppServices.Instance.VaultPath))
         {
             var gate = new SettingsGateViewModel(AppServices.Instance.VaultPath, _closing);
             gate.DestroyDue += DestroyNow; // whatever is on screen at that moment; a destroy is never dropped
@@ -724,13 +739,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             {
                 Current = before is AddWalletViewModel ? before : active;
             }
-            else if (VaultStore.Exists(AppServices.Instance.VaultPath))
-            {
-                Current = BuildUnlock();
-            }
             else
             {
-                Current = BuildCreate();
+                Current = BuildUnlockOrCreate();
             }
         };
 
@@ -1385,11 +1396,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// address (and cleared), meaning clipboard swapping malware is running. It stays until
     /// dismissed.</summary>
     internal const string ClipboardSwapNotice =
-        "A different program has just swapped the address you copied for another one, and Xrypt cleared it. " +
+        "A different program has just swapped the address you copied for another one, and Xrypt cleared it. " + ClipperAdvice;
+
+    /// <summary>The same when the clipboard could not be cleared, so the other address can still be pasted.</summary>
+    internal const string ClipboardSwapLeftNotice =
+        "A different program has just swapped the address you copied for another one, and Xrypt could not clear it. The other " +
+        "address may still be on the clipboard. " + ClipperAdvice;
+
+    private const string ClipperAdvice =
         "Software that replaces copied addresses (a clipper) is running on this computer. Do not paste addresses here until " +
         "it is gone, and check each character of any address you share or pay.";
 
-    internal void ClipboardSwapped() => ShowNotice(ClipboardSwapNotice, warning: true);
+    internal void ClipboardSwapped(bool cleared)
+    {
+        RemoveNotice(cleared ? ClipboardSwapLeftNotice : ClipboardSwapNotice);
+        ShowNotice(cleared ? ClipboardSwapNotice : ClipboardSwapLeftNotice, warning: true);
+    }
 
     /// <summary>Removes a notice that no longer applies, visible or waiting.</summary>
     private void RemoveNotice(string text)

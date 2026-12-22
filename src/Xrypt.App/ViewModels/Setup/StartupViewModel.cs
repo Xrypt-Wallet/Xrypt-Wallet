@@ -278,5 +278,5 @@ public sealed partial class StartupViewModel : ViewModelBase
         Finish();
     }
 
-    public bool VaultExists => VaultStore.Exists(AppServices.Instance.VaultPath);
+    public bool VaultExists => VaultStore.IsLockedHere(AppServices.Instance.VaultPath);
 }

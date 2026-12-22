@@ -25,76 +25,96 @@ public sealed partial class VaultStore
         }
     }
 
-    // The copy is a convenience: one that cannot be refreshed (another program holds it) must not stop the vault
-    // write. What stays is an older generation, which never holds a revoked password, because a password change
-    // retires the copy or fails.
+    /// <summary>
+    /// Copies the vault just written to the recovery copy, so that the two files are equal at rest. A copy one save
+    /// older would differ from the vault in exactly the slot used last, and one image of the folder would then show
+    /// anyone who holds the other password that a second profile is in use. After a duress wipe the copy is made in the
+    /// same way, so the folder looks as after a normal unlock, and neither file holds the wiped profile.
+    ///
+    /// It runs after the swap: until then the older copy stays, so a whole vault exists at every moment. The copy is a
+    /// convenience, so one that cannot be refreshed (another program holds it, the disk is full) must not stop a save.
+    /// What stays then is an older version until the next save; it never holds a revoked password, because a password
+    /// change retires the copy or fails, and never a wiped profile (see <see cref="WriteRecoveryCopy"/>).
+    /// </summary>
     private void TrySaveRecovery()
     {
         try
         {
-            SaveRecovery();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            // SaveRecovery leaves no temporary copy behind.
-        }
-    }
-
-    /// <summary>
-    /// Makes the folder after a duress wipe look as it does after a normal unlock or save. The wipe's write and the
-    /// shredding of the earlier copies leave no recovery copy, while every normal write keeps the previous generation.
-    /// So the opened slot is sealed once more (new nonce, same key) and written as a normal write, which keeps the
-    /// wiped vault now on disk as the recovery copy: one slot differs between the two files, as after any unlock, and
-    /// neither holds the wiped profile. Runs only after the wipe reached the disk. Silent and best effort.
-    /// </summary>
-    private void RefreshTraceAfterWipe(int slotIndex, PinnedSecret key, byte[] salt)
-    {
-        try
-        {
-            if (PendingWipeSlot is not null)
-            {
-                return; // the wipe is not on disk yet, so the file there must not become a copy
-            }
-
-            // Where the folder cannot be flushed (Linux and macOS), a normal write keeps the version it displaces
-            // beside the vault, and right after a wipe no earlier version is to stay there; the wipe's own trace stays.
-            if (!OperatingSystem.IsWindows() && !AtomicReplace.SyncFolder(_path))
-            {
-                return;
-            }
-
-            VaultImage next = _image.Copy();
-            using PinnedSecret? payload = next.OpenSlotWithKey(slotIndex, key);
-            if (payload is null)
-            {
-                return;
-            }
-
-            next.SealSlot(slotIndex, key, salt, payload.Span);
-            if (PersistQuietly(next, wipes: false))
-            {
-                _image = next;
-            }
+            WriteRecoveryCopy(VaultImage.ReadFile(_path), keepTimeUtc: null);
         }
         catch
         {
-            // Silent, like the wipe itself.
+            // Silent, whatever failed: an error here would tell a duress unlock from a normal one. WriteRecoveryCopy
+            // leaves no temporary copy behind.
         }
+    }
+
+    /// <summary>Returns whether no vault exists at <paramref name="path"/> while a whole recovery copy of one waits beside
+    /// it, as when a sync client, an antivirus quarantine or a slip in the file manager removed the vault.</summary>
+    public static bool IsMissingWithRecovery(string path) => !IsNameTaken(path) && CanRecover(path);
+
+    /// <summary>Gives the recovery copy of a vault that is gone a dated name, before another vault takes its place: the
+    /// first save of that one would otherwise overwrite what may be the last copy of the wallets. That includes a damaged copy
+    /// and one of a newer version, which may still be of use, but not one that a duress wipe could not shred yet. Returns the
+    /// new name, or null when there is nothing to keep. Call it before the new vault is written, also as a temporary
+    /// file.</summary>
+    /// <exception cref="IOException">The copy could not be renamed, and nothing was changed.</exception>
+    public static string? KeepRecoveryOfMissingVault(string path)
+    {
+        if (IsNameTaken(path) || !IsNameTaken(RecoveryPath(path)) || HoldsWipedProfile(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            string kept = UnusedReplacedPath(path);
+            File.Move(RecoveryPath(path), kept, overwrite: false);
+            return kept;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException("The copy of the missing vault could not be kept, so nothing was changed. Close other programs using it and try again.", ex);
+        }
+    }
+
+    /// <summary>Gives the copy its name back when the new vault could not be written, so that the lock screen still offers it.
+    /// Best effort: under its dated name it is not lost either.</summary>
+    public static void PutRecoveryBack(string path, string? kept)
+    {
+        try
+        {
+            if (kept is not null && !IsNameTaken(path) && !IsNameTaken(RecoveryPath(path)))
+            {
+                File.Move(kept, RecoveryPath(path), overwrite: false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // it keeps the dated name
+        }
+    }
+
+    /// <summary>Returns whether a duress wipe could not shred the recovery copy yet, which then still holds the wiped
+    /// profile.</summary>
+    private static bool HoldsWipedProfile(string path)
+    {
+        string full = Path.GetFullPath(path);
+        return PendingShreds.TryGetValue(full, out LeftCopies? left)
+            && (left.Copies is null || left.Copies.Contains(RecoveryPath(full), PathKeys));
     }
 
     /// <summary>
     /// Puts back, after a duress wipe shredded it, a recovery copy where a restore with the duress password would
-    /// leave one: <paramref name="source"/> (the copy the restore read) with the wiped slot replaced by the random
-    /// bytes <paramref name="wiped"/> holds there, under the copy's old modification time. A restore with the other
-    /// password keeps the copy as it was, so the folder shows the same files, sizes and times. Best effort.
+    /// leave one: <paramref name="copy"/> (what the restore read, with random bytes in the wiped slot) under the copy's old
+    /// modification time. A restore with the other password keeps the copy as it was, so the folder shows the same files,
+    /// sizes and times. Best effort.
     /// </summary>
-    private void KeepWipedRecovery(VaultImage source, VaultImage wiped, int wipedSlot, DateTime? keepTimeUtc)
+    private void KeepWipedRecovery(byte[] copy, DateTime? keepTimeUtc)
     {
         try
         {
-            VaultImage copy = source.Copy();
-            copy.SetSlotBytes(wipedSlot, wiped.GetSlotBytes(wipedSlot));
-            WriteRecoveryCopy(copy.Serialize(), keepTimeUtc);
+            WriteRecoveryCopy(copy, keepTimeUtc);
         }
         catch
         {
@@ -102,10 +122,16 @@ public sealed partial class VaultStore
         }
     }
 
-    /// <summary>Overwrites slot <paramref name="slotIndex"/> of the damaged file at <paramref name="path"/> with random
-    /// bytes in place, keeping its size and modification time, so the folder looks as after a failed normal restore
-    /// (the file was damaged before and stays damaged). A link is left alone. Silent and best effort, like the wipe.</summary>
-    private static void InvalidateSlotInPlace(string path, int slotIndex)
+    /// <summary>
+    /// Overwrites slot <paramref name="slotIndex"/> and the checksum of the damaged file at <paramref name="path"/> in place,
+    /// keeping its size and modification time, so the folder looks as after a failed normal restore (the file was damaged before
+    /// and stays damaged). Where the file had the byte of the recovery copy (<paramref name="before"/>) it gets the one the copy
+    /// has now (<paramref name="after"/>), so the two files differ in the same places as before the wipe: random bytes of its
+    /// own would show in one look at the folder that a slot was destroyed. Where the damage is, a zero stays, since damaged
+    /// blocks are often zeros, and anything else becomes another random byte, since it may be an older version of the slot.
+    /// A link is left alone. Silent and best effort, like the wipe.
+    /// </summary>
+    private static void InvalidateSlotInPlace(string path, int slotIndex, byte[] before, byte[] after)
     {
         try
         {
@@ -116,16 +142,32 @@ public sealed partial class VaultStore
             }
 
             DateTime time = info.LastWriteTimeUtc;
-            (int offset, int length) = VaultImage.SlotRange(slotIndex);
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                if (stream.Length <= offset)
+                (int Offset, int Length)[] ranges = [VaultImage.SlotRange(slotIndex), (VaultImage.LegacyFileBytes, after.Length - VaultImage.LegacyFileBytes)];
+                foreach ((int offset, int length) in ranges)
                 {
-                    return;
+                    if (stream.Length <= offset || length == 0)
+                    {
+                        continue;
+                    }
+
+                    byte[] bytes = new byte[(int)Math.Min(length, stream.Length - offset)];
+                    stream.Position = offset;
+                    stream.ReadExactly(bytes);
+                    byte[] random = VaultCipher.RandomBytes(bytes.Length);
+                    for (int i = 0; i < bytes.Length; i++)
+                    {
+                        byte copy = after[offset + i];
+                        bytes[i] = bytes[i] == before[offset + i] ? copy
+                            : bytes[i] == 0 ? (byte)0
+                            : random[i] == copy ? (byte)(copy ^ 1) : random[i];
+                    }
+
+                    stream.Position = offset;
+                    stream.Write(bytes);
                 }
 
-                stream.Position = offset;
-                stream.Write(VaultCipher.RandomBytes((int)Math.Min(length, stream.Length - offset)));
                 stream.Flush(flushToDisk: true);
             }
 
@@ -150,8 +192,6 @@ public sealed partial class VaultStore
         }
     }
 
-    private void SaveRecovery() => WriteRecoveryCopy(VaultImage.ReadFile(_path), keepTimeUtc: null);
-
     /// <summary>Writes <paramref name="data"/>, a whole vault, as the recovery copy, verified by reading it back. A
     /// file that still holds a slot a pending duress wipe destroys is refused, so the copy never keeps a wiped
     /// profile. <paramref name="keepTimeUtc"/>, when given, becomes the copy's modification time.</summary>
@@ -171,14 +211,14 @@ public sealed partial class VaultStore
             AtomicReplace.ShredReplacedCopy(tmp, _path);
         }
 
-        using (FileStream stream = RestrictedFiles.OpenWrite(tmp, FileMode.CreateNew))
-        {
-            stream.Write(previous);
-            stream.Flush(flushToDisk: true);
-        }
-
         try
         {
+            using (FileStream stream = RestrictedFiles.OpenWrite(tmp, FileMode.CreateNew))
+            {
+                stream.Write(previous);
+                stream.Flush(flushToDisk: true);
+            }
+
             if (!VaultImage.ReadFile(tmp).AsSpan().SequenceEqual(previous))
             {
                 throw new IOException("The recovery copy could not be verified.");
@@ -204,10 +244,16 @@ public sealed partial class VaultStore
         }
     }
 
-    private static void RequireDamagedFile(string path)
+    /// <summary>Throws unless the vault at <paramref name="path"/> is missing, or is a file that cannot be read as one, so
+    /// that a restore never replaces a vault that still opens or belongs to a newer version.</summary>
+    private static void RequireLostVault(string path)
     {
-        if (PendingWipes.ContainsKey(Path.GetFullPath(path)) || PendingShreds.ContainsKey(Path.GetFullPath(path))
-            || !File.Exists(path) || SecureDelete.IsLink(new FileInfo(path)))
+        if (!IsNameTaken(path))
+        {
+            return;
+        }
+
+        if (!File.Exists(path) || SecureDelete.IsLink(new FileInfo(path)))
         {
             throw new IOException("The vault cannot be replaced.");
         }
@@ -238,9 +284,13 @@ public sealed partial class VaultStore
 
     private static VaultImage LoadRecovery(string path)
     {
-        RequireDamagedFile(path);
+        RequireLostVault(path);
         string copy = RecoveryPath(path);
-        if (!File.Exists(copy) || SecureDelete.IsLink(new FileInfo(copy)))
+
+        // A copy that a duress wipe could not shred yet still holds the wiped profile, so it is not offered. A wipe that
+        // could not be written yet does not count: it is applied to the copy before any password is tried, and refusing
+        // here would let the screen show that a wipe happened.
+        if (HoldsWipedProfile(path) || !File.Exists(copy) || SecureDelete.IsLink(new FileInfo(copy)))
         {
             throw new IOException("No recovery copy is available.");
         }
@@ -272,6 +322,8 @@ public sealed partial class VaultStore
         OpenVault? session = null;
         PasswordCheck check = limiter.Check(password, pw =>
         {
+            VaultImage restored = source.Copy();
+            store.ApplyPendingWipe(restored); // a profile wiped earlier in this run never reaches the disk again
             Opened? match = store.OpenWithPolicy(pw, out VaultImage candidate, source.Copy());
             if (match is null)
             {
@@ -283,25 +335,30 @@ public sealed partial class VaultStore
             bool replaced = false;
             try
             {
-                RequireDamagedFile(path);
+                RequireLostVault(path);
                 DiscardTemporary(path);
                 using (FileStream output = RestrictedFiles.OpenWrite(tmp, FileMode.CreateNew))
                 {
-                    output.Write(candidate.Serialize());
+                    output.Write(restored.Serialize());
                     output.Flush(flushToDisk: true);
                 }
 
                 ReadImage(tmp);
-                RequireDamagedFile(path);
-                File.Replace(tmp, path, UnusedReplacedPath(path));
-                replaced = true;
-                store._image = candidate;
-                if (match.Wiped)
+                RequireLostVault(path);
+                if (IsNameTaken(path))
                 {
-                    ShredSiblingCopies(path);
-                    store.KeepWipedRecovery(source, candidate, match.WipedSlot, copyTime);
+                    File.Replace(tmp, path, UnusedReplacedPath(path));
+                }
+                else
+                {
+                    File.Move(tmp, path, overwrite: false);
                 }
 
+                // The copy is back as it was, and the rest is an ordinary unlock of it. A duress password still has its flag on
+                // disk until the earlier copies are gone, so a stop at any moment leaves a wipe that its next use finishes.
+                replaced = true;
+                store._image = restored;
+                store.StoreOpened(match, candidate);
                 session = new OpenVault(store, match.Slot, match.Profile, match.Wiped);
                 return true;
             }
@@ -315,12 +372,16 @@ public sealed partial class VaultStore
                 {
                     store.ArmPendingWipe(match);
                     ShredSiblingCopies(path);
+                    byte[] before = source.Serialize();
+                    VaultImage wiped = source.Copy();
+                    wiped.SetSlotBytes(match.WipedSlot, candidate.GetSlotBytes(match.WipedSlot));
+                    byte[] after = wiped.Serialize();
                     if (!replaced)
                     {
-                        InvalidateSlotInPlace(path, match.WipedSlot);
+                        InvalidateSlotInPlace(path, match.WipedSlot, before, after);
                     }
 
-                    store.KeepWipedRecovery(source, candidate, match.WipedSlot, copyTime);
+                    store.KeepWipedRecovery(after, copyTime);
                 }
 
                 match.Slot.Dispose();

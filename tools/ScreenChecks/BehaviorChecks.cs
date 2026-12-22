@@ -522,6 +522,25 @@ internal static partial class Program
                 "Settings restore ok: VaultExists flips to true right after restoring a backup.",
                 $"Settings restore: before={before}, backupOk={vm.BackupOk}, vaultExists={vm.VaultExists}, exists={VaultStore.Exists(vaultPath)}, msg='{vm.BackupResult}'");
 
+            // A vault that is missing leaves its copy, which can be newer than the backup and is kept under a dated name.
+            string copyPath = VaultStore.RecoveryPath(vaultPath);
+            using (PinnedSecret pw = PinnedSecret.FromPassword("test-password-123".ToCharArray()))
+            {
+                VaultStore.Load(vaultPath).Unlock(pw);
+            }
+
+            File.Delete(vaultPath);
+            byte[] copy = File.ReadAllBytes(copyPath);
+            Run(vm.RestoreVaultCommand.ExecuteAsync(null));
+            string[] kept = Directory.GetFiles(Path.GetDirectoryName(vaultPath)!, Path.GetFileName(vaultPath) + ".replaced-2*");
+            Expect(vm.BackupOk && !File.Exists(copyPath) && kept.Length == 1 && File.ReadAllBytes(kept[0]).SequenceEqual(copy),
+                "Settings restore ok: the copy of a missing vault is kept.",
+                $"Settings restore over a missing vault: ok={vm.BackupOk}, copy still there={File.Exists(copyPath)}, kept {kept.Length}, msg='{vm.BackupResult}'");
+            foreach (string file in kept)
+            {
+                File.Delete(file);
+            }
+
             using PinnedSecret openPw = PinnedSecret.FromPassword("test-password-123".ToCharArray());
             using OpenVault session = VaultStore.Load(vaultPath).OpenSession(openPw)!;
             var profile = new ProfileViewModel(session);

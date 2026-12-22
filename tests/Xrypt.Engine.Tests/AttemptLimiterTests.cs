@@ -187,9 +187,23 @@ public class AttemptLimiterTests : IDisposable
         Assert.Equal(TimeSpan.Zero, guard.WaitRemaining());
     }
 
+    /// <summary>A pending change that cannot be read is dropped, and the rest of the file counts.</summary>
+    [Theory]
+    [InlineData("{\"slowdown\":\"off\",\"slowdown\":\"off\"}")]
+    [InlineData("{\"\\ud800\":1}")]
+    public void AnUnreadablePendingChangeIsDropped(string pending)
+    {
+        File.WriteAllText(StatePath, "{\"v\":1,\"failures\":1,\"lastFailureUtc\":null,\"slowdown\":\"standard\",\"destroyAfter\":0,\"destroyPending\":false,\"pending\":" + pending + "}");
+        var guard = CreateLimiter();
+        Assert.Equal(1, guard.Failures);
+        Assert.Equal(Slowdown.Standard, guard.Slowdown);
+    }
+
     [Theory]
     [InlineData("not json at all")]
     [InlineData("")]
+    [InlineData("{\"v\":1,\"v\":1,\"failures\":0}")] // a name twice
+    [InlineData("{\"v\":1,\"failures\":0,\"lastFailureUtc\":null,\"slowdown\":\"\\ud800\",\"destroyAfter\":0,\"destroyPending\":false}")] // no valid text
     [InlineData("{\"v\":2,\"failures\":0,\"lastFailureUtc\":null,\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]
     [InlineData("{\"v\":1,\"failures\":-4,\"lastFailureUtc\":null,\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]
     [InlineData("{\"v\":1,\"failures\":0,\"lastFailureUtc\":\"yesterday\",\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]

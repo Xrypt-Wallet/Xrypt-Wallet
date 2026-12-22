@@ -100,7 +100,7 @@ public sealed partial class SettingsGateViewModel : ViewModelBase
             PasswordCheck check = await Task.Run(() =>
             {
                 using PinnedSecret pw = PinnedSecret.FromPassword(chars); // takes ownership of the characters and zeroes them
-                VaultStore vault = VaultStore.Load(_vaultPath); // an unreadable vault is not a wrong password
+                VaultStore vault = VaultStore.LoadForPasswordCheck(_vaultPath); // an unreadable vault is not a wrong password
                 return _guard.Check(pw, vault.CheckPassword);
             });
             if (check.IsRight)

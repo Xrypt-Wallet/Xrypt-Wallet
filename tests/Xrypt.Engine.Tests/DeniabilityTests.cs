@@ -47,7 +47,8 @@ public class DeniabilityTests : IDisposable
         using var wrong = Pw("not the password");
         byte[] previous = File.ReadAllBytes(_path);
         Assert.NotNull(VaultStore.Load(_path).Unlock(main));
-        Assert.Equal(previous, File.ReadAllBytes(VaultStore.RecoveryPath(_path)));
+        Assert.NotEqual(previous, File.ReadAllBytes(_path));
+        Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(VaultStore.RecoveryPath(_path)));
         Assert.False(VaultStore.CanRecover(_path));
         Assert.Throws<IOException>(() => VaultStore.RecoverSession(_path, main, limiter));
 
@@ -515,7 +516,334 @@ public class DeniabilityTests : IDisposable
         Assert.False(CopyOpensWith(recovery, main));
         string trace = FolderTrace(_path);
         Assert.Contains(".replaced-recovery:", trace, StringComparison.Ordinal);
-        Assert.Contains("|1|", trace, StringComparison.Ordinal);
+        Assert.Contains("|0|", trace, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnImageOfTheFolderDoesNotShowWhichSlotWasUsedLast()
+    {
+        CreateVault(withDecoy: true);
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        string recovery = VaultStore.RecoveryPath(_path);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(recovery));
+        using (OpenVault session = VaultStore.Load(_path).OpenSession(main)!)
+        {
+            Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(recovery));
+            session.Save();
+        }
+
+        // A slot that differed would be the one of the password used last, whoever holds the other one.
+        Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(recovery));
+
+        Damage();
+        var limiter = new AttemptLimiter(_path + ".attempts.json");
+        VaultStore.RecoverSession(_path, main, limiter).Session!.Dispose();
+        Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(recovery));
+    }
+
+    [Fact]
+    public void AWipeRemovesTheCopiesBeforeItUsesUpItsFlag()
+    {
+        CreateVault(withDecoy: true, decoyWipes: true);
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        string kept = _path + ".replaced-20260101-000000";
+        File.Copy(_path, kept);
+        byte[] before = File.ReadAllBytes(_path);
+        var vaultWhenShredded = new List<bool>();
+        AtomicReplace.CopyHeldForTesting.Value = copy =>
+        {
+            vaultWhenShredded.Add(File.ReadAllBytes(_path).SequenceEqual(before));
+            return false;
+        };
+        try
+        {
+            Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        }
+        finally
+        {
+            AtomicReplace.CopyHeldForTesting.Value = null;
+        }
+
+        // Stopped at this moment, the vault still has the flag, so the next use of the password finishes the wipe.
+        Assert.True(vaultWhenShredded.Count >= 2);
+        Assert.True(vaultWhenShredded[0] && vaultWhenShredded[1]);
+        Assert.False(File.Exists(kept));
+        Assert.False(CopyOpensWith(_path, main));
+        Assert.False(CopyOpensWith(VaultStore.RecoveryPath(_path), main));
+    }
+
+    [Fact]
+    public void AMissingVaultIsRestoredFromItsCopy()
+    {
+        CreateVault(withDecoy: false);
+        using var main = Pw("main-password-123");
+        using var wrong = Pw("not the password");
+        Assert.False(VaultStore.IsMissingWithRecovery(_path));
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        Assert.False(VaultStore.IsMissingWithRecovery(_path));
+        File.Delete(_path);
+        Assert.True(VaultStore.IsMissingWithRecovery(_path));
+
+        var limiter = new AttemptLimiter(_path + ".attempts.json");
+        Assert.Equal(CheckVerdict.Wrong, VaultStore.RecoverSession(_path, wrong, limiter).Check.Verdict);
+        Assert.False(File.Exists(_path));
+        using (OpenVault session = VaultStore.RecoverSession(_path, main, limiter).Session!)
+        {
+            Assert.Equal("real seed words", session.Profile.Wallets[0].Mnemonic);
+        }
+
+        Assert.True(VaultStore.Load(_path).CheckPassword(main));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + ".replaced-2*"));
+        Assert.False(VaultStore.IsMissingWithRecovery(_path));
+    }
+
+    [Fact]
+    public void ARestoreRemovesTheCopiesBeforeItUsesUpTheFlag()
+    {
+        CreateVault(withDecoy: true, decoyWipes: true);
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        string recovery = VaultStore.RecoveryPath(_path), kept = _path + ".replaced-20260101-000000";
+        byte[] copy = File.ReadAllBytes(recovery);
+        File.Copy(_path, kept);
+        Damage();
+        var vaultWhenShredded = new List<bool>();
+        AtomicReplace.CopyHeldForTesting.Value = shredded =>
+        {
+            vaultWhenShredded.Add(File.ReadAllBytes(_path).SequenceEqual(copy));
+            return false;
+        };
+        try
+        {
+            using OpenVault? decoy = VaultStore.RecoverSession(_path, duress, new AttemptLimiter(_path + ".attempts.json")).Session;
+            Assert.Equal("decoy seed words", decoy!.Profile.Wallets[0].Mnemonic);
+        }
+        finally
+        {
+            AtomicReplace.CopyHeldForTesting.Value = null;
+        }
+
+        // Three copies hold the real profile: the earlier one, the damaged file and the recovery copy. Stopped at any of
+        // them, the restored vault still has the flag.
+        Assert.True(vaultWhenShredded.Count >= 3);
+        Assert.Equal([true, true, true], vaultWhenShredded.Take(3));
+        Assert.Equal([Path.GetFileName(recovery)], Directory.GetFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + ".replaced-*").Select(Path.GetFileName));
+        Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(recovery));
+        Assert.False(CopyOpensWith(_path, main));
+    }
+
+    [Theory]
+    [InlineData(0)] // one byte flipped
+    [InlineData(1)] // a block of zeros
+    [InlineData(2)] // an earlier version of the vault, damaged in its checksum
+    public void AFailedDuressRestoreLeavesTheTwoFilesDifferentWhereTheyWere(int damage)
+    {
+        List<int>[] places = [.. new[] { false, true }.Select(duressRestore =>
+        {
+            string vault = NewVaultInOwnFolder(decoyWipes: true);
+            using var main = Pw("main-password-123");
+            using var duress = Pw("duress-password-456");
+            byte[] earlier = File.ReadAllBytes(vault);
+            Assert.NotNull(VaultStore.Load(vault).Unlock(main));
+            byte[] damaged = File.ReadAllBytes(vault);
+            int mainSlot;
+            using (OpenedSlot opened = VaultImage.Deserialize(damaged).TryOpen(main)!)
+            {
+                mainSlot = opened.SlotIndex;
+            }
+
+            (int slot, int length) = VaultImage.SlotRange(mainSlot);
+            byte[] real = damaged[slot..(slot + length)];
+            if (damage == 0)
+            {
+                damaged[slot + 5000] ^= 0x10;
+            }
+            else if (damage == 1)
+            {
+                damaged.AsSpan(slot + 4096, 4096).Clear();
+            }
+            else
+            {
+                damaged = earlier;
+                damaged[^1] ^= 1;
+            }
+
+            File.WriteAllBytes(vault, damaged);
+            Directory.CreateDirectory(vault + ".tmp"); // the restored vault cannot be written
+            Assert.NotNull(Record.Exception(() => VaultStore.RecoverSession(vault, duressRestore ? duress : main, new AttemptLimiter(vault + ".attempts.json"))));
+            Directory.Delete(vault + ".tmp");
+            byte[] left = File.ReadAllBytes(vault), copy = File.ReadAllBytes(VaultStore.RecoveryPath(vault));
+            if (duressRestore)
+            {
+                Assert.InRange(left.AsSpan(slot, length).ToArray().Zip(real).Count(p => p.First == p.Second && p.First != 0), 0, length / 64);
+                Assert.InRange(left.AsSpan(slot, length).ToArray().Zip(damaged.AsSpan(slot, length).ToArray()).Count(p => p.First == p.Second && p.First != 0), 0, length / 64);
+            }
+
+            Assert.Throws<InvalidDataException>(() => VaultImage.Deserialize(left)); // still damaged
+            return Enumerable.Range(0, left.Length).Where(i => left[i] != copy[i]).Select(i => i < slot || i >= slot + length ? i - left.Length : i - slot).ToList();
+        })];
+
+        // An earlier version differs by chance in all but about one byte in 256, and so do the random bytes.
+        Assert.InRange(Math.Abs(places[0].Count - places[1].Count), 0, damage == 0 ? 0 : damage == 1 ? 60 : 400);
+        if (damage == 0)
+        {
+            Assert.Equal(places[0].Where(i => i >= 0), places[1].Where(i => i >= 0));
+        }
+    }
+
+    /// <summary>The wipe could not be written at the unlock, so the exit writes it. The copy then follows as after any
+    /// save.</summary>
+    [Fact]
+    public void AWipeWrittenAtExitLeavesACopyEqualToTheVault()
+    {
+        CreateVault(withDecoy: true, decoyWipes: true);
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        Directory.CreateDirectory(_path + ".tmp"); // nothing can be written
+        Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        Assert.True(CopyOpensWith(_path, main));
+        Directory.Delete(_path + ".tmp");
+        VaultStore.FinishPendingDuressWork(_path);
+        Assert.False(CopyOpensWith(_path, main));
+        Assert.Equal(File.ReadAllBytes(_path), File.ReadAllBytes(VaultStore.RecoveryPath(_path)));
+    }
+
+    /// <summary>A stop between the two steps leaves the new vault under its temporary name. The copy already has its dated name
+    /// then, so the next start does not take it for what the new vault displaced.</summary>
+    [Theory]
+    [InlineData("whole")]
+    [InlineData("damaged")]
+    [InlineData("newer")]
+    public void TheCopyOfAMissingVaultIsKeptWhateverItsState(string state)
+    {
+        CreateVault(withDecoy: false);
+        using var main = Pw("main-password-123");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        File.Delete(_path);
+        string recovery = VaultStore.RecoveryPath(_path);
+        byte[] copy = File.ReadAllBytes(recovery);
+        copy[state == "newer" ? 4 : 900] ^= state == "whole" ? (byte)0 : (byte)0x40;
+        File.WriteAllBytes(recovery, copy);
+
+        // The new vault cannot be written: the copy has its name again, and the lock screen can still offer it.
+        using var next = Pw("another secure passphrase");
+        Directory.CreateDirectory(_path + ".tmp");
+        Assert.NotNull(Record.Exception(() => VaultStore.Create(_path, next, Secrets("new seed words"), argon: FastArgon)));
+        Directory.Delete(_path + ".tmp");
+        Assert.Equal(copy, File.ReadAllBytes(recovery));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + ".replaced-2*"));
+
+        VaultStore.Create(_path, next, Secrets("new seed words"), argon: FastArgon);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(next));
+        string kept = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + ".replaced-2*"));
+        Assert.Equal(copy, File.ReadAllBytes(kept));
+        File.Delete(kept);
+    }
+
+    [Fact]
+    public void TheCopyIsRenamedBeforeTheNewVaultIsWritten()
+    {
+        CreateVault(withDecoy: false);
+        using var main = Pw("main-password-123");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        File.Delete(_path);
+        Assert.True(VaultStore.IsLockedHere(_path));
+        using var wrong = Pw("not the password");
+        Assert.True(VaultStore.LoadForPasswordCheck(_path).CheckPassword(main)); // the gate before Settings asks the copy
+        Assert.False(VaultStore.LoadForPasswordCheck(_path).CheckPassword(wrong));
+        Assert.False(File.Exists(_path));
+
+        string kept = VaultStore.KeepRecoveryOfMissingVault(_path)!;
+        Assert.False(VaultStore.IsLockedHere(_path));
+        string made = _path + ".made";
+        using var next = Pw("another secure passphrase");
+        VaultStore.Create(made, next, Secrets("new seed words"), argon: FastArgon);
+        File.Move(made, _path + ".tmp"); // stopped here
+        VaultStore.RecoverInterruptedSwap(_path);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(next));
+        Assert.True(CopyOpensWith(kept, main));
+        File.Delete(kept);
+    }
+
+    [Fact]
+    public void ANewVaultKeepsTheCopyOfAMissingOne()
+    {
+        CreateVault(withDecoy: false);
+        using var main = Pw("main-password-123");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        File.Delete(_path);
+        using var next = Pw("another secure passphrase");
+        VaultStore.Create(_path, next, Secrets("new seed words"), argon: FastArgon);
+        Assert.NotNull(VaultStore.Load(_path).Unlock(next)); // writes the recovery copy of the new vault
+        string kept = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + ".replaced-2*"));
+        try
+        {
+            Assert.True(CopyOpensWith(kept, main));
+            Assert.False(CopyOpensWith(VaultStore.RecoveryPath(_path), main));
+        }
+        finally
+        {
+            File.Delete(kept);
+        }
+    }
+
+    [Fact]
+    public void AFailedDuressRestoreStillOffersTheCopyAsAFailedNormalOneDoes()
+    {
+        foreach (bool duressRestore in new[] { false, true })
+        {
+            string vault = NewVaultInOwnFolder(decoyWipes: true);
+            using var main = Pw("main-password-123");
+            using var duress = Pw("duress-password-456");
+            Assert.NotNull(VaultStore.Load(vault).Unlock(main));
+            byte[] damaged = File.ReadAllBytes(vault);
+            damaged[HeaderBytes] ^= 1;
+            File.WriteAllBytes(vault, damaged);
+            var limiter = new AttemptLimiter(vault + ".attempts.json");
+            Directory.CreateDirectory(vault + ".tmp"); // the restored vault cannot be written
+            Assert.NotNull(Record.Exception(() => VaultStore.RecoverSession(vault, duressRestore ? duress : main, limiter)));
+            Directory.Delete(vault + ".tmp");
+            Assert.True(VaultStore.CanRecover(vault)); // a button that went away would show that a wipe happened
+
+            if (duressRestore)
+            {
+                // The wipe holds in the running program, and the decoy still opens.
+                Assert.Equal(CheckVerdict.Wrong, VaultStore.RecoverSession(vault, main, limiter).Check.Verdict);
+                using OpenVault? decoy = VaultStore.RecoverSession(vault, duress, limiter).Session;
+                Assert.Equal("decoy seed words", decoy!.Profile.Wallets[0].Mnemonic);
+            }
+        }
+    }
+
+    [Fact]
+    public void ACopyThatStillHoldsAWipedProfileIsNotOffered()
+    {
+        CreateVault(withDecoy: true, decoyWipes: true);
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        Assert.NotNull(VaultStore.Load(_path).Unlock(main));
+        string recovery = VaultStore.RecoveryPath(_path);
+        AtomicReplace.CopyHeldForTesting.Value = c => string.Equals(c, recovery, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
+        }
+        finally
+        {
+            AtomicReplace.CopyHeldForTesting.Value = null;
+        }
+
+        Assert.True(CopyOpensWith(recovery, main)); // it could not be shredded yet
+        Damage();
+        Assert.False(VaultStore.CanRecover(_path));
+        VaultStore.FinishPendingDuressWork(_path);
+        Assert.False(File.Exists(recovery) && CopyOpensWith(recovery, main));
     }
 
     /// <summary>Creates a vault named wallets.dat alone in a new folder below this test's file name.</summary>

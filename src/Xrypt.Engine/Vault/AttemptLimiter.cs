@@ -890,8 +890,9 @@ public sealed class AttemptLimiter
         try
         {
             json = text is null ? null : JsonNode.Parse(text) as JsonObject;
+            _ = json?.Count; // reads the names now: one that is there twice, or is no valid text, throws here
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
             json = null;
         }
@@ -946,7 +947,7 @@ public sealed class AttemptLimiter
 
     private static PendingWeakening? ReadPending(JsonObject json)
     {
-        if (json["pending"] is not JsonObject p
+        if (json["pending"] is not JsonObject p || !HasReadableNames(p)
             || ReadSlowdown(p) is not { } slowdown
             || ReadInt(p, "destroyAfter") is not { } destroyAfter || !IsValidDestroyAfter(destroyAfter)
             || !TryReadTime(p, "effectiveUtc", out DateTimeOffset? at) || at is not { } effective)
@@ -957,6 +958,34 @@ public sealed class AttemptLimiter
         return new PendingWeakening(slowdown, destroyAfter, effective);
     }
 
+    /// <summary>Returns whether the names in <paramref name="json"/> can be read: none is there twice or holds an escape
+    /// that is no valid text. Reading any field of an object that fails this throws.</summary>
+    private static bool HasReadableNames(JsonObject json)
+    {
+        try
+        {
+            return json.Count >= 0;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns the text of <paramref name="node"/>, or null when it is no text or an escape in it stands for no
+    /// valid character.</summary>
+    private static string? ReadText(JsonNode? node)
+    {
+        try
+        {
+            return node is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static int? ReadInt(JsonObject json, string name) =>
         json[name] is JsonValue v && v.GetValueKind() == JsonValueKind.Number && v.TryGetValue(out int n) ? n : null;
 
@@ -964,15 +993,13 @@ public sealed class AttemptLimiter
         json[name] is JsonValue v && v.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? v.GetValue<bool>() : null;
 
     private static Slowdown? ReadSlowdown(JsonObject json) =>
-        json["slowdown"] is JsonValue v && v.TryGetValue(out string? s)
-            ? s switch
-            {
-                "off" => Slowdown.Off,
-                "standard" => Slowdown.Standard,
-                "strict" => Slowdown.Strict,
-                _ => null,
-            }
-            : null;
+        ReadText(json["slowdown"]) switch
+        {
+            "off" => Slowdown.Off,
+            "standard" => Slowdown.Standard,
+            "strict" => Slowdown.Strict,
+            _ => null,
+        };
 
     private static bool TryReadTime(JsonObject json, string name, out DateTimeOffset? time)
     {
@@ -987,7 +1014,7 @@ public sealed class AttemptLimiter
             return true;
         }
 
-        if (json[name] is JsonValue v && v.TryGetValue(out string? s)
+        if (ReadText(json[name]) is { } s
             && DateTimeOffset.TryParseExact(s, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed))
         {
             time = parsed.ToUniversalTime();
