@@ -221,13 +221,29 @@ public sealed class S301AboveBmpTextTests
         return stream.ToArray();
     }
 
-    /// <summary>Runs one call against a listener that records the request body and answers with an empty result.</summary>
+    /// <summary>Runs one call against a listener that records the request body and answers with an empty result. The address
+    /// check that comes before some calls is answered and not recorded.</summary>
     private static async Task<byte[]> CaptureAsync(Func<MoneroRpcClient, Task> call)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         using var rpc = new MoneroRpcClient(new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}"));
         Task<byte[]> serve = Task.Run(async () =>
+        {
+            byte[] request;
+            do
+            {
+                request = await ServeOneAsync(listener);
+            }
+            while (Encoding.UTF8.GetString(request).Contains("\"validate_address\"", StringComparison.Ordinal));
+
+            return request;
+        });
+
+        await call(rpc);
+        return await serve;
+
+        static async Task<byte[]> ServeOneAsync(TcpListener listener)
         {
             using TcpClient client = await listener.AcceptTcpClientAsync();
             NetworkStream stream = client.GetStream();
@@ -250,13 +266,10 @@ public sealed class S301AboveBmpTextTests
 
             byte[] body = new byte[length];
             await stream.ReadExactlyAsync(body);
-            const string reply = "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"signature\":\"s\",\"good\":true}}";
+            const string reply = "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"signature\":\"s\",\"good\":true,\"valid\":true}}";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {reply.Length}\r\nConnection: close\r\n\r\n{reply}"));
             return body;
-        });
-
-        await call(rpc);
-        return await serve;
+        }
     }
 }

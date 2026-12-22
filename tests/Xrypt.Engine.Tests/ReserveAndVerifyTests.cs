@@ -52,8 +52,8 @@ public sealed class ReserveAndVerifyTests : IDisposable
         bool good = true;
         _server.Handler = (method, _) =>
         {
-            Assert.Equal("verify", method);
-            return new { good, signature_type = sigType };
+            Assert.Contains(method, new[] { "validate_address", "verify" });
+            return method == "verify" ? new { good, signature_type = sigType } : new { valid = true };
         };
 
         Assert.True(await _wallet.VerifyMessageAsync("hello", "4addr", "SigV2spend"));
@@ -71,6 +71,39 @@ public sealed class ReserveAndVerifyTests : IDisposable
         sigType = "spend";
         Assert.False(await _wallet.VerifyMessageAsync("hello", "4addr", "SigV2bad"));
         Assert.Equal((false, ""), await _wallet.VerifyMessageWithTypeAsync("hello", "4addr", "SigV2bad"));
+    }
+
+    /// <summary>The verify, transfer and sweep_all calls of wallet-rpc look text that is no address up in DNS, past every
+    /// route. Such text is refused after validate_address, which looks nothing up, and never reaches them.</summary>
+    [Fact]
+    public async Task TextThatIsNoAddressNeverReachesACallThatLooksItUp()
+    {
+        bool isAddress = false;
+        _server.Handler = (method, p) =>
+        {
+            Assert.Equal("validate_address", method);
+            Assert.False(p.GetProperty("allow_openalias").GetBoolean());
+            Assert.False(p.GetProperty("any_net_type").GetBoolean());
+            return new { valid = isAddress && p.GetProperty("address").GetString() == "4addr" };
+        };
+
+        Func<string, Task>[] calls =
+        [
+            a => _rpc.VerifyAsync("m", a, "SigV2"),
+            a => _rpc.TransferAsync(a, 1),
+            a => _rpc.PrepareTransferAsync([(a, 1UL)], 0, 0),
+            a => _rpc.PrepareSweepAllAsync(a, 0, 0),
+        ];
+        foreach (Func<string, Task> call in calls)
+        {
+            var ex = await Assert.ThrowsAsync<MoneroRpcClient.MoneroRpcException>(() => call("name.example"));
+            Assert.Contains("invalid address", ex.Message, StringComparison.Ordinal);
+        }
+
+        // One bad address among several is enough, whatever its place.
+        isAddress = true;
+        await Assert.ThrowsAsync<MoneroRpcClient.MoneroRpcException>(() => _rpc.PrepareTransferAsync([("4addr", 1UL), ("name.example", 1UL)], 0, 0));
+        Assert.All(_server.Calls, c => Assert.Equal("validate_address", c.Method));
     }
 
     /// <summary>The scan summary reads every account, counts frozen and locked coins as unspent, and does not pass a coin

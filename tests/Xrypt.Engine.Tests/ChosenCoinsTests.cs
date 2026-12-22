@@ -614,6 +614,8 @@ public sealed class ChosenCoinsTests
                     }
 
                     return new { };
+                case "validate_address":
+                    return new { valid = true };
                 case "transfer":
                     return (OnTransfer ?? throw new FakeRpcError(-4, "no transfer expected"))(this);
                 case "sweep_all":

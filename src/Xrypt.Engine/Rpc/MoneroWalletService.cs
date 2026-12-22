@@ -284,6 +284,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
         var backend = new MoneroProcessManager(_walletRpcBinary, _options);
         MoneroRpcClient? rpc = null;
         bool isResumed = false;
+        backend.HoldsScan = secrets.SubaddressCounts.Count > 0;
         try
         {
             if (resume is not null && typed is not null)
@@ -303,11 +304,10 @@ public sealed class MoneroWalletService : IAsyncDisposable
                     // Files from a different wallet-rpc version, or files that do not open, lead to a restore instead.
                     Log.InfoOnce("sync-resume", "Kept sync progress did not open, so the wallet was restored: " + ex.GetType().Name);
                     await backend.DisposeAsync().ConfigureAwait(false);
-                    backend = new MoneroProcessManager(_walletRpcBinary, _options);
+                    backend = new MoneroProcessManager(_walletRpcBinary, _options) { HoldsScan = backend.HoldsScan };
                 }
             }
 
-            backend.HoldsScan = !isResumed && secrets.SubaddressCounts.Count > 0;
             rpc ??= typed is not null
                 ? await backend.StartFromSeedAsync(secrets, typed, ct).ConfigureAwait(false)
                 : await backend.StartFromSeedAsync(secrets, ct).ConfigureAwait(false);
@@ -371,11 +371,20 @@ public sealed class MoneroWalletService : IAsyncDisposable
     internal const uint MaxRestoredAccounts = 1000;
     internal const uint MaxRestoredPerAccount = 10_000;
 
+    /// <summary>Returns how many accounts an open creates again from <paramref name="counts"/>.</summary>
+    private static uint RestoredAccounts(Dictionary<uint, uint> counts) =>
+        Math.Min(counts.Keys.DefaultIfEmpty(0u).Max(), MaxRestoredAccounts - 1) + 1;
+
+    /// <summary>Returns how many addresses of <paramref name="account"/> an open creates again, 0 for an account it does
+    /// not.</summary>
+    internal static uint RestoredAddresses(Dictionary<uint, uint> counts, uint account) =>
+        account < RestoredAccounts(counts) ? Math.Clamp(counts.GetValueOrDefault(account), 1, MaxRestoredPerAccount) : 0;
+
     /// <summary>Creates accounts and subaddresses until each account has at least its recorded count. It extends the list
     /// the wallet displays and what the scan recognizes: wallet-rpc looks 200 subaddresses (50 accounts) past the last one
     /// it knows, so the scan waits for this (<see cref="MoneroProcessManager.HoldsScan"/>). Each call comes after the seed
     /// was sent, so each one first confirms that the port still belongs to the child.</summary>
-    private static async Task RestoreAddressesAsync(MoneroProcessManager backend, MoneroRpcClient rpc, IReadOnlyDictionary<uint, uint> counts, CancellationToken ct)
+    private static async Task RestoreAddressesAsync(MoneroProcessManager backend, MoneroRpcClient rpc, Dictionary<uint, uint> counts, CancellationToken ct)
     {
         if (counts.Count == 0)
         {
@@ -388,7 +397,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             return rpc;
         }
 
-        uint accountsNeeded = Math.Min(counts.Keys.Max() + 1, MaxRestoredAccounts);
+        uint accountsNeeded = RestoredAccounts(counts);
         uint accounts = (uint)(await Rpc().GetAccountsAsync(ct).ConfigureAwait(false)).Accounts.Count;
         while (accounts < accountsNeeded)
         {
@@ -1134,7 +1143,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
                 await TrustedRpc.AutoRefreshAsync(true, deadline.Token).ConfigureAwait(false);
                 return;
             }
-            catch (Exception ex) when (ex is MoneroRpcClient.MoneroRpcException or OperationCanceledException or HttpRequestException or InvalidOperationException)
+            catch (Exception ex) when (ex is MoneroRpcClient.MoneroRpcException or OperationCanceledException or TimeoutException or HttpRequestException or InvalidOperationException)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
             }

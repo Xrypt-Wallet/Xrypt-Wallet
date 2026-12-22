@@ -473,8 +473,12 @@ public sealed class EmptyReplyTests
 
                         string length = Encoding.ASCII.GetString(head.ToArray()).Split("\r\n")
                             .FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?["Content-Length:".Length..].Trim() ?? "0";
-                        await stream.ReadExactlyAsync(new byte[int.Parse(length, System.Globalization.CultureInfo.InvariantCulture)], _cts.Token);
-                        string body = "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":" + result + "}";
+                        var request = new byte[int.Parse(length, System.Globalization.CultureInfo.InvariantCulture)];
+                        await stream.ReadExactlyAsync(request, _cts.Token);
+
+                        // The address is checked before the call under test.
+                        string answer = Encoding.UTF8.GetString(request).Contains("\"validate_address\"", StringComparison.Ordinal) ? "{\"valid\":true}" : result;
+                        string body = "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":" + answer + "}";
                         await stream.WriteAsync(Encoding.ASCII.GetBytes(
                             $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {body.Length}\r\n\r\n{body}"), _cts.Token);
                     }

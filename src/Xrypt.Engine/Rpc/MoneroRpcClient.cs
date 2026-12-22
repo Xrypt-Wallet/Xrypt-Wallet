@@ -171,15 +171,38 @@ public sealed class MoneroRpcClient : IDisposable
     /// the port owner has been verified, so the responder may be another program.</summary>
     internal const int MaxVersionResponseBytes = 64 * 1024;
 
+    /// <summary>Sets a shorter time limit for a call. Tests only.</summary>
+    internal TimeSpan TimeoutForTesting { init => _http.Timeout = value; }
+
+    /// <summary>Gets what is told the name of each method called (<see cref="WalletRpcOptions.CalledForTesting"/>).</summary>
+    internal Action<string>? CalledForTesting { get; init; }
+
     public Task<T> CallAsync<T>(string method, object? @params = null, CancellationToken ct = default) =>
         CallLimitedAsync<T>(method, @params, MaxResponseBytes, ct);
 
+    /// <summary>Makes the call within the time limit of the client. Running into the limit is a
+    /// <see cref="TimeoutException"/>, so a caller does not take it for its own cancellation (a lock) and say nothing.</summary>
     private async Task<T> CallLimitedAsync<T>(string method, object? @params, int maxResponseBytes, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_http.Timeout);
+        try
+        {
+            return await CallOnceAsync<T>(method, @params, maxResponseBytes, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && (deadline.IsCancellationRequested || ex.InnerException is TimeoutException))
+        {
+            throw new TimeoutException($"{method}: the wallet backend took too long to answer.", ex);
+        }
+    }
+
+    private async Task<T> CallOnceAsync<T>(string method, object? @params, int maxResponseBytes, CancellationToken ct)
     {
         // The JSON-RPC envelope is written by hand so the bytes on the wire are exactly the ones wallet-rpc accepts.
         // Requests carry seeds, keys and wallet passwords, and responses can carry a seed, so both live in memory
         // that this client owns and zeroes after the call. They never become strings and never use a pooled buffer,
         // which the runtime returns to the pool without clearing.
+        CalledForTesting?.Invoke(method);
         string id = Interlocked.Increment(ref _id).ToString(CultureInfo.InvariantCulture);
         using var request = new SensitiveWriter();
         WriteRequest(request, id, method, @params);
@@ -189,16 +212,14 @@ public sealed class MoneroRpcClient : IDisposable
         using var message = new HttpRequestMessage(HttpMethod.Post, "/json_rpc") { Content = content };
 
         // Only the headers are awaited here, and the body is read into this client's own buffer, since a buffered
-        // response would sit in a pooled one. The linked deadline keeps the client timeout over the whole call.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(_http.Timeout);
-        using HttpResponseMessage reply = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+        // response would sit in a pooled one. The deadline of the caller keeps the client timeout over the whole call.
+        using HttpResponseMessage reply = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         using var response = new SensitiveWriter();
         bool isComplete;
         try
         {
             isComplete = reply.Content.Headers.ContentLength is not { } declared || declared <= maxResponseBytes;
-            isComplete = isComplete && await ReadBodyAsync(reply.Content, response, maxResponseBytes, deadline.Token).ConfigureAwait(false);
+            isComplete = isComplete && await ReadBodyAsync(reply.Content, response, maxResponseBytes, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not HttpRequestException)
         {
@@ -342,8 +363,27 @@ public sealed class MoneroRpcClient : IDisposable
     public Task<SignResult> SignAsync(string data, uint accountIndex = 0, uint addressIndex = 0, string signatureType = "spend", CancellationToken ct = default) =>
         CallAsync<SignResult>("sign", new { data, account_index = accountIndex, address_index = addressIndex, signature_type = signatureType }, ct);
 
-    public Task<VerifyResult> VerifyAsync(string data, string address, string signature, CancellationToken ct = default) =>
-        CallAsync<VerifyResult>("verify", new { data, address, signature }, ct);
+    public async Task<VerifyResult> VerifyAsync(string data, string address, string signature, CancellationToken ct = default)
+    {
+        await RequireAddressAsync(address, ct).ConfigureAwait(false);
+        return await CallAsync<VerifyResult>("verify", new { data, address, signature }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Refuses text that is not an address of the open wallet's network. The verify, transfer and sweep_all calls
+    /// take such text for an OpenAlias name and look it up in DNS themselves, past Tor, the proxy and --offline, so every
+    /// caller of those three asks here first. validate_address uses the same parser and, without allow_openalias, looks
+    /// nothing up.</summary>
+    private async Task RequireAddressAsync(string address, CancellationToken ct)
+    {
+        ValidateAddressResult result = await CallAsync<ValidateAddressResult>(
+            "validate_address", new { address, any_net_type = false, allow_openalias = false }, ct).ConfigureAwait(false);
+        if (!result.Valid)
+        {
+            throw new MoneroRpcException(WrongAddressCode, "invalid address"); // the code wallet-rpc gives for it
+        }
+    }
+
+    private const int WrongAddressCode = -2;
 
     /// <summary>Creates a proof that the wallet holds at least <paramref name="amount"/> in
     /// <paramref name="accountIndex"/>, or, when <paramref name="amount"/> is null, a proof of the full balance of
@@ -454,14 +494,17 @@ public sealed class MoneroRpcClient : IDisposable
     public Task AutoRefreshAsync(bool enable, CancellationToken ct = default) =>
         CallAsync<JsonElement>("auto_refresh", new { enable }, ct);
 
-    public Task<TransferResult> TransferAsync(string address, ulong atomicAmount, uint priority = 0, CancellationToken ct = default) =>
-        CallAsync<TransferResult>("transfer", new
+    public async Task<TransferResult> TransferAsync(string address, ulong atomicAmount, uint priority = 0, CancellationToken ct = default)
+    {
+        await RequireAddressAsync(address, ct).ConfigureAwait(false);
+        return await CallAsync<TransferResult>("transfer", new
         {
             destinations = new[] { new { amount = atomicAmount, address } },
             account_index = 0u,
             priority,
             get_tx_key = true,
-        }, ct);
+        }, ct).ConfigureAwait(false);
+    }
 
     /// <summary>Builds a transfer without broadcasting it (do_not_relay) and returns the exact fee and the signed
     /// transaction metadata. Nothing reaches the network until <see cref="RelayTxAsync"/> is called with that metadata,
@@ -471,8 +514,15 @@ public sealed class MoneroRpcClient : IDisposable
 
     /// <summary>Works like <see cref="PrepareTransferAsync(string, ulong, uint, CancellationToken)"/> for one or more
     /// destinations in a single transaction, spending from <paramref name="accountIndex"/>.</summary>
-    public Task<TransferResult> PrepareTransferAsync(IReadOnlyList<(string address, ulong atomic)> destinations, uint accountIndex, uint priority, CancellationToken ct = default) =>
-        CallAsync<TransferResult>("transfer", new
+    public async Task<TransferResult> PrepareTransferAsync(IReadOnlyList<(string address, ulong atomic)> destinations, uint accountIndex, uint priority, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(destinations);
+        foreach (string address in destinations.Select(d => d.address).Distinct(StringComparer.Ordinal))
+        {
+            await RequireAddressAsync(address, ct).ConfigureAwait(false);
+        }
+
+        return await CallAsync<TransferResult>("transfer", new
         {
             destinations = destinations.Select(d => new { amount = d.atomic, address = d.address }).ToArray(),
             account_index = accountIndex,
@@ -480,7 +530,8 @@ public sealed class MoneroRpcClient : IDisposable
             get_tx_key = true,
             do_not_relay = true,
             get_tx_metadata = true,
-        }, ct);
+        }, ct).ConfigureAwait(false);
+    }
 
     /// <summary>Broadcasts a transaction built earlier by <see cref="PrepareTransferAsync"/>. The fee is part of the
     /// signed transaction, so it cannot change between the two calls.</summary>
@@ -495,8 +546,10 @@ public sealed class MoneroRpcClient : IDisposable
 
     // Without a subaddress list, wallet2 sweeps a single non-empty subaddress chosen at random (index 0 last), so
     // subaddr_indices_all is set to sweep every subaddress of account_index.
-    public Task<SweepAllResult> PrepareSweepAllAsync(string address, uint accountIndex, uint priority, CancellationToken ct = default) =>
-        CallAsync<SweepAllResult>("sweep_all", new
+    public async Task<SweepAllResult> PrepareSweepAllAsync(string address, uint accountIndex, uint priority, CancellationToken ct = default)
+    {
+        await RequireAddressAsync(address, ct).ConfigureAwait(false);
+        return await CallAsync<SweepAllResult>("sweep_all", new
         {
             address,
             account_index = accountIndex,
@@ -505,7 +558,8 @@ public sealed class MoneroRpcClient : IDisposable
             get_tx_keys = true,
             do_not_relay = true,
             get_tx_metadata = true,
-        }, ct);
+        }, ct).ConfigureAwait(false);
+    }
 
     public Task<GetTransfersResult> GetTransfersAsync(bool @in = true, bool @out = true, bool pending = true, CancellationToken ct = default) =>
         CallAsync<GetTransfersResult>("get_transfers", new { @in, @out, pending, pool = pending }, ct);
@@ -722,6 +776,11 @@ public sealed class CreateAccountResult
 public sealed class SignResult
 {
     [JsonPropertyName("signature")] public string Signature { get; set; } = "";
+}
+
+public sealed class ValidateAddressResult
+{
+    [JsonPropertyName("valid")] public bool Valid { get; set; }
 }
 
 public sealed class VerifyResult

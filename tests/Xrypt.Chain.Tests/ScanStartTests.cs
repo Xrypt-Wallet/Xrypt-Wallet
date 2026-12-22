@@ -54,6 +54,70 @@ public sealed class ScanStartTests
         await from.RelaySendAsync(tx.TxMetadata);
     }
 
+    /// <summary>The scan of an opened wallet waits until its addresses are there, both after a restore and with kept files,
+    /// which can be older than the address counts. A scan that starts first passes over a payment to an address more than
+    /// 200 past the last one it knows.</summary>
+    [Fact]
+    public async Task TheScanWaitsForTheAddressesOfTheWallet()
+    {
+        if (!IntegrationEnv.Configured)
+        {
+            _out.WriteLine(IntegrationEnv.SkipReason);
+            return;
+        }
+
+        var calls = new List<string>();
+        WalletFiles files;
+        WalletCredentials wallet;
+        await using (var first = new MoneroWalletService(IntegrationEnv.WalletRpc!, IntegrationEnv.Options with { CalledForTesting = Note }))
+        {
+            (string seed, ulong height) = await first.GenerateNewSeedAsync(IntegrationEnv.Network, IntegrationEnv.Daemon!);
+            wallet = MoneroIntegrationTests.Secrets(seed, height);
+            await first.OpenAsync(wallet); // no address was made, so nothing has to wait
+            Assert.DoesNotContain("auto_refresh", Taken());
+            files = await first.TakeFilesAsync() ?? throw new InvalidOperationException("The wallet gave no files.");
+        }
+
+        wallet.SubaddressCounts = new() { [0] = 230, [1] = 2 };
+        using var broken = new WalletFiles([1, 2, 3], [4, 5, 6], files.Address); // do not open, so the wallet is restored
+        foreach (WalletFiles? kept in new[] { null, files, broken })
+        {
+            _ = Taken();
+            await using var service = new MoneroWalletService(IntegrationEnv.WalletRpc!, IntegrationEnv.Options with { CalledForTesting = Note });
+            await service.OpenAsync(wallet, kept);
+            Assert.Equal(kept == files, service.Resumed);
+            string[] made = Taken();
+            _out.WriteLine(string.Join(' ', made));
+            int opened = Array.IndexOf(made, kept is null ? "restore_deterministic_wallet" : "open_wallet");
+            Assert.Equal(kept == broken ? 3 : 2, made.Count(m => m == "auto_refresh"));
+            Assert.Equal("auto_refresh", made[Math.Max(opened, Array.IndexOf(made, "restore_deterministic_wallet")) - 1]); // held in the wallet that is used
+            Assert.InRange(Array.IndexOf(made, "auto_refresh"), 0, opened - 1);
+            Assert.True(Array.LastIndexOf(made, "auto_refresh") > Array.LastIndexOf(made, "create_address"));
+            Assert.InRange(Array.LastIndexOf(made, "create_address"), opened + 1, made.Length);
+            Assert.DoesNotContain("refresh", made);
+        }
+
+        files.Dispose();
+
+        void Note(string method)
+        {
+            lock (calls)
+            {
+                calls.Add(method);
+            }
+        }
+
+        string[] Taken()
+        {
+            lock (calls)
+            {
+                string[] taken = [.. calls];
+                calls.Clear();
+                return taken;
+            }
+        }
+    }
+
     [Fact]
     public async Task RaisedHeightKeepsBalanceAndFirstHeightRestoresHistory()
     {
