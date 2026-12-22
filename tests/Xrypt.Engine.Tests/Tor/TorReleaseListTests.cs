@@ -22,8 +22,9 @@ public sealed class TorReleaseListTests
     [InlineData("""{"binary":"x"}""")]
     [InlineData("""["15.0.24"]""")]
     [InlineData("not json")]
+    [InlineData("""{"version":"\ud800"}""")]        // text that is no valid Unicode
     public void RefusesAnythingButAPlainVersion(string json) =>
-        Assert.Throws<InvalidOperationException>(() => TorReleaseList.ParseCurrentVersion(json));
+        Assert.Contains("did not name a release version", Assert.Throws<InvalidOperationException>(() => TorReleaseList.ParseCurrentVersion(json)).Message);
 
     [Fact]
     public void PicksThisPlatformsBundleForTheAskedVersion()

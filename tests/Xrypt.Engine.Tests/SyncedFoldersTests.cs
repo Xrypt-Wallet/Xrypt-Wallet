@@ -172,6 +172,11 @@ public class SyncedFoldersTests
         pc.Files[@"C:\Users\kim\AppData\Local\Dropbox\info.json"] = "[1,2,3]";
         Assert.Null(SyncedFolders.Find(@"C:\Users\kim\Dropbox\a.txt", pc));
 
+        // Text that is no valid Unicode in one file does not hide what the next one says.
+        pc.Files[@"C:\Users\kim\AppData\Roaming\Dropbox\info.json"] = """{"personal": {"path": "\ud800"}}""";
+        pc.Files[@"C:\Users\kim\AppData\Local\Dropbox\info.json"] = """{"personal": {"path": "E:\\Dropbox"}}""";
+        Assert.Equal("Dropbox", SyncedFolders.Find(@"E:\Dropbox\a.txt", pc)?.Service);
+
         pc.Throws = true;
         Assert.Null(SyncedFolders.Find(@"C:\Users\kim\Dropbox\a.txt", pc));
         Assert.Null(SyncedFolders.Find(string.Empty, pc));

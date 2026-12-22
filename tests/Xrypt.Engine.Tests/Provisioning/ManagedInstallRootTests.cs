@@ -118,6 +118,33 @@ public sealed class ManagedInstallRootTests : IDisposable
         }
     }
 
+    /// <summary>A caller that runs a copy of its own gives the hash of that copy. The copy is then judged, and the file on the
+    /// disk, which another program may have put back in the meantime, does not count.</summary>
+    [Fact]
+    public void TheHashOfTheCopyThatRunsIsTheOneChecked()
+    {
+        string rpcRoot = Path.Combine(_dir, "monero-cli");
+        WalletRpcInstaller.RegisterManagedRoot(rpcRoot);
+        string installed = WithMatchingManifest(Path.Combine(rpcRoot, "v0.18.9.9"), ExecutableLocator.WalletRpcFileName, "installed");
+        string own = WithMatchingManifest(Path.Combine(_dir, "own-rpc"), ExecutableLocator.WalletRpcFileName, "chosen");
+        string swapped = Convert.ToHexString(SHA256.HashData("another program"u8));
+
+        BinaryTrustPolicy? before = ReleaseVerifier.Policy;
+        try
+        {
+            ReleaseVerifier.Policy = PinnedTo(Sha(own), safeLocation: false);
+            foreach (string path in new[] { installed, own })
+            {
+                WalletRpcInstaller.EnsureMatchesManifest(path, sha256: Sha(path));
+                Assert.Throws<InvalidOperationException>(() => WalletRpcInstaller.EnsureMatchesManifest(path, sha256: swapped));
+            }
+        }
+        finally
+        {
+            ReleaseVerifier.Policy = before;
+        }
+    }
+
     [Fact]
     public void AManifestUnderTheInstallRootVouchesForTheInstall()
     {

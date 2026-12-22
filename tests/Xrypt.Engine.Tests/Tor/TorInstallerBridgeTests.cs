@@ -162,6 +162,10 @@ public sealed partial class TorInstallerTests
         TorInstaller.EnsureMatchesManifest(old.Path);
         Assert.False(TorInstaller.RecordsTransports(old.Path));
         Assert.Null(TorInstaller.TransportsFor(old.Path));
+        string record = File.ReadAllText(Path.Combine(dir, "install.json"));
+        File.WriteAllText(Path.Combine(dir, "install.json"), "{\"transports\":{\"" + TorTransports.ConfigName + "\":\"\\ud800\"}}"); // no valid Unicode
+        Assert.False(TorInstaller.RecordsTransports(old.Path));
+        File.WriteAllText(Path.Combine(dir, "install.json"), record);
 
         // A transports folder that install.json does not record is never verified, so it fails the check.
         Directory.CreateDirectory(Transports);

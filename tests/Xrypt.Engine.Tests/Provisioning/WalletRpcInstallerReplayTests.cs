@@ -52,11 +52,13 @@ public sealed partial class WalletRpcInstallerTests
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(now), signedAt);
     }
 
-    [Fact]
-    public async Task AnUnreadableReleaseRecordFailsClosed()
+    [Theory]
+    [InlineData("{not-json")]
+    [InlineData("""{"version":"\ud800","signedUtc":"2026-01-01"}""")] // text that is no valid Unicode
+    public async Task AnUnreadableReleaseRecordFailsClosed(string record)
     {
         Directory.CreateDirectory(_root);
-        File.WriteAllText(Path.Combine(_root, VerifiedReleaseRecord.FileName), "{not-json");
+        File.WriteAllText(Path.Combine(_root, VerifiedReleaseRecord.FileName), record);
         string fileName = $"monero-linux-x64-v{Version}.tar.bz2";
         FakeServer server = Serve("linux-x64", fileName, TarBz2($"monero-x86_64-linux-gnu-v{Version}/monero-wallet-rpc", RpcBytes));
 

@@ -204,6 +204,7 @@ public class AttemptLimiterTests : IDisposable
     [InlineData("")]
     [InlineData("{\"v\":1,\"v\":1,\"failures\":0}")] // a name twice
     [InlineData("{\"v\":1,\"failures\":0,\"lastFailureUtc\":null,\"slowdown\":\"\\ud800\",\"destroyAfter\":0,\"destroyPending\":false}")] // no valid text
+    [InlineData("{\"v\":1,\"failures\":0,\"lastFailureUtc\":\"\\ud800\",\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]
     [InlineData("{\"v\":2,\"failures\":0,\"lastFailureUtc\":null,\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]
     [InlineData("{\"v\":1,\"failures\":-4,\"lastFailureUtc\":null,\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]
     [InlineData("{\"v\":1,\"failures\":0,\"lastFailureUtc\":\"yesterday\",\"slowdown\":\"standard\",\"destroyAfter\":0,\"showTriesLeft\":true,\"destroyPending\":false}")]
