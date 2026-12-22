@@ -567,7 +567,7 @@
                                         <TextBlock Foreground="{DynamicResource TextOnWarning}" TextWrapping="Wrap"
                                                    Text="Screen readers, voice control, password manager auto-type and remote access may stop working. Enhanced Security cannot protect an infected computer."/>
                                     </Border>
-                                    <c:HelpNote InfoId="Settings.EnhancedApply.Info" Title="turning on Enhanced Security" IsVisible="{Binding !EnhancedSecurityIsLinux}"
+                                    <c:HelpNote InfoId="Settings.EnhancedApply.Info" Title="turning on Enhanced Security" IsVisible="{Binding EnhancedSecurityAsksForClick}"
                                                 Summary="Confirm after saving."
                                                 Detail="Click to confirm after saving. If the confirmation times out, Enhanced Security turns off again. Restart Xrypt to include menus and lists."/>
                                     <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !EnhancedSecuritySupported}"

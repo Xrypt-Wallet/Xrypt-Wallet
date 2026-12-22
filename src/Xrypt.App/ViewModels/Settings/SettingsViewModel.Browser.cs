@@ -39,6 +39,9 @@ public sealed partial class SettingsViewModel
     /// Windows.</summary>
     public bool EnhancedSecurityIsLinux { get; } = OperatingSystem.IsLinux();
 
+    /// <summary>Gets whether a click has to confirm the setting after a save (Windows).</summary>
+    public bool EnhancedSecurityAsksForClick => EnhancedSecuritySupported && !EnhancedSecurityIsLinux;
+
     /// <summary>Gets what Enhanced Security cannot do in this Linux session (X11, or Wayland).</summary>
     public string EnhancedDisplayNote { get; } = LinuxEnhancedSecurity.DisplayNote(
         Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));

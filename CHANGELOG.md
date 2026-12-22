@@ -6,7 +6,8 @@ release notes.
 ## 1.0.10
 
 Still a beta and unaudited. This release adds offline signing, shortens the scan of old wallets, erases the memory a
-key derivation used, and makes the Linux archive one that anyone can build again and compare.
+key derivation used, brings Enhanced Security to Linux for memory, and makes the Linux archive one that anyone can build
+again and compare.
 
 **Going back to 1.0.9.** Vaults stay readable by 1.0.9. It does not know two things 1.0.10 stores: opening a vault there
 once forgets the first restore height of a raised wallet (note it first), and it ignores *No connection* and would
@@ -20,6 +21,10 @@ connect.
 - A watch-only wallet can import key images from the full wallet and then sees what was spent. All of them go to the
   node, so the import runs only with your own `monerod` on the same computer.
 - *No connection* in Settings, Network & privacy. Xrypt then contacts nothing, and wallets open without a node.
+- Enhanced Security on Linux, off by default, for memory only. Other programs of your account can then not read the memory
+  of Xrypt or its wallet backend, or get into Xrypt through the diagnostics port of .NET. It takes effect after a restart,
+  and Xrypt then shows its own window for choosing files. It does not cover the screen or the keyboard, and it does not
+  stop root or a program that got in before Xrypt closed itself. It has not been tried on a full GNOME or KDE desktop.
 - The wallet info suggests a later restore height that keeps every unspent coin, so an unlock without Remember sync
   progress scans less. Nothing changes until you confirm. A raised wallet keeps its first height and can scan from it
   again in one press.
