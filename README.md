@@ -341,7 +341,7 @@ there, the lock screen says so and restores it in the same way. If the copy is d
 `wallets.dat` to another folder and start Xrypt again. Then restore a backup in Settings, Vault & backup, or import your
 seed.
 
-<img src="docs/screenshots/unlock-recovery.png" width="540" alt="Unlock offering to restore the previous encrypted copy after a checksum error" />
+<img src="docs/screenshots/unlock-recovery.png" width="540" alt="Unlock offering to restore the encrypted copy after a checksum error" />
 
 ### Seed backups
 
@@ -783,7 +783,7 @@ stagenet), and the same run fails on any binding error.
 | <img src="docs/screenshots/wallet-history.png" alt="History" /><br/>History as a ledger with the running balance. | <img src="docs/screenshots/wallet-history-details.png" alt="Transaction details" /><br/>A transaction's details and private note. |
 | <img src="docs/screenshots/send-lookalike.png" alt="A lookalike address" /><br/>A lookalike of a contact's address, called out. | <img src="docs/screenshots/clipboard-swap.png" alt="A swapped clipboard address" /><br/>A copied address that another program replaced, cleared. |
 | <img src="docs/screenshots/wallet-contacts.png" alt="Contacts" /><br/>Contacts, shared by the wallets of a password. | <img src="docs/screenshots/wallet-tools.png" alt="Tools" /><br/>Payment proofs and signed messages. |
-| <img src="docs/screenshots/wallet-tools-proofs.png" alt="Reserve proofs" /><br/>Reserve proofs, made and checked. | <img src="docs/screenshots/wallet-accounts.png" alt="Accounts" /><br/>Accounts, separate balances in one wallet. |
+| <img src="docs/screenshots/wallet-tools-proofs.png" alt="A payment proof that was checked" /><br/>A payment proof, checked with its transaction key. | <img src="docs/screenshots/wallet-accounts.png" alt="Accounts" /><br/>Accounts, separate balances in one wallet. |
 | <img src="docs/screenshots/add-wallet.png" alt="Add a wallet" /><br/>New, from a seed, from keys, or watch-only. | <img src="docs/screenshots/wallet-watch-only.png" alt="Watch-only" /><br/>A watch-only wallet, which cannot spend. |
 | <img src="docs/screenshots/wallet-manage.png" alt="Manage" /><br/>Manage: name, node, accounts, backup, removal. | <img src="docs/screenshots/wallet-manage-info.png" alt="Wallet info" /><br/>Wallet info after the password. |
 | <img src="docs/screenshots/wallet-manage-node-picker.png" alt="Node picker" /><br/>Public nodes of the wallet's own network. | <img src="docs/screenshots/wallet-manage-nodes.png" alt="Backup nodes" /><br/>Up to four backup nodes, tried in order. |
