@@ -232,8 +232,8 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   or the color of its background is still listed.
   Nothing goes to Xrypt until Pay is pressed. Names and descriptions in the list come from the page, so check the
   address itself. A right-click payment names the frame the selection is in, not the page around it (a blob: frame by
-  the site that made it). A frame inside the page with no web address of its own (srcdoc, about:blank or data:) names
-  no site, since another site's frame embedded in the page can write one.
+  the site that made it). A frame inside the page with no web address of its own (srcdoc, about:blank or data:), or one that
+  has not loaded a page, names no site, since another site's frame embedded in the page can write one.
 - **Other extensions.** The native host answers only the Browser link's id (Chrome checks the origin, Firefox the
   add-on id, and the host checks both again), and only when a browser started it
   ([Which browsers may start the host](#which-browsers-may-start-the-host)). An unpacked extension carrying the Browser link's public key gets the same

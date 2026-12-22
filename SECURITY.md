@@ -90,19 +90,25 @@ The checksum and header CRC are public. Someone who can write the file can recom
 or alter a salt so that even the correct password fails and counts toward auto-destroy. Legacy files have only
 the header CRC. Damage to a legacy slot can still look like a wrong password before migration.
 
-On a normal save, Xrypt keeps the prior encrypted generation as `wallets.dat.replaced-recovery`.
-A person with both files can see which slots changed. A password change retires this copy, and auto-destroy removes
-it with the other replaced copies. A duress wipe shreds it as well and then writes a new one from the wiped vault, so
-the folder shows the same files as after a normal unlock and no copy keeps the wiped profile. A copy that cannot be
-refreshed because another program holds it open does not stop a save: the older copy stays until the next save.
+After a save, Xrypt writes the same bytes again as `wallets.dat.replaced-recovery`. The two files are equal, so
+one image of the folder does not show which slot was used last. (In 1.0.9 the copy was one save older and did show it.)
+Auto-destroy removes this copy with the other replaced copies. A duress wipe shreds it as well and then writes a new one
+from the wiped vault, so the folder shows the same files as after a normal unlock and no copy keeps the wiped profile. A
+copy that cannot be refreshed because another program holds it open or the disk is full does not stop a save: an older
+copy stays until the next save, and until then a person with both files can see which slots changed. A password change
+removes the older copy first, so none is left with the old password.
 Independent backups remain outside Xrypt's control.
-If the current vault is damaged, the unlock screen can offer the previous copy. Restoring requires a valid password
-for that copy, uses the usual attempt limiter and can lose recent changes. The damaged file is retained under
-a dated name unless a wipe applies. A restore with a duress password that wipes still leaves a recovery copy, with the
-wiped slot replaced by random bytes and the copy's earlier modification time. When such a restore cannot be written,
-the copy that held the wiped profile is shredded, so a later attempt cannot restore that profile, and the wiped slot
-in the damaged file itself is overwritten in place with random bytes (same size and modification time), because the
-pending wipe is kept in memory only and would not survive a restart. Xrypt refuses to force-open a damaged file, and
+If the current vault is damaged, the unlock screen can offer the copy. Restoring requires a valid password
+for that copy, uses the usual attempt limiter and can lose recent changes when the copy is an older one. The damaged file
+is retained under a dated name unless a wipe applies. If `wallets.dat` is gone and the copy is there, the lock screen says
+so, and the password restores the copy. Settings then open only with a password of the copy too. Setting up a new vault or
+restoring a backup instead first gives the copy a dated name, also when it is damaged. A restore puts the copy in place and
+then goes on as an unlock does, so one with a duress password that wipes shreds the copies first, and a restore that is
+stopped halfway completes at the next use of that password. Both passwords leave a new recovery copy equal to the vault. When
+such a restore cannot be written, the copy that held the wiped profile is replaced by one with random bytes in that slot and
+the earlier modification time, so a later attempt cannot restore that profile. The same bytes go into the damaged file
+itself (same size and modification time, and still damaged), because the pending wipe is kept in memory only and would not
+survive a restart. Xrypt refuses to force-open a damaged file, and
 it offers the recovery copy only for a file that starts with the vault's magic bytes or is no vault at all: a file of
 a newer vault format is never replaced.
 
@@ -173,8 +179,8 @@ has to be indistinguishable from the inside as well.
   derivation work as a normal one.
 - Wipe-on-duress fires whenever the duress password opens the vault (an unlock, or a change of its
   password), then clears its own flag by re-sealing with the key already derived, which needs no extra key
-  derivation. It is not free, though (see Limits): the wipe adds two vault writes flushed to disk, a recovery copy and
-  a shred, milliseconds against the seconds of Argon2, which a careful timing can measure. The vault then holds a
+  derivation. It is not free, though (see Limits): the wipe adds the shred of the earlier copies, milliseconds
+  against the seconds of Argon2, which a careful timing can measure. The vault then holds a
   single profile. A check that only asks whether a password belongs to the
   vault (in front of Settings, or to turn Enhanced Security off) opens nothing and writes nothing, in the
   same way for both passwords, so a duress password typed there does not wipe.
@@ -198,11 +204,15 @@ before, so a second restore in the same second, or one after a restore that was 
 copy already kept. The wipe overwrites every one of them except a name that is the live vault itself, which
 a cut-short restore can leave behind. That name is only removed.
 
+The kept copies are shredded before the wiped vault is written. If the program is stopped in between, the wipe is still
+due, and the next use of the duress password completes it.
+
 A wipe that cannot be written at once (another program holds the vault, or the disk is full) still holds in the
 running program: every later password test, also after a lock, treats the destroyed profile's password as wrong,
 every later save writes the wipe again, and the program writes it as it closes. A kept copy that another program
 holds open during the wipe (a backup tool reading it) is overwritten once it is free, at the next unlock attempt or
-save, or as the program closes; a copy that a later restore keeps is left alone. Nothing about a pending wipe is
+save, or as the program closes; a copy that a later restore keeps is left alone. A copy still held when the program closes
+stays on the disk with the wiped profile in it, since the next run does not know about it. Nothing about a pending wipe is
 written to disk, since that would show a duress unlock, so a program killed before the wipe is written leaves the
 vault as it was.
 
@@ -223,26 +233,21 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   last. Every successful unlock also re-seals the opened slot (fresh nonce, no extra key derivation) and
   rewrites the vault, so a duress unlock, which must write to wipe, and a normal unlock leave the same trace
   on disk.
-- **What that rewrite leaves.** The write is silent and best-effort. When it fails (a locked file,
-  read-only media, a full disk) the unlock still succeeds and writes nothing, which differs from an unlock
-  of the other profile on the same computer. The file's modification time, a short-lived `wallets.dat.tmp`,
+- **What that rewrite leaves.** The write is silent and best-effort. When it fails (a locked file, a disk that fills
+  up at that moment) the unlock still succeeds and writes nothing, which differs from an unlock
+  of the other profile on the same computer. On read-only media or a full disk the wrong-password count cannot be
+  written either, so no password is tried and the vault does not open there. Copy it to a disk that can be written. The file's modification time, a short-lived `wallets.dat.tmp`,
   `wallets.dat.prev` (the version replaced, overwritten before it is deleted when that is its only name, and
   only removed when the vault is hard-linked elsewhere; on Linux and macOS it stays until a later save when the
   folder could not be flushed, since overwriting it before the save is on disk could cost both versions, and a
   write that carries a duress wipe removes it, and overwrites the version that write replaces, at once), backup and
   sync-client activity, and file-system
   journals can show that an unlock happened. A duress unlock that wipes also shreds the
-  `wallets.dat.replaced-*` copies, then writes the vault once more as a normal unlock does, which puts back a
-  recovery copy without the wiped profile. Dated copies that a restore kept stay gone. On Linux and macOS, in a
-  folder that cannot be flushed, the recovery copy is not put back, and a wipe written as the program closes leaves
-  none, so those cases still differ from a normal unlock. Three more differences remain. A duress unlock that wipes
-  writes the vault twice where a normal unlock writes it once, which a file-system journal could show. The extra work
-  (the second vault write, each flushed to disk, the recovery copy and the shred of the earlier copies) makes such an
-  unlock measurably slower, by milliseconds against the seconds the key derivation takes, so someone who times unlocks
-  closely could tell it apart. And at the
-  first unlock of a format 1 vault, a normal unlock leaves the 524,396-byte format 1 file as the recovery copy,
-  while a duress unlock that wipes leaves a 524,412-byte format 2 copy. A copy of the vault taken before and after
-  an unlock still shows which slot changed, which is the opened one.
+  `wallets.dat.replaced-*` copies before it writes the vault, and then leaves a new recovery copy equal to the vault, as a
+  normal unlock does. Dated copies that a restore kept stay gone, and a file-system journal could show the shred. That extra
+  work makes such an unlock measurably slower, by milliseconds against the seconds the key derivation takes, so someone who
+  times unlocks closely could tell it apart. A copy of the vault taken before and after an unlock still shows which slot
+  changed, which is the opened one.
 - **A wipe flag read before it fires.** With wipe-on-duress on, someone who decrypts the decoy offline,
   without the program ever opening it, can read `wipeOther: true` and infer that a second profile exists.
   The instruction has to be readable with the duress password. Once the program opens the decoy, the flag
@@ -361,7 +366,9 @@ program. It does not stop a program running as you, which can edit `settings.jso
 The wallet backend is only ever started from a fully qualified path. A bare name in Settings
 (`monero-wallet-rpc`) is looked up on `PATH`, and a relative path is refused. Handing a relative name to the
 operating system would make it search the program's folder and then the current directory, so a file
-planted wherever the program was started from could be run and handed the seed.
+planted wherever the program was started from could be run and handed the seed. Without a path in Settings, Xrypt uses the
+copy it installed, then one on `PATH`. It does not use a `monero-wallet-rpc` that lies beside the program: the archive may
+have been unpacked in a downloads folder, where a file of that name can be one you never chose.
 
 ### A program you brought is held to the file you chose
 
@@ -380,7 +387,9 @@ the first time it is used), and starts it only while the file still has that has
 yourself, enter its full path in Settings again and save with your password.
 
 Such a copy is also refused from a folder, or from below a folder, that another account could change, and
-from a network share. On Windows that means write, delete or take-ownership rights. A folder created directly
+from a network share. On Windows that means write, delete or take-ownership rights. Rights given to one packaged app (a long
+`S-1-15-2-` or `S-1-15-3-` number of its own) do not count as another account: such an app runs as you, and Windows gives it
+no more than your own account has. Rights given to all packaged apps at once do count. A folder created directly
 under `C:\` is writable by every account, so keep the Monero tools in a folder of your own such as
 `%LOCALAPPDATA%\monero`. A copy in such a folder (`C:\monero`, for example) is refused until you move it and
 choose it again. On Linux and macOS every folder from the one holding the file up to the root must belong to
@@ -413,7 +422,8 @@ credentials made for each session. They are passed through a private configurati
 `0700` session folder) rather than on the command line, which other local users can read. The node address,
 the proxy and the node's trust and TLS settings go into the same file, so only the port is visible there. The file is
 shredded once the server is up, and its line is written from bytes made for it and then cleared, never built
-as text in a buffer the runtime shares and reuses without clearing. This keeps web pages (cross-site POSTs,
+as text in a buffer the runtime shares and reuses without clearing. With Enhanced Security on Linux the backend reads it
+from memory instead, and no such file is written. This keeps web pages (cross-site POSTs,
 DNS rebinding) and other local users from driving the open wallet. The session folder's `wallet` and `ringdb`
 folders are created `0700` themselves, whatever the umask.
 
@@ -472,8 +482,11 @@ With Enhanced Security on, on Linux, the backend is closed to every program of y
 the port check above cannot list its sockets. The session certificate proves the backend instead. Its key is never
 written to a file: it goes through a pipe to the backend alone, after Xrypt has seen that the backend is closed and
 that nobody traces it, so nothing else can complete a handshake on the port. The backend also answers only a client
-with a certificate that Xrypt makes for the session and keeps in memory, so a program that read the login from the
-session folder in time cannot use it.
+with a certificate that Xrypt makes for the session and keeps in memory. The backend's program, its configuration and the
+small helper that starts it are files in memory (`memfd`), sealed against any change before the first of them runs, and the
+hash of the backend is checked on that sealed copy. No other program can put its own file in their place or edit the
+configuration while the backend starts, and neither is ever in the session folder. If any of this fails, the wallet
+does not open. Xrypt never starts an open backend instead, because another program could make the closed start fail on purpose.
 
 ## Memory
 
@@ -605,8 +618,9 @@ While a wallet is open, a private `xrypt_*` folder in the temporary directory ho
 wallet, its log and its ring database. It is shredded at lock and swept at the next start after a crash. The
 sweep ends a backend left behind and shreds the folder only when the program that made it is gone. Each
 folder records that program's process and its start time, so another program using the same folder at the
-same time (a copy in a second user session, another tool built on the library) is never mistaken for a
-crash.
+same time (a copy in a second user session, another tool built on the library) is not mistaken for a
+crash. On Linux the start is the kernel's own mark, which a change of the clock does not move. On Windows and macOS it is a
+time, so a clock that is set at the wrong moment could still mislead the check.
 
 A backend is left behind only where nothing ends it with the program. On Windows a kill-on-close job ends it,
 and on Linux the kernel does when util-linux `setpriv` is present (`--pdeathsig SIGKILL`). On macOS, and on Linux
@@ -624,7 +638,10 @@ in `XDG_RUNTIME_DIR`, which is in memory; on Windows (`%TEMP%`), on macOS and on
 
 wallet-rpc and tor inherit no file or socket that .NET opens, since those are closed on exec. A descriptor that a
 native library or the program that started Xrypt left open without that flag does reach them, which gives them
-nothing they could not reach as your account anyway.
+nothing they could not reach as your account anyway. With Enhanced Security on, on Linux, the backend inherits its sealed
+program and configuration, and another program that Xrypt starts in the same moment (tor or a browser) can inherit them too.
+It can then read the address of the node, the route and the login. The login is of no use without the certificate that Xrypt
+keeps in memory.
 
 While the program runs it holds `instance.lock`, an empty file in the data folder, open without sharing, so a second
 copy started for the same account (from another terminal or session, or with `setsid`) hands over to the first
@@ -789,7 +806,9 @@ signal for the session the program runs in, or a screen saver on the session bus
 it, because desktops lock in different ways and not every locker sends logind's signal. On macOS it is the
 `com.apple.screenIsLocked` notification. A sleeping laptop keeps its memory powered, and locking stops the backends and
 zeroes the vault's key first. If neither notice arrives, the idle time still counts the sleep, and once
-it is over, input does not start it again. A password still being checked on the lock screen at that moment opens nothing, and the
+it is over, input does not start it again. What counts as use is a key, a click, a mouse move or the wheel in Xrypt's
+window, or in the file window Xrypt draws itself with Enhanced Security on Linux. Input in the system's own file window
+does not reach Xrypt, so a wallet can lock behind one that stays open, and the file is then not written. A password still being checked on the lock screen at that moment opens nothing, and the
 lock screen asks for it again.
 
 None of the three systems waits for work a handler leaves for later once the computer is told to sleep. On sleep (and
@@ -995,7 +1014,9 @@ download itself.
 What goes through it is each wallet backend's node traffic (`monero-wallet-rpc --proxy`), the program's own
 node checks (sync height, node tests) and the monero-wallet-rpc download. It fails closed. While Tor is chosen
 but not connected, wallets wait ("Tor is connecting"), node checks are skipped, and nothing falls back to a
-direct connection. A wallet started through Tor keeps that route until it is opened again, and if Tor stops,
+direct connection. monero-wallet-rpc looks up any address it cannot read as a name (OpenAlias), beside the proxy and even
+when it is offline. Xrypt therefore has it check each address first, in a call that looks nothing up, and refuses what is not
+an address of the wallet's network before a payment or a signature check. A wallet started through Tor keeps that route until it is opened again, and if Tor stops,
 its traffic stops with it. The same holds the other way: a wallet started directly stays direct after Tor or a
 proxy is chosen in Settings, and the program's node checks for it stop rather than go out directly, until it is
 opened again. Saving such a change while wallets are open says so; lock and unlock to move them.
@@ -1035,7 +1056,9 @@ live, where monero-wallet-rpc would reach the remote node directly and the progr
 With *No connection* chosen in Settings, Xrypt contacts nothing: no node (one on this computer included), no download, no
 price rate, no update check, and Tor is not started. Every wallet backend starts with monero-wallet-rpc's `offline`
 option and no node address. A wallet that is already open keeps its connection until the lock, and saving the choice says
-so. The choice is the same for every password. If only its value in `settings.json` cannot be read, Xrypt stays offline.
+so. A wallet that is just opening when the choice is saved may still connect, until the lock. An open wallet makes no other
+connection: it moves to no other node, by hand or by itself, and asks no backup node. A download under way ends.
+If the choice cannot be saved, Xrypt goes on as `settings.json` says, and a review of the settings that was open stays open. The choice is the same for every password. If only its value in `settings.json` cannot be read, Xrypt stays offline.
 If the whole file cannot be read, the rules in [When settings.json cannot be read](#when-settingsjson-cannot-be-read)
 apply, and a node on this computer can be reached. *No connection* does not stop other programs from using the network.
 
@@ -1048,7 +1071,9 @@ a seed is made, a wallet restored and synced, and a payment sent, and the test f
 a row, either private key (as text or as bytes) or the wallet file's password appear in it, or if any
 connection goes anywhere but the wallet's node. A node given by name (an `.onion` address, for example) is
 handed to Tor to resolve and never resolved on this computer, so the local DNS server does not learn which
-node is used. The same tests check that monero-wallet-rpc and the program's own node checks both pass the name
+node is used. Without a route that carries such a name nothing is asked at all: an `.onion` node is refused with *Direct*, and
+an `.i2p` node with *Direct* and the built-in Tor. With your own SOCKS proxy both are passed on, and what the proxy does with
+the name is up to it. The same tests check that monero-wallet-rpc and the program's own node checks both pass the name
 on.
 
 Two exceptions are deliberate. A node on this computer (`127.0.0.1`, `localhost`) is reached directly, because
@@ -1357,8 +1382,10 @@ Some malware and scams go after the address rather than the wallet.
 A clipper watches the clipboard and, the moment an address is copied, puts its own in place, so the address
 pasted into a chat or a payer's wallet is the attacker's. For four seconds after an address (or a payment link)
 is copied from Xrypt, the program reads the clipboard ten times a second. A different address in its place (bare
-or in a payment link, even a link Xrypt itself would refuse to pay) is cleared away, and a warning stays on screen until it is dismissed. The "copied, the clipboard clears in 30 s"
-message that was showing goes at once, so it cannot contradict the warning.
+or in a payment link, even a link Xrypt itself would refuse to pay) is cleared away each time it appears, and a warning
+stays on screen until it is dismissed. When the clipboard could not be cleared, the warning says that the other address may
+still be there. The "copied, the clipboard clears in 30 s" message that was showing goes at once, so it cannot contradict
+the warning.
 
 - Copied addresses are kept out of the Windows clipboard history and cloud clipboard, and cleared after 30
   seconds if they are still there. On Linux and macOS a copy carries the hints that clipboard managers there
@@ -1369,7 +1396,8 @@ message that was showing goes at once, so it cannot contradict the warning.
   itself.
 - The watch keeps looking for the whole four seconds. A clipboard read that fails, or an empty clipboard, does
   not end it, so a clipper that empties the clipboard first is still caught when it writes its address.
-- A clear that failed is remembered and tried again at the next lock, exit or timer.
+- A clear of your own copy that failed is tried again at the next lock, exit or timer. An address that another program
+  put there is not cleared after the four seconds.
 - The seed, its offset, the view and spend keys and a decoy's seed are shown as plain text that cannot be
   selected, since a selection copy would bypass all of this. The view key has its own copy button.
 - On the wallet screen, a selection copied with Ctrl+C or the context menu (an address, a transaction ID or key,
@@ -1465,15 +1493,24 @@ This protects the spend key and the choice of recipient from an online computer 
 **What the signing computer checks.** The review is made from what monero-wallet-rpc decodes from the payment itself with
 the signing wallet's keys. Nothing shown is a claim of the online computer. Every recipient, the fee, the change, a
 payment ID and an unlock time are shown, and the lookalike check runs against the contacts of the signing computer. Xrypt
-does not sign a payment whose change goes to an address outside the wallet (it is listed as a recipient), one with an
-unlock time, one with empty outputs or extra data beyond what Monero's wallets write, or one whose amounts do not add up.
+signs a payment only if its change returns to the main address of an account saved in the vault, and the review names that
+account. An account that only wallet-rpc knows does not count, because the file from the other computer can add accounts to
+wallet-rpc, and a wallet restored from the seed would not find change sent there. Any other change is listed as a recipient.
+Xrypt also does not sign a payment with an unlock time, a plain (unencrypted) payment ID or other extra data that Monero's
+wallets do not write today, more than 16 recipients, or amounts that do not add up. It relies on monero-wallet-rpc to check
+the rest of the set, which only 0.18.5.3 and later do, so an older one is refused for signing. Empty outputs are refused when
+they go to an address of their own. Those that go to a recipient or to the change address are not seen: no money goes astray,
+but the unusual number of outputs marks the payment on the chain, and its higher fee is shown.
 Signing takes the vault password and a click. The set that was reviewed is held in memory and is the one signed, so
 changing the file afterwards has no effect. Signing is refused when the wallet has a connection.
 
 **What it cannot check.** A hostile online computer can prepare a payment to an address of its own, and the review then
 shows that address. Compare it with what the recipient gave you by another way. It can also choose a high fee (shown),
 choose which coins are spent, refuse to send, or keep a signed payment and send it later. If it asks you to sign the same payment
-again, Xrypt warns when recipients and amounts repeat, but only until the lock: nothing about signed payments is stored.
+again, Xrypt warns when recipients and amounts repeat, also after a restart of the backend, but only until the lock, or
+until a secure wallet is closed: nothing about signed payments is stored. If the repeated payment uses other coins, the warning says that the recipient would be paid
+twice. It can also fill a file with made-up coins that keep the backend busy: 80 of them took half a minute here, more take
+longer, and a call is given up after five minutes. Locking ends it at once.
 
 **What the online computer learns.** It holds the private view key, so it sees every payment received. With key images it
 also sees what is spent, now and for every coin in the file. A signed payment also
@@ -1608,7 +1645,7 @@ not made to change it. The estimate discounts common words, sequences, keyboard 
 heuristic, not a full dictionary model (`zxcvbn` would be better), so a password it rates Fair can still be easy to
 guess. The floor is applied by the program's screens, not by the engine.
 
-**What you export or share.** History CSV exports are plain text and list every payment; the sheet before the export asks which rows and columns to write, and leaves the notes out unless they are chosen, and a transaction ID in the file lets anyone holding it find the payment on the chain. A payment proof (a
+**What you export or share.** History CSV exports are plain text and list every payment; the sheet before the export asks which rows and columns to write, and leaves the notes out unless they are chosen (a note that a spreadsheet could take for a formula, in whole or after a separator, gets an apostrophe in front), and a transaction ID in the file lets anyone holding it find the payment on the chain. A payment proof (a
 transaction key) proves one payment and nothing else. A reserve proof tells whoever checks it how much was proven
 (at least the amount given, or everything the wallet holds when no amount was given), and also which transactions
 paid the proven coins and their key images, so the checker can recognize the transaction that later spends them. A signed message proves
@@ -1929,17 +1966,19 @@ full dump of Xrypt, or its own library loaded into it, through the .NET diagnost
 - **Xrypt** starts itself again with the diagnostics port closed (`DOTNET_EnableDiagnostics=0`, which also turns the
   profiler variables off), and then marks itself non-dumpable (`PR_SET_DUMPABLE`) before anything secret is in memory.
   The kernel then refuses all of the above to every program but root, the one that started Xrypt included.
-- **monero-wallet-rpc** runs from a copy in the session folder that may be run and not read (mode `0100`). The kernel
-  starts such a program non-dumpable, so it is closed from its first instruction. The copy is deleted once it runs.
+- **monero-wallet-rpc** runs from a sealed copy in memory (`memfd`) that may be run and not read (mode `0100`). The kernel
+  starts such a program non-dumpable, so it is closed from its first instruction. Its configuration, with the login, is
+  handed over in the same way and never written to a file.
 - **File dialogs** are drawn by Xrypt itself. The desktop portal refuses a program whose `/proc` files it cannot read,
   and the GTK dialog would load the modules named in your GTK settings into Xrypt, which any program running as you
   can write.
 - **The Browser link** and `monero:` links go through a second Xrypt process (see
   [Browser link](#browser-link)).
 
-It takes effect at the next start, after Settings are saved. If a part does not work, Xrypt says so in a notice at
-start, or when a wallet backend starts, and goes on without that part. For example, a backend that is a script, or one
-whose session folder is on a file system mounted `noexec`, cannot be closed, nor can one started by root. Started with
+It takes effect at the next start, after Settings are saved. If Xrypt cannot close itself or the Browser link does not work,
+it says so in a notice at start and goes on. A wallet backend that cannot be closed is not used, and the wallet does not
+open: a backend that is a script, one on a system that runs no file in memory (`vm.memfd_noexec=2`), one started by root, or
+one that another program stopped while it started. Such a program can keep wallets from opening, but gets no seed. Started with
 `--no-enhanced-security`, Xrypt turns the setting off. It does not stop:
 
 - root, or a program that can become root;

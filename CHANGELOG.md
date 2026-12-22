@@ -16,13 +16,17 @@ connect.
 ### Added
 - Offline signing (Tools, Offline signing). A watch-only wallet prepares a payment, a computer without a connection
   reviews and signs it, and the watch-only wallet sends it. The review shows what the signing computer decoded from the
-  payment itself. A payment whose change leaves the wallet, whose amounts do not add up, that is locked until later, or
-  that carries unknown extra data is not signed. One recipient for each payment.
+  payment itself. A payment whose change does not return to an account saved in the vault, whose amounts do not add up,
+  that is locked until later, or that carries unknown extra data is not signed. Signing needs monero-wallet-rpc 0.18.5.3 or
+  later. One recipient for each payment.
 - A watch-only wallet can import key images from the full wallet and then sees what was spent. All of them go to the
   node, so the import runs only with your own `monerod` on the same computer.
-- *No connection* in Settings, Network & privacy. Xrypt then contacts nothing, and wallets open without a node.
+- *No connection* in Settings, Network & privacy. Xrypt then contacts nothing, and wallets open without a node. A wallet that
+  is already open keeps its node until the lock and moves to no other, and downloads under way end.
 - Enhanced Security on Linux, off by default, for memory only. Other programs of your account can then not read the memory
-  of Xrypt or its wallet backend, or get into Xrypt through the diagnostics port of .NET. It takes effect after a restart,
+  of Xrypt or its wallet backend, or get into Xrypt through the diagnostics port of .NET. The backend and its configuration
+  are handed over in sealed memory, so no program can change them on the way, and a backend that cannot be protected is not
+  used: the wallet then does not open and says why. It takes effect after a restart,
   and Xrypt then shows its own window for choosing files. It does not cover the screen or the keyboard, and it does not
   stop root or a program that got in before Xrypt closed itself. It has not been tried on a full GNOME or KDE desktop.
 - The wallet info suggests a later restore height that keeps every unspent coin, so an unlock without Remember sync
@@ -42,17 +46,55 @@ connect.
   are unchanged.
 - Raising a restore height is refused while the coins cannot be read, and warns again if they changed since the first
   press.
+- The recovery copy of the vault is now equal to the vault instead of one save older. The two files together no longer show
+  which password was used last, which could give a second profile away. Restoring it no longer loses the last change.
+- An `.onion` node is refused with *Direct*, and an `.i2p` node with *Direct* and the built-in Tor, because the name would go to
+  the local DNS server or an exit relay. Your own SOCKS proxy still carries both. On a system that sends all traffic through
+  Tor by itself, enter Tor's SOCKS address in Settings.
+- A `monero-wallet-rpc` that lies beside Xrypt is no longer used. Install it from Settings, or enter its path there.
+- A changed node certificate now shows as a warning instead of an ordinary notice.
+- Messages say more clearly what to do next: when a vault is damaged and has no copy, when a node is lost, when a seed is
+  imported before the wallet backend is installed, and when a payment is not signed.
 
 ### Fixed
 - A payment to an address far past the last one known could be missed when a wallet was restored, because the scan could
   start before the recorded addresses were back.
 - Input after the idle time was over could still postpone the idle lock for a moment, so the first move of the mouse
   after a sleep could keep a wallet open when no sleep or session lock notice had arrived.
+- The mouse wheel, and input in Xrypt's own file window (Enhanced Security on Linux), did not count as use, so a wallet
+  could lock while you chose where to save a file.
+- monero-wallet-rpc looked up a mistyped or made-up address as a name in DNS, outside Tor and the proxy and also with no
+  connection. Xrypt now checks every address before it pays to it or checks a signature against it.
+- A duress wipe that was stopped halfway, in an unlock or in a restore of the recovery copy, could leave an older copy of the
+  real profile on the disk for good. The copies are now removed first, and a stopped wipe completes at the next use of the
+  duress password.
+- When `wallets.dat` was gone, Xrypt offered a new vault, and that vault then replaced the last copy of the old one. The lock
+  screen now offers the copy, and a new vault or a restored backup leaves it in place under a dated name.
+- After a restore of the recovery copy failed, the button to try again went away only for a duress password.
+- A clock that was set while Xrypt ran could make a second start on Linux take the first for a crash and end its wallets.
+- The warning about a contact named in a payment request stayed away when any contact's name was cut inside an emoji.
+- A right-click payment in a frame that never loaded named the page around it.
+- After an address on the clipboard was swapped, the watch stopped at the first swap and said "cleared" also when the clearing
+  had failed. It now runs for the full time and says so when the other address may still be there.
+- Results under Tools stayed when the text they were made from was changed.
+- *Save here anyway* stood outside the cloud backup warning.
+- A note could still become a formula in an exported CSV file in spreadsheets that separate columns with a semicolon.
+- History kept showing a payment as locked by its sender after the lock had ended.
+- A payment, sweep or other call that ran into the five-minute limit of the backend ended without a message.
+- On Windows, the installers refused to work when a packaged app had been given access to `AppData`.
+- A download that broke off was reported as a fault of the install folder.
+- A program reached through two links could be checked at another place than the one it ran from (Linux and macOS).
+- A damaged settings or wrong-password file, or a damaged answer of a price or update service, with text that is no valid
+  Unicode could stop the start or the check.
+- Settings that could not be saved were still used until the next start.
 
 ### Tests
 - The idle lock decision and the Linux checks of the Browser link, with real processes, are now tested.
 - The Windows end-to-end run checks that monero-wallet-rpc answers nothing in plain HTTP.
 - The oldest accepted monero-wallet-rpc, 0.18.5.1, was checked with certificate pinning and the TLS options.
+- `tools/verify-release-signature.sh` takes the version and refuses the signed list of another release. With `--files` it
+  also refuses hidden files, folders and links that the list does not cover.
+- A release is drafted only when no CI run of its commit failed or is still going, not as soon as one of them passed.
 
 ## 1.0.9
 

@@ -2,7 +2,8 @@
 
 `Xrypt.Engine` is a .NET 10 class library with no UI dependencies. Another application can reference it to get the
 vault format, the duress logic and the monero-wallet-rpc orchestration without the Avalonia desktop program. This
-page lists the public types by namespace, generated from the source, with what each one guarantees.
+page describes the main public types by namespace, with what each one guarantees. The XML comments in the source
+document every public type, the ones left out here included.
 
 The library is unaudited, like the program. Do not build anything that holds real funds on it before it has had a
 professional security review (see [SECURITY.md](SECURITY.md)).
@@ -59,8 +60,10 @@ which slot opened.
 - `CheckPassword(password)` is true when the password opens either slot (both are tried, as for an unlock). It only
   checks. No policy runs and nothing is written, so it never fires wipe-on-duress. Use it to confirm a change while no
   profile is open, and `OpenVault.CheckPassword` while one is.
-- `CanRecover(path)` is true when the vault at `path` is damaged and the recovery copy beside it
-  (`<vault>.replaced-recovery`, the version before the last save) reads as a vault and is not a link. `RecoverSession(path, password,
+- `CanRecover(path)` is true when the vault at `path` is damaged or missing and the recovery copy beside it
+  (`<vault>.replaced-recovery`, a copy of the last save) reads as a vault and is not a link. `IsMissingWithRecovery(path)`
+  is true when no vault is there and such a copy is, and `KeepRecoveryOfMissingVault(path)` gives that copy a dated name
+  before a new vault takes the place (creating one calls it). `RecoverSession(path, password,
   limiter)` restores that copy and opens it, with the test of `password` inside `limiter.Check`; it returns the
   `PasswordCheck` and, when the password is right, the `OpenVault`. Call it only after the user chose to restore.
 - `UnusedReplacedPath(vaultPath)` and `UnusedReplacedPath(vaultPath, now)` return a name no file has yet for keeping
@@ -155,7 +158,9 @@ passes, times four, exceeds 8 GiB, which is 2 GiB for one derivation.
   `WipeOtherSlotOnUnlock` (set when creating a duress profile), `ActiveWallet`, and `OfOne(wallet)` for a one-wallet
   profile.
 - `WalletCredentials` is one wallet: `Id`, `Name`, `Kind` (`WalletKind.Seed`, `Keys` or `ViewOnly`), `Network`,
-  `Mnemonic` and `SeedOffset` (seed), `Address`, `ViewKey` and `SpendKey` (keys and watch-only), `RestoreHeight`,
+  `Mnemonic` and `SeedOffset` (seed), `Address`, `ViewKey` and `SpendKey` (keys and watch-only), `RestoreHeight`
+  (change it with `MoveRestoreHeight(height)`, which keeps the lowest height so far in `FirstRestoreHeight`; setting the
+  property alone loses it. `LowestRestoreHeight` is the height a written seed needs to find the whole history),
   `DaemonAddress`, `EphemeralWalletPassword`, and the wallet's own `SubaddressCounts` (per account, so a restored
   wallet re-creates what it handed out), `Labels` (`"account/index"` to label), `AccountLabels`, `TxNotes`,
   `FrozenKeyImages` (applied again every time the wallet opens), `BackupNodes` (up to `MaxBackupNodes`, 4), `NodePins` (node address to
@@ -327,6 +332,9 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
   (`wallet2::get_approximate_blockchain_height`, ported from upstream). `ForNewSeed(reportedTip, network, now)` is
   `min(reportedTip, estimate) - SafetyMargin` (720), floored at 0, so a node cannot push a new seed's start past the
   clock. `IsBeyondPlausibleTip` and `HighestRaise` bound a typed or raised height.
+  `ForUnspent(scan, current, reportedTip, network, now)` takes the `WalletScan` of `MoneroWalletService.ReadScanAsync` and
+  returns a `ScanStart`: the highest height that keeps every unspent coin (`Kind` is `ScanStartKind.Suggested`), or why there
+  is none (`NotSynced`, `RecentSend`, `NoCoins`, `NothingToGain`, `Unclear`). Payments below it leave the History.
 - `MoneroAddress.Problem(address, network)` returns null or a readable reason (character set, length and prefix only).
   `ChecksumProblem(address, network)` returns null or `NotValidText` after a full decode (Base58, prefix, Keccak-256
   checksum and network); Send runs it before a payment is built.
@@ -436,6 +444,24 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   the sleep path.
 - `CloseAsync` and `DisposeAsync`. Always dispose, since that shreds the session directory.
 
+### Offline signing
+
+`new OfflineSigning(wallet, network, savedAddresses?, memory?)` runs the steps between a watch-only wallet with a node and
+the full wallet on a computer without one, each on an open `MoneroWalletService`. Give the signing side
+`savedAddresses` (`WalletCredentials.SavedAddresses`), or change to any account but the first is refused, and one `SignedMemory`
+per unlock, so a payment signed twice is noticed after a restart of the backend too.
+
+- Watch-only side: `ExportOutputsAsync`, `ImportKeyImagesAsync` (a `KeyImageImport`; it needs the user's own monerod on this
+  computer, because the node sees every key image), `PrepareAsync` (an `UnsignedPayment`; refused while a coin has no
+  key image), `ReadSignedAsync` (a `SignedPayment` to confirm) and `BroadcastAsync`.
+- Signing side: `ImportOutputsAsync`, `ExportKeyImagesAsync`, `ReviewAsync` and `SignAsync`. `ReviewAsync` returns a `PaymentReview`
+  read from the payment itself: its `Recipients` (`ReviewedRecipient`), `Fee`, `Change`, `ChangeAccount`, `Total`, `Repeated`
+  (`RepeatedPayment`) and `Refusal`. Show all of it; `SignAsync` signs only a review whose `Refusal` is empty. Both refuse a
+  wallet with a node, and `ReviewAsync` a monero-wallet-rpc older than 0.18.5.3.
+- Every file is `OfflineFile` text, encrypted under a key both copies derive from the view key, with its
+  `OfflineFileKind` and network in the clear. `ReadText(path)` reads one of at most `MaxFileBytes` (16 MiB). A refused file or
+  step throws `OfflineSigningException`, whose `Problem` is an `OfflineProblem` and whose message is safe to show and log.
+
 ### MoneroProcessManager and WalletRpcOptions
 
 `MoneroProcessManager` is the lower level. It starts `monero-wallet-rpc` on a random loopback port with per-session
@@ -471,7 +497,8 @@ not need it, since it is detected).
 A thin JSON-RPC client with a hand-built envelope that omits null `params`. Credentials are offered only to a `Digest`
 challenge and never through a proxy. Errors are `MoneroRpcException`, with `Code`, a `Message` (the method and the
 backend error, safe to show and log) and `Diagnostics` (the redacted request and response, kept out of logs because it
-can identify a wallet). `AtomicToXmr` and `XmrToAtomic` are range-checked. The result records mirror the wallet-rpc
+can identify a wallet). A call that runs into the client's time limit throws `TimeoutException`; only the caller's own token ends one with an
+`OperationCanceledException`. `AtomicToXmr` and `XmrToAtomic` are range-checked. The result records mirror the wallet-rpc
 answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddressResult`, `GetAccountsResult` with
 `AccountInfo`, `CreateAccountResult`, `SignResult`, `VerifyResult`, `CheckReserveProofResult`, `GetTransferByTxidResult`,
 `GenerateFromKeysResult`, `GetHeightResult`, `QueryKeyResult`, `GetTxKeyResult`, `GetVersionResult`, `CheckTxKeyResult`,
@@ -557,7 +584,8 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   throws `InvalidOperationException` when an installer-managed copy no longer matches its manifest. Every other binary
   is the user's own copy and goes to `ReleaseVerifier.EnsureTrusted`, and an `install.json` outside the registered
   folders is ignored, since it is not signed and whoever can write the folder could have written it.
-  `MoneroProcessManager` calls this before every launch. A host that launches an installed copy without constructing
+  `MoneroProcessManager` calls this before every launch. A caller that runs a sealed copy of the file passes the SHA-256 it
+  took of that copy, so what is checked is what runs. A host that launches an installed copy without constructing
   the installer must call `RegisterManagedRoot` at start, or its installed copy is treated as the user's own.
 - `ReleaseVerifier.Policy` (a `BinaryTrustPolicy` with `PinnedHash(path)` and `RequireSafeLocation`, null by default,
   in which case nothing is checked) is what the host decides about a monero-wallet-rpc or tor that the installer did not

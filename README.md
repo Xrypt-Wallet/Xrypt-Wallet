@@ -101,7 +101,7 @@ address.
 | Threat | Response |
 |---|---|
 | Information stealers that copy files and browser profiles, and cloud copies | They find the vault sealed and nothing else worth taking. No seed, private key or password is written in plain text unless you save a seed backup yourself, and the Browser link holds no key, seed or balance and stores nothing. A stolen vault can only be guessed at offline, at Argon2id's cost. With a seed passphrase, even a stolen seed backup opens an empty wallet, because the file says that a passphrase is needed but does not contain it. Saving a seed backup into a folder that a cloud service syncs asks first, and an encrypted seed backup, which opens only with its passphrase, is the one to keep there. |
-| Clipboard hijackers | For four seconds after an address or payment link is copied, Xrypt watches the clipboard. An address put in its place is cleared, and a warning stays until it is dismissed. Copies stay out of the Windows clipboard history and cloud clipboard and are cleared after 30 seconds. |
+| Clipboard hijackers | For four seconds after an address or payment link is copied, Xrypt watches the clipboard. An address put in its place is cleared, and a warning stays until it is dismissed and says when the clearing failed. Copies stay out of the Windows clipboard history and cloud clipboard and are cleared after 30 seconds. |
 | Address poisoning and lookalikes | Send and the confirmation call out an address that begins and ends with the same four characters as a contact's, one of the wallet's own, or one paid before, without being it. |
 | Screen capture, Recall, screen sharing | With [Enhanced Security](#enhanced-security) on, the window is left out of screenshots, recordings, Windows Recall and screen sharing. |
 | Hidden-VNC remote control | With Enhanced Security on, only input that Windows reports as coming from a device acts in Xrypt's window. Injected keys and clicks and faked window messages are dropped (Windows' own file dialogs are separate windows and take them), and Xrypt refuses to start on a hidden desktop. In every mode, no key press sends a payment, because *Send now* takes a click. |
@@ -331,12 +331,15 @@ nothing older to find, so its first sync is fast.
 Export a seed backup of every wallet before opening a vault of 1.0.8 or earlier with 1.0.9 or later. The first
 successful unlock on writable storage upgrades the file to format 2, which adds a checksum. Xrypt 1.0.8 and earlier
 cannot read a format 2 file, so there is no way back to an older version except from the seeds. A vault on read-only
-media stays format 1.
+media does not open, because the wrong-password count cannot be written beside it. Copy it to a disk that can be written.
 
 The checksum tells a damaged file from a wrong password. A damaged file is reported as damaged, never counts as a
 wrong password toward the slowdown or auto-destroy, and is never opened by force.
-If the previous encrypted copy is available, enter its password and select **Restore previous copy and unlock**.
-Recent changes may be missing. A password change retires the recovery copy.
+If the encrypted copy beside it is whole, enter its password and select **Restore the copy and unlock**. When the
+copy could not be refreshed at the last save, recent changes are missing. If `wallets.dat` is gone and the copy is still
+there, the lock screen says so and restores it in the same way. If the copy is damaged as well, close Xrypt, move
+`wallets.dat` to another folder and start Xrypt again. Then restore a backup in Settings, Vault & backup, or import your
+seed.
 
 <img src="docs/screenshots/unlock-recovery.png" width="540" alt="Unlock offering to restore the previous encrypted copy after a checksum error" />
 
@@ -522,7 +525,8 @@ backups* wait until an `https://` node on another computer is pinned or chosen t
 press reads its certificate. A node you only typed in the field keeps that choice once you press either button. Pinning
 another certificate than the one the wallet runs under, or removing a pin, restarts its backend without a rescan, and
 *Remove the pin* has the next start read the node again. `.onion` and `.i2p` nodes are authenticated by Tor and I2P and
-are not offered a pin.
+are not offered a pin. An `.onion` node needs Tor or a SOCKS proxy of your own, and an `.i2p` node such a proxy; on any other
+route Xrypt does not contact them.
 
 A node operator reads the fingerprint with OpenSSL:
 
@@ -853,7 +857,7 @@ later block. There is no suggestion while the wallet is syncing, for about a day
 
 | Path | Contents | Secret |
 |---|---|---|
-| `%APPDATA%\Xrypt\wallets.dat` (Linux `~/.config/Xrypt/`, macOS `~/Library/Application Support/Xrypt/`) | The encrypted vault, the only persistent wallet data unless Remember sync progress is on. Each save keeps the version before it beside the vault as `wallets.dat.replaced-recovery`, which the unlock screen can restore when the vault is damaged. Settings, Restore from backup keeps the vault it replaced as `wallets.dat.replaced-<date>`. A duress wipe shreds all of those and writes a new recovery copy without the wiped profile. | Encrypted (AES-256-GCM, Argon2id) |
+| `%APPDATA%\Xrypt\wallets.dat` (Linux `~/.config/Xrypt/`, macOS `~/Library/Application Support/Xrypt/`) | The encrypted vault, the only persistent wallet data unless Remember sync progress is on. Each save is also written beside the vault as `wallets.dat.replaced-recovery`, which the unlock screen can restore when the vault is damaged or missing. Settings, Restore from backup keeps the vault it replaced as `wallets.dat.replaced-<date>`. A duress wipe shreds all of those and writes a new recovery copy without the wiped profile. | Encrypted (AES-256-GCM, Argon2id) |
 | `...\Xrypt\wallets.cache` (only while Remember sync progress is on) | Each wallet's scan, kept between unlocks. Always 128 MiB, one 64 MiB part per password whatever it holds ([what it shows](SECURITY.md#remember-sync-progress)). | Encrypted (AES-256-GCM, keys from the vault) |
 | `...\Xrypt\settings.json` | Binary and tor paths, default node and network, refresh and auto-lock intervals, the Tor or proxy choice, hidden amounts, window size | No secrets, plain JSON |
 | `...\Xrypt\attempts.json` | The wrong-password count, the Slow down and auto-destroy settings, and a pending change to them | No secrets and no trace of what was typed |
