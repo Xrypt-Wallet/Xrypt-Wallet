@@ -30,6 +30,8 @@ public static class ExecutableLocator
                 continue;
             }
 
+            folder = Path.GetFullPath(folder); // without "..", which the check of a program's location refuses
+
             // Path.Combine returns fileName unchanged when it is rooted ("C:x.exe" on Windows), so the result is
             // checked again and only a fully qualified match is returned.
             string candidate = Path.Combine(folder, fileName);
@@ -76,7 +78,7 @@ public static class ExecutableLocator
         if (string.IsNullOrWhiteSpace(path))
         {
             throw new FileNotFoundException(
-                "monero-wallet-rpc is not next to the program or on PATH. Install the official Monero CLI tools, then enter its full path in Settings.");
+                "monero-wallet-rpc is not installed by Xrypt and not on PATH. Install the official Monero CLI tools, then enter its full path in Settings.");
         }
 
         if (!Path.IsPathFullyQualified(path))

@@ -327,7 +327,7 @@ public static partial class SyncedFolders
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             // a file that is not JSON names no folder
         }

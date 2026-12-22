@@ -387,14 +387,15 @@ public sealed class WalletRpcInstaller
     /// other accounts cannot alter its folder. Any other binary is the user's own copy and must match the hash
     /// the host recorded for it (<see cref="ReleaseVerifier"/>); a manifest outside the registered folders is
     /// ignored, since anyone who can write the folder could have written it. This runs right before launch,
-    /// and a short window remains between this hash and the exec.
+    /// and a short window remains between this hash and the exec. A caller that runs a copy no other program can change
+    /// gives the hash of that copy as <paramref name="sha256"/>, and then no window remains.
     /// </summary>
     /// <exception cref="InvalidOperationException">The installed binary changed since it was verified, sits
     /// in an unsafe location, or the user's own copy is not the file that was chosen.</exception>
-    public static void EnsureMatchesManifest(string binaryPath, bool checkOwnCopy = true)
+    public static void EnsureMatchesManifest(string binaryPath, bool checkOwnCopy = true, string? sha256 = null)
     {
         bool managed = ManagedRoots.Contains(binaryPath);
-        bool? matches = managed ? MatchesManifest(binaryPath) : null;
+        bool? matches = managed ? MatchesManifest(binaryPath, sha256) : null;
         if (matches == false)
         {
             throw new InvalidOperationException(
@@ -421,7 +422,7 @@ public sealed class WalletRpcInstaller
         if (matches is null && checkOwnCopy)
         {
             // The user's own copy must match the hash chosen in Settings when the host app set up a policy.
-            ReleaseVerifier.EnsureTrusted(binaryPath, "monero-wallet-rpc");
+            ReleaseVerifier.EnsureTrusted(binaryPath, "monero-wallet-rpc", ReleaseVerifier.Policy, sha256);
         }
     }
 
@@ -492,7 +493,7 @@ public sealed class WalletRpcInstaller
 
     /// <summary>Returns true or false when a manifest beside the binary matches or does not match, and null
     /// when there is no manifest.</summary>
-    private static bool? MatchesManifest(string binaryPath)
+    private static bool? MatchesManifest(string binaryPath, string? sha256 = null)
     {
         string? dir = System.IO.Path.GetDirectoryName(binaryPath);
         string manifest = dir is null ? string.Empty : System.IO.Path.Combine(dir, ManifestName);
@@ -506,7 +507,7 @@ public sealed class WalletRpcInstaller
             using JsonDocument doc = JsonDocument.Parse(RestrictedFiles.ReadBoundedText(manifest, 1024 * 1024));
             string? recorded = doc.RootElement.TryGetProperty("binarySha256", out JsonElement e) ? e.GetString() : null;
             if (recorded is null
-                || !string.Equals(recorded, Convert.ToHexString(HashFile(binaryPath)), StringComparison.OrdinalIgnoreCase))
+                || !string.Equals(recorded, sha256 ?? Convert.ToHexString(HashFile(binaryPath)), StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -581,7 +582,7 @@ public sealed class WalletRpcInstaller
             using var buffer = new MemoryStream();
             byte[] chunk = new byte[16384];
             int read;
-            while ((read = await body.ReadAsync(chunk, timeout.Token).ConfigureAwait(false)) > 0)
+            while ((read = await ReadNetworkAsync(body, chunk, timeout.Token).ConfigureAwait(false)) > 0)
             {
                 if (buffer.Length + read > MaxListBytes)
                 {
@@ -600,6 +601,20 @@ public sealed class WalletRpcInstaller
         catch (HttpRequestException ex)
         {
             throw new WalletRpcInstallException("getmonero.org could not be reached: " + ex.Message + ProxyHint(), ex);
+        }
+    }
+
+    /// <summary>Reads the next part of an answer. A connection that breaks here is an <see cref="IOException"/> to the
+    /// runtime, as a full disk is, so it is passed on as a failure of the request.</summary>
+    internal static async ValueTask<int> ReadNetworkAsync(Stream body, Memory<byte> buffer, CancellationToken ct)
+    {
+        try
+        {
+            return await body.ReadAsync(buffer, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            throw new HttpRequestException("The connection ended early.", ex);
         }
     }
 
@@ -627,7 +642,7 @@ public sealed class WalletRpcInstaller
             long lastReported = -1;
             progress?.Report(new InstallProgress(InstallStage.Downloading, 0, total));
             int read;
-            while ((read = await body.ReadAsync(buffer, stall.Token).ConfigureAwait(false)) > 0)
+            while ((read = await ReadNetworkAsync(body, buffer, stall.Token).ConfigureAwait(false)) > 0)
             {
                 stall.CancelAfter(TimeSpan.FromSeconds(60)); // new data restarts the stall timer
                 done += read;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using Xrypt.Engine.Provisioning;
 using Xrypt.Engine.Rpc;
 using Xunit;
@@ -114,6 +115,83 @@ public sealed class ReleaseVerifierAncestorTests : IDisposable
 
         File.SetUnixFileMode(open, Everyone);
         Assert.Contains(open, ReleaseVerifier.UnsafeLocationReason(link));
+    }
+
+    /// <summary>The ".." of a link leaves the folder the link really lies in. Below a linked folder that is another place
+    /// than the text of the path gives, and a harmless file there must not stand in for the one that runs.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARelativeLinkBelowALinkedFolderIsCheckedWhereItLeads(bool decoy)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string bin = Private("real", "bin");
+        string shared = Private("real", "shared");
+        string home = Private("home");
+        Private("home", "shared");
+        string real = Path.Combine(shared, "tool");
+        File.WriteAllText(real, "x");
+        File.SetUnixFileMode(real, OwnerOnly);
+        if (decoy)
+        {
+            string other = Path.Combine(home, "shared", "tool");
+            File.WriteAllText(other, "x");
+            File.SetUnixFileMode(other, OwnerOnly);
+        }
+
+        File.CreateSymbolicLink(Path.Combine(bin, "tool"), "../shared/tool");
+        Directory.CreateSymbolicLink(Path.Combine(home, "monero"), bin);
+        string use = Path.Combine(home, "monero", "tool");
+        Assert.Null(ReleaseVerifier.UnsafeLocationReason(use));
+
+        File.SetUnixFileMode(shared, Everyone);
+        Assert.Contains(shared, ReleaseVerifier.UnsafeLocationReason(use));
+    }
+
+    /// <summary>A package manager's link beside its own folder (../Cellar/x/bin/tool) stays usable, while a target that goes
+    /// into a link and out again, and a path written with "..", are refused rather than read as text.</summary>
+    [Fact]
+    public void AClimbThroughALinkIsRefusedAndAPlainOneIsNot()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string bin = Private("bin");
+        string cellar = Private("cellar");
+        string far = Private("far", "deep");
+        string tool = Path.Combine(cellar, "tool");
+        File.WriteAllText(tool, "x");
+        File.SetUnixFileMode(tool, OwnerOnly);
+        Directory.CreateSymbolicLink(Path.Combine(_dir, "jump"), far);
+
+        string plain = Path.Combine(bin, "plain");
+        File.CreateSymbolicLink(plain, "../cellar/../cellar/./tool");
+        Assert.Null(ReleaseVerifier.UnsafeLocationReason(plain));
+
+        string climbing = Path.Combine(bin, "climbing");
+        File.CreateSymbolicLink(climbing, "../jump/../cellar/tool");
+        Assert.NotNull(ReleaseVerifier.UnsafeLocationReason(climbing));
+
+        Assert.Contains("'..'", ReleaseVerifier.UnsafeLocationReason(_dir + "/jump/../cellar/tool"), StringComparison.Ordinal);
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private string Private(params string[] parts)
+    {
+        string dir = _dir;
+        foreach (string part in parts)
+        {
+            dir = Directory.CreateDirectory(Path.Combine(dir, part)).FullName;
+            File.SetUnixFileMode(dir, OwnerOnly);
+        }
+
+        return dir;
     }
 
     [Fact]

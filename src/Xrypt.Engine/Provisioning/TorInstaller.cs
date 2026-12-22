@@ -554,7 +554,7 @@ public sealed class TorInstaller
                 ? hash.GetString()
                 : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
             return null;
         }
@@ -688,7 +688,7 @@ public sealed class TorInstaller
             using var buffer = new MemoryStream();
             byte[] chunk = new byte[16384];
             int read;
-            while ((read = await body.ReadAsync(chunk, timeout.Token).ConfigureAwait(false)) > 0)
+            while ((read = await WalletRpcInstaller.ReadNetworkAsync(body, chunk, timeout.Token).ConfigureAwait(false)) > 0)
             {
                 if (buffer.Length + read > MaxSmallFileBytes)
                 {

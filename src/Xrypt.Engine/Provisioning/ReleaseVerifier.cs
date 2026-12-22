@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -54,7 +55,8 @@ public static class ReleaseVerifier
     /// <exception cref="InvalidOperationException">The location is shared or the bytes changed; the message says what to do.</exception>
     public static void EnsureTrusted(string path, string what) => EnsureTrusted(path, what, Policy);
 
-    internal static void EnsureTrusted(string path, string what, BinaryTrustPolicy? policy)
+    /// <param name="sha256">The hash of the copy that runs, when the caller made one; otherwise the file is hashed.</param>
+    internal static void EnsureTrusted(string path, string what, BinaryTrustPolicy? policy, string? sha256 = null)
     {
         if (policy is null)
         {
@@ -79,7 +81,7 @@ public static class ReleaseVerifier
         string actual;
         try
         {
-            actual = Sha256Hex(path);
+            actual = sha256 ?? Sha256Hex(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -100,6 +102,12 @@ public static class ReleaseVerifier
         try
         {
             string full = Path.GetFullPath(path);
+
+            // GetFullPath drops "folder/.." as text, while Linux and macOS follow the folder first when it is a link.
+            if (!OperatingSystem.IsWindows() && path.Split('/').Contains(".."))
+            {
+                return "its path contains '..', so it could lead to another file than the one checked.";
+            }
 
             // Two leading separators name a share only on Windows; on Linux and macOS //home/... is an ordinary path.
             if (OperatingSystem.IsWindows() && (HasUncPrefix(path) || HasUncPrefix(full)))
@@ -452,13 +460,25 @@ public static class ReleaseVerifier
 
         foreach (Ace ace in aces)
         {
-            if (ace.Allow && !ace.InheritOnly && (ace.Rights & mask) != 0 && !trusted.Contains(ace.Sid))
+            if (ace.Allow && !ace.InheritOnly && (ace.Rights & mask) != 0 && !trusted.Contains(ace.Sid) && !IsAppPackage(ace.Sid))
             {
                 return ace.Sid;
             }
         }
 
         return null;
+    }
+
+    /// <summary>Returns whether <paramref name="sid"/> names one packaged app (an app container, or the capability that
+    /// stands for it) and not an account. Windows gives a contained program only what its user's own entries allow as
+    /// well, so such an entry opens nothing to another account; it says that one app this user runs may write here, and
+    /// installing a packaged app can leave one on AppData. The entries for all packages, or for a capability many apps
+    /// hold, are not of this form and still count.</summary>
+    internal static bool IsAppPackage(string sid)
+    {
+        string[] parts = sid.Split('-');
+        return parts.Length == 11 && sid.StartsWith("S-1-15-", StringComparison.OrdinalIgnoreCase) && parts[3] is "2" or "3"
+               && parts[4..].All(p => uint.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out _));
     }
 
     /// <summary>The names Windows gives the groups a message about a changeable file most often names, used when the
@@ -696,13 +716,55 @@ public static class ReleaseVerifier
         }
 
         FileSystemInfo? target = info.ResolveLinkTarget(returnFinalTarget: false);
-        if (target is null)
+        if (target is null || info.LinkTarget is not { } text)
         {
             throw new IOException("A link changed into something else while it was being read.");
         }
 
+        if (text.Split('/', Path.DirectorySeparatorChar).Contains("..") && (!OperatingSystem.IsWindows() || !Path.IsPathRooted(text)))
+        {
+            return Climb(Path.IsPathRooted(text) ? "/" : Path.GetDirectoryName(info.FullName)!, text);
+        }
+
         string raw = OperatingSystem.IsWindows() ? WithoutDevicePrefix(target.FullName) : target.FullName;
         return Path.GetFullPath(raw);
+    }
+
+    /// <summary>Follows a link target holding ".." from <paramref name="folder"/> as the system does: ".." leaves the
+    /// folder a link leads to, not the one the link lies in, which plain text handling would take. A target that goes
+    /// into a link and out again is refused, because the walk over the folders would not see that link.</summary>
+    private static string Climb(string folder, string target)
+    {
+        bool isBelowStart = false;
+        int hops = 0;
+        foreach (string part in target.Split(['/', Path.DirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == ".")
+            {
+                continue;
+            }
+
+            if (part != "..")
+            {
+                folder = Path.Combine(folder, part);
+                isBelowStart = true;
+                continue;
+            }
+
+            while (NextLinkTarget(new DirectoryInfo(folder)) is { } real)
+            {
+                if (isBelowStart || ++hops > MaxLinkDepth)
+                {
+                    throw new IOException("The target of a link goes through another link and back.");
+                }
+
+                folder = real;
+            }
+
+            folder = Path.GetDirectoryName(folder) ?? folder;
+        }
+
+        return folder;
     }
 
     /// <summary>Converts a <c>\\?\C:\...</c> or <c>\\?\UNC\server\...</c> path, which some systems return for a

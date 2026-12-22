@@ -131,7 +131,7 @@ it on every push and before every release, against the exact release zip. It ref
 already exists, so it cannot touch a real vault. Run it on a fresh virtual machine.
 
 ```powershell
-# monerod --regtest running as above. With no monero-wallet-rpc.exe next to Xrypt.exe, the
+# monerod --regtest running as above. With no monero-wallet-rpc.exe on PATH, the
 # scenario starts by installing it with the program's own Download & install (from getmonero.org).
 $env:XRYPT_UI_DAEMON = "http://127.0.0.1:18081"
 dotnet run -c Release --project tests/Xrypt.Ui.Windows -- C:\path\to\Xrypt.exe e2e-screens

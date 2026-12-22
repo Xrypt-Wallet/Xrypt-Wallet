@@ -140,6 +140,7 @@ public class ExecutableLocatorTests : IDisposable
         string path = string.Join(Path.PathSeparator, "/definitely/missing", "", $"\"{_dir}\"");
 
         Assert.Equal(exe, ExecutableLocator.FindOnPath("fake-wallet-rpc", path));
+        Assert.Equal(exe, ExecutableLocator.FindOnPath("fake-wallet-rpc", Path.Combine(Path.GetDirectoryName(exe)!, "bin", ".."))); // the location check refuses ".."
     }
 
     [Fact]

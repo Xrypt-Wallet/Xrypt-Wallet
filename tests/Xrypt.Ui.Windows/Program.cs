@@ -13,8 +13,8 @@ namespace Xrypt.Ui;
 /// Runs <see cref="WalletScenario"/> against the real published Xrypt.exe, checks while it runs that the port of its
 /// monero-wallet-rpc speaks TLS only (<see cref="BackendLinkCheck"/>), closes it as a person does and checks what it
 /// left behind: no monero-wallet-rpc still running, no wallet session folder in %TEMP%, nothing written beside the exe.
-/// The exit code is 0 when all of it passed. The arguments are the path to Xrypt.exe (with monero-wallet-rpc.exe beside
-/// it) and the screenshot folder.
+/// The exit code is 0 when all of it passed. The arguments are the path to Xrypt.exe and the screenshot
+/// folder.
 /// </summary>
 internal static partial class Program
 {
@@ -55,9 +55,10 @@ internal static partial class Program
         string appDir = Path.GetDirectoryName(exe)!;
         HashSet<string> appDirBefore = Directory.EnumerateFileSystemEntries(appDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Without monero-wallet-rpc beside the app or on PATH, the run starts by installing it with the "Download &
+        // Without monero-wallet-rpc on PATH (one beside the app is not used), the run starts by installing it with the "Download &
         // install" button of the app, which makes the real download from getmonero.org.
-        bool installWalletRpc = !File.Exists(Path.Combine(appDir, "monero-wallet-rpc.exe"));
+        bool installWalletRpc = !(Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator)
+            .Any(d => Path.IsPathFullyQualified(d.Trim('"')) && File.Exists(Path.Combine(d.Trim('"'), "monero-wallet-rpc.exe")));
         string installRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Xrypt", "monero-cli");
         if (installWalletRpc && Directory.Exists(installRoot))
         {

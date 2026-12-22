@@ -71,6 +71,29 @@ public sealed class ReleaseVerifierTests : IDisposable
         Assert.Null(ReleaseVerifier.FirstUntrusted(aces, Owner, Trusted, ReleaseVerifier.FolderMask));
     }
 
+    /// <summary>An entry for one packaged app names no account, and installing such an app can leave one on AppData, where
+    /// the managed copies live. An entry for all packages, for a capability many apps hold, or one with other numbers
+    /// still counts.</summary>
+    [Fact]
+    public void AnEntryForOnePackagedAppIsNoOtherAccount()
+    {
+        const string Numbers = "-3557520199-3666692283-3112367039-3524159787-2791857073-3163583606-3692855932";
+        foreach (string app in new[] { "S-1-15-2" + Numbers, "S-1-15-3" + Numbers })
+        {
+            Assert.Null(ReleaseVerifier.FirstUntrusted([Allow(app, 0x1F01FF)], Owner, Trusted, ReleaseVerifier.FolderMask));
+            Assert.Equal(app, ReleaseVerifier.FirstUntrusted([], app, Trusted, ReleaseVerifier.FolderMask)); // as an owner it is not known
+        }
+
+        foreach (string other in new[]
+                 {
+                     "S-1-15-2-1", "S-1-15-2-2", "S-1-15-3-1", "S-1-15-3-1024" + Numbers + "-1", "S-1-15-2" + Numbers + "-1", "S-1-15-4" + Numbers,
+                     "S-1-5-21" + Numbers, "S-1-15-2-x" + Numbers[11..], AuthenticatedUsers,
+                 })
+        {
+            Assert.Equal(other, ReleaseVerifier.FirstUntrusted([Allow(other, 0x1F01FF)], Owner, Trusted, ReleaseVerifier.FolderMask));
+        }
+    }
+
     [Fact]
     public void InheritOnlyEntriesAndDeniesGrantNothingOnTheFolder()
     {

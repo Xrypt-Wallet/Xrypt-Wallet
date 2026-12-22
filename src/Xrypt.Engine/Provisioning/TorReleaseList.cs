@@ -69,7 +69,7 @@ public static partial class TorReleaseList
                 ? v.GetString()
                 : null;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the second for text that is no valid Unicode
         {
             version = null;
         }

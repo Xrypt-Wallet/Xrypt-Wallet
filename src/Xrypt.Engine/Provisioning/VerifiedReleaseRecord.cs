@@ -100,7 +100,7 @@ internal static class VerifiedReleaseRecord
                 return (version, signedAt);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
             throw new InvalidDataException(Unreadable(path), ex);
         }

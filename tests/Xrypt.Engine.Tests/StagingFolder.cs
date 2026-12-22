@@ -4,9 +4,9 @@ namespace Xrypt.Engine.Tests;
 
 /// <summary>
 /// Places for the tests that install a program and run the product's checks on it. The product refuses a program that
-/// another account can change (<see cref="ReleaseVerifier.UnsafeLocationReason"/>), and the system temp folder is such a
-/// place on some Windows computers, where an app container may write under AppData\Local. So the tests stage under the
-/// test output folder. A checkout can itself be open to others (one made at the top of a drive takes its access list
+/// another account can change (<see cref="ReleaseVerifier.UnsafeLocationReason"/>), and the system temp folder can be such a
+/// place, for example when every packaged app may write under AppData\Local. So the tests stage under the test output
+/// folder. A checkout can itself be open to others (one made at the top of a drive takes its access list
 /// from the drive), and then the temp folder, or failing that the profile folder, stands in.
 /// </summary>
 internal static class StagingFolder
