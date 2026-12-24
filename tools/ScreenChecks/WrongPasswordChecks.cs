@@ -120,6 +120,40 @@ internal static partial class Program
                 }
             }
 
+            // Setting up a new vault instead can be taken back: what was typed is discarded, and the copy is still offered.
+            var backShell = new MainWindowViewModel(new UnlockViewModel(guard: guard));
+            backShell.ShowUnlockForCheck(guard);
+            var backWindow = new MainWindow { DataContext = backShell, Width = 1080, Height = 760 };
+            backWindow.Show();
+            Settle();
+            ((UnlockViewModel)backShell.Current).SetUpNewVaultCommand.Execute(null);
+            Settle();
+            var fresh = backShell.Current as CreateWalletViewModel;
+            bool backOffered = fresh is { CanGoBack: true } && Find<Button>(backWindow, "Create.Back") is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true };
+            SaveFrame(backWindow, outDir, "create-back");
+            bool wentBack = false;
+            if (fresh is not null)
+            {
+                fresh.MainPassword.Set("typed before going back");
+                fresh.Busy = true;
+                fresh.BackCommand.Execute(null);
+                bool stays = ReferenceEquals(backShell.Current, fresh); // a vault being written is finished first
+                fresh.Busy = false;
+                fresh.BackCommand.Execute(null);
+                Settle();
+                wentBack = stays && backShell.Current is UnlockViewModel { IsMissing: true, CanRecover: true } && fresh.MainPassword.IsEmpty
+                           && Find<Button>(backWindow, "Unlock.Recover").IsEffectivelyVisible && !File.Exists(path) && File.Exists(VaultStore.RecoveryPath(path));
+            }
+
+            backWindow.Close();
+            var firstRun = new MainWindow { DataContext = new MainWindowViewModel(new CreateWalletViewModel()), Width = 1080, Height = 760 };
+            firstRun.Show();
+            Settle();
+            bool noBackOnFirstRun = !Find<Button>(firstRun, "Create.Back").IsEffectivelyVisible;
+            firstRun.Close();
+            Expect(backOffered && wentBack && noBackOnFirstRun, "New vault instead ok: Back returns to the lock screen, which still offers the copy, and a first run has no Back.",
+                $"New vault instead: back offered={backOffered}, went back={wentBack}, none on a first run={noBackOnFirstRun}");
+
             bool shown = missing.IsMissing && Find<Button>(window, "Unlock.Recover").IsEffectivelyVisible && Find<Button>(window, "Unlock.NewVault").IsEffectivelyVisible
                          && missing.RecoverText.StartsWith("Your vault file is missing", StringComparison.Ordinal);
             missing.SetUpNewVaultCommand.Execute(null);

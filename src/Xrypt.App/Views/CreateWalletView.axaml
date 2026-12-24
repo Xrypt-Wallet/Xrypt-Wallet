@@ -27,11 +27,18 @@
         <ScrollViewer>
             <StackPanel MaxWidth="760" Margin="28,26,28,36" Spacing="16" HorizontalAlignment="Center">
 
-                <StackPanel Spacing="6" app:Entrance.Rise="0">
-                    <TextBlock Text="Set up your vault" Classes="h1" TextWrapping="Wrap"/>
-                    <c:HelpNote InfoId="Create.Header.Info" Title="Set up your vault" Summary="Your vault password protects the seed on this computer."
-                                Detail="Monero generates the seed. Xrypt derives a key from your password using Argon2id and encrypts the seed with AES-256-GCM."/>
-                </StackPanel>
+                <Grid ColumnDefinitions="Auto,*" app:Entrance.Rise="0">
+                    <!-- Only when opened from the lock screen of a missing vault, whose copy can still be restored there -->
+                    <Button Classes="ghost icon" VerticalAlignment="Center" Margin="0,0,14,0" AutomationProperties.AutomationId="Create.Back" AutomationProperties.Name="Back"
+                            ToolTip.Tip="Return to the lock screen" Command="{Binding BackCommand}" IsVisible="{Binding CanGoBack}" IsEnabled="{Binding !Busy}">
+                        <c:Icon Data="{StaticResource IconArrowUp}" RenderTransform="rotate(-90deg)"/>
+                    </Button>
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <TextBlock Text="Set up your vault" Classes="h1" TextWrapping="Wrap"/>
+                        <c:HelpNote InfoId="Create.Header.Info" Title="Set up your vault" Summary="Your vault password protects the seed on this computer."
+                                    Detail="Monero generates the seed. Xrypt derives a key from your password using Argon2id and encrypts the seed with AES-256-GCM."/>
+                    </StackPanel>
+                </Grid>
 
                 <!-- A test network, stated before anything else so nobody pays real Monero into it -->
                 <Border AutomationProperties.AutomationId="Create.TestNetwork" Classes="callout warning" IsVisible="{Binding OnTestNetwork}" app:CloseButtons.Enabled="True">

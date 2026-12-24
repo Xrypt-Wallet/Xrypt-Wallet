@@ -166,7 +166,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         {
             if (ReferenceEquals(Current, vm))
             {
-                Current = BuildCreate();
+                Current = BuildCreate(canGoBack: true);
             }
         };
         return vm;
@@ -431,9 +431,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    private CreateWalletViewModel BuildCreate()
+    private CreateWalletViewModel BuildCreate(bool canGoBack = false)
     {
-        var vm = new CreateWalletViewModel();
+        var vm = new CreateWalletViewModel { CanGoBack = canGoBack };
+        vm.BackRequested += () =>
+        {
+            if (ReferenceEquals(Current, vm))
+            {
+                Current = BuildUnlock(); // leaving the create screen discards what was typed or generated on it
+            }
+        };
         vm.Created += () =>
         {
             // A new vault: wrong passwords typed for the previous one no longer count (the settings

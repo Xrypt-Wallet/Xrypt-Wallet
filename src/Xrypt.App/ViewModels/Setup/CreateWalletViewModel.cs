@@ -420,6 +420,22 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
     public event Action? Created;
 
+    /// <summary>Gets whether the screen was opened from the lock screen of a missing vault, whose copy can still be
+    /// restored there, so there is a screen to go back to.</summary>
+    public bool CanGoBack { get; init; }
+
+    /// <summary>Raised when the user goes back to the lock screen without creating a vault.</summary>
+    public event Action? BackRequested;
+
+    [RelayCommand]
+    private void Back()
+    {
+        if (CanGoBack && !Busy)
+        {
+            BackRequested?.Invoke();
+        }
+    }
+
     public CreateWalletViewModel()
     {
         // Prefilled from the saved settings, so node and network are configured once.
