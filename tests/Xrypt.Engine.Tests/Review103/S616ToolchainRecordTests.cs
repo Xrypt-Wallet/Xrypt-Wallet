@@ -4,64 +4,52 @@ using Xunit;
 namespace Xrypt.Engine.Tests.Review103;
 
 /// <summary>Guards the toolchain record in the release notes (S6-16): the Inno Setup that runs is the real ISCC.exe from
-/// its install folder, never the Chocolatey shim on PATH; its version comes from Inno Setup's uninstall record
-/// ("Inno Setup 6_is1"), whose install folder must be the folder of that ISCC.exe, since ISCC.exe's own version
-/// resource reads 0.0.0.0; and the step throws unless the SDK, Inno Setup and WiX each report a plain dotted version
-/// that is not all zeros.</summary>
+/// its install folder, never the Chocolatey shim on PATH; its version is the one the compiler names while it builds the
+/// setup program, since its files read 0.0.0.0; and the build throws unless the SDK, Inno Setup and WiX each report a
+/// plain dotted version that is not all zeros.</summary>
 public sealed class S616ToolchainRecordTests
 {
     private const string PlainVersion = @"'^\d+(\.\d+){1,3}$'";
     private const string AllZeros = "'^[0.]+$'";
 
-    private static string Release()
-    {
-        for (string? dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
-        {
-            if (File.Exists(Path.Combine(dir, "Xrypt.sln")))
-            {
-                return File.ReadAllText(Path.Combine(dir, ".github", "workflows", "release.yml")).Replace("\r\n", "\n", StringComparison.Ordinal);
-            }
-        }
+    private static string Script() => File.ReadAllText(Path.Combine(ReleaseKeyTests.Root(), "tools", "build-installers.ps1"));
 
-        throw new InvalidOperationException("The repository root (Xrypt.sln) was not found above the test folder.");
-    }
+    private static string Release() => File.ReadAllText(Path.Combine(ReleaseKeyTests.Root(), ".github", "workflows", "release.yml"));
 
     [Fact]
     public void TheRealIsccRunsNotTheShim()
     {
-        string release = Release();
-        Assert.DoesNotContain("Get-Command iscc.exe", release, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(@"$iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'", release, StringComparison.Ordinal);
-        Assert.Contains("& $iscc /Q", release, StringComparison.Ordinal);
+        string script = Script();
+        Assert.DoesNotContain("Get-Command iscc", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(@"$dir = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6'", script, StringComparison.Ordinal);
+        Assert.Contains("$said = & (Join-Path $innoDir 'ISCC.exe') ", script, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void TheInnoVersionComesFromItsUninstallRecordForTheSameFolder()
+    public void TheInnoVersionIsTheOneTheCompilerNamesWhileItRuns()
     {
-        string release = Release();
-        Assert.Contains(@"\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1", release, StringComparison.Ordinal);
-        Assert.Contains("$inno = \"$($record.DisplayVersion)\".Trim()", release, StringComparison.Ordinal);
-        Assert.DoesNotContain("$inno = \"$((Get-Item $iscc).VersionInfo", release, StringComparison.Ordinal);
-        Assert.Contains("if (-not $record) { throw", release, StringComparison.Ordinal);
-        Assert.Contains("[IO.Path]::GetFullPath($innoDir) -ne [IO.Path]::GetFullPath((Split-Path $iscc))", release, StringComparison.Ordinal);
-
-        // Every candidate is printed, so the run's log shows where a version could come from.
-        Assert.Contains("ISCC.exe ProductVersion: '$($file.ProductVersion)', FileVersion: '$($file.FileVersion)'", release, StringComparison.Ordinal);
-        Assert.Contains("DisplayVersion: '$($record.DisplayVersion)', InstallLocation: '$($record.InstallLocation)'", release, StringComparison.Ordinal);
+        string script = Script();
+        Assert.Contains("$said | Select-String '^Compiler engine version: Inno Setup (.+)$'", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("'ISCC.exe')).VersionInfo", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("'ISCC.exe') /Q", script, StringComparison.Ordinal); // quiet, it does not say its version
     }
 
     [Fact]
     public void EveryRecordedVersionMustBePlainAndNotAllZeros()
     {
-        string release = Release();
-        Assert.Contains($"function Test-PlainVersion([string] $v) {{ $v -match {PlainVersion} -and $v -notmatch {AllZeros} }}", release, StringComparison.Ordinal);
-        Assert.Contains("if (-not (Test-PlainVersion $inno)) { throw", release, StringComparison.Ordinal);
-        Assert.Contains("if (-not (Test-PlainVersion $sdk)) { throw", release, StringComparison.Ordinal);
-        Assert.Contains($"if ($wixVersion -notmatch {PlainVersion} -or $wixVersion -match {AllZeros}) {{ throw", release, StringComparison.Ordinal);
+        string script = Script();
+        Assert.Contains($"function Test-PlainVersion([string] $v) {{ $v -match {PlainVersion} -and $v -notmatch {AllZeros} }}", script, StringComparison.Ordinal);
+        Assert.Contains("if (-not (Test-PlainVersion $innoVersion)) { throw", script, StringComparison.Ordinal);
+        Assert.Contains("if (-not (Test-PlainVersion $wixVersion)) { throw", script, StringComparison.Ordinal);
+        Assert.Contains("- Inno Setup $innoVersion (pinned: $InnoPin)", script, StringComparison.Ordinal);
+        Assert.Contains("- WiX Toolset $wixVersion (pinned: $WixPin)", script, StringComparison.Ordinal);
+        Assert.Contains("$InnoPin = '6.7.1'", script, StringComparison.Ordinal);
+        Assert.Contains("$WixPin = '3.14.1'", script, StringComparison.Ordinal);
 
-        Assert.Contains("\"- Inno Setup $inno (pinned: 6.7.1)\"", release, StringComparison.Ordinal);
+        string release = Release();
+        Assert.Contains($"if ($sdk -notmatch {PlainVersion}) {{ throw", release, StringComparison.Ordinal);
         Assert.Contains("\"- .NET SDK $sdk\"", release, StringComparison.Ordinal);
-        Assert.Contains("\"- WiX Toolset $wixVersion (pinned: 3.14.1)\"", release, StringComparison.Ordinal);
+        Assert.Contains("-Toolchain \"$env:RUNNER_TEMP/tools.md\"", release, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -76,7 +64,7 @@ public sealed class S616ToolchainRecordTests
     [InlineData("0.0", false)]
     public void ThePlainVersionRuleAcceptsOnlyDottedNumbersThatAreNotAllZeros(string version, bool plain)
     {
-        // The same patterns as the workflow; .NET and PowerShell read them alike for these strings.
+        // The same patterns as the script; .NET and PowerShell read them alike for these strings.
         bool accepted = Regex.IsMatch(version, PlainVersion.Trim('\'')) && !Regex.IsMatch(version, AllZeros.Trim('\''));
         Assert.Equal(plain, accepted);
     }

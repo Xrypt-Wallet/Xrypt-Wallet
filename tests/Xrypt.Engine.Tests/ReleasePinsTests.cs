@@ -72,21 +72,27 @@ public class ReleasePinsTests
     public void TheReleaseChecksPacksAttestsAndStripsRunnerOwners()
     {
         string release = Read(".github", "workflows", "release.yml");
-        Assert.Contains("tools/runtime-packs.sh check", release, StringComparison.Ordinal);
         Assert.Contains("actions/attest-build-provenance@", release, StringComparison.Ordinal);
         Assert.Contains("merge-base --is-ancestor", release, StringComparison.Ordinal);
-        // No runner account in a tarball: macOS is packed in the workflow, Linux by the shared packing script.
-        Assert.Contains("--owner=root:0 --group=wheel:0", release, StringComparison.Ordinal);
-        Assert.Contains("--owner=0 --group=0 --numeric-owner", Read("tools", "pack-linux.sh"), StringComparison.Ordinal);
-        Assert.Contains("--require-checksums", release, StringComparison.Ordinal);
+        // No runner account in a tarball: the shared script packs the Linux and the macOS one.
+        Assert.Contains("--owner=0 --group=0 --numeric-owner", Read("tools", "pack-release.sh"), StringComparison.Ordinal);
+        // The installer tools a runner does not have are installed at a pinned version, checked by Chocolatey.
+        string installers = Read("tools", "build-installers.ps1");
+        Assert.Equal(2, Regex.Matches(installers, "^    choco install ", RegexOptions.Multiline).Count);
+        Assert.Contains("choco install innosetup --version $InnoPin -y --no-progress --require-checksums", installers, StringComparison.Ordinal);
+        Assert.Contains("choco install wixtoolset --version $WixPin -y --no-progress --require-checksums", installers, StringComparison.Ordinal);
+        Assert.DoesNotContain("choco install", release, StringComparison.Ordinal);
 
         // CI checks the packs on every push through the two publish scripts, which run the same check after a real
         // publish, and it fails when a script leaves the lock files changed.
         string ci = Read(".github", "workflows", "ci.yml");
         Assert.Contains("./publish-linux.sh", ci, StringComparison.Ordinal);
+        Assert.Contains("/tools/publish-release.sh\" linux-x64", Read("publish-linux.sh"), StringComparison.Ordinal);
         Assert.Contains("./publish-windows.ps1", ci, StringComparison.Ordinal);
         Assert.Contains("git diff --exit-code -- '*packages.lock.json'", ci, StringComparison.Ordinal);
-        Assert.Contains("bash tools/runtime-packs.sh check", Read("publish-linux.sh"), StringComparison.Ordinal);
+        string publish = Read("tools", "publish-release.sh"); // every archive of a release goes through it as well
+        Assert.Contains("\nbash tools/runtime-packs.sh check\n", publish, StringComparison.Ordinal);
+        Assert.Contains("\nbash tools/runtime-packs.sh locks \"$backup\"\n", publish, StringComparison.Ordinal);
         Assert.Contains("& $bash tools/runtime-packs.sh check", Read("publish-windows.ps1"), StringComparison.Ordinal);
     }
 
@@ -95,7 +101,7 @@ public class ReleasePinsTests
     {
         // The publish restore writes entries that the lock files cannot describe. The scripts restore both files
         // whether the publish succeeded or not (a trap on exit, a finally block).
-        string linux = Read("publish-linux.sh");
+        string linux = Read("tools", "publish-release.sh");
         Assert.Contains("trap put_back_locks EXIT", linux, StringComparison.Ordinal);
         Assert.Contains("src/Xrypt.App/packages.lock.json src/Xrypt.Engine/packages.lock.json", linux, StringComparison.Ordinal);
         string windows = Read("publish-windows.ps1");
@@ -269,13 +275,12 @@ public class ReleasePinsTests
         Assert.Contains("AppMutex=Xrypt.Instance", Read("installer", "Xrypt.iss"), StringComparison.Ordinal);
 
         // candle compiles the util: elements, so it needs the extension as well as light (otherwise CNDL0200)
-        string release = Read(".github", "workflows", "release.yml");
-        string candle = release.Split('\n').Single(l => l.Contains("candle.exe\" ", StringComparison.Ordinal));
-        Assert.Contains("-ext WixUtilExtension", candle, StringComparison.Ordinal);
-        string light = release.Split('\n').Single(l => l.Contains("light.exe\" ", StringComparison.Ordinal));
-        Assert.Contains("-ext WixUtilExtension", light, StringComparison.Ordinal);
-        string localBuild = wxs.Split('\n').Single(l => l.TrimStart().StartsWith("candle ", StringComparison.Ordinal));
-        Assert.Contains("-ext WixUtilExtension", localBuild, StringComparison.Ordinal);
+        string build = Read("tools", "build-installers.ps1");
+        foreach (string tool in new[] { "candle.exe", "light.exe" })
+        {
+            string line = build.Split('\n').Single(l => l.Contains($"& (Join-Path $wixDir '{tool}')", StringComparison.Ordinal));
+            Assert.Contains("-ext (Join-Path $wixDir 'WixUtilExtension.dll')", line, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

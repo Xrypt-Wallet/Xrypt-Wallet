@@ -119,7 +119,7 @@ sha512_base64() {
 
 # Names the tool that reads a file out of a zip (a .nupkg): unzip where it is installed, else a Python with its
 # zipfile module, which every GitHub runner has, else Perl's IO::Uncompress::Unzip, which the .NET SDK image has when
-# it has neither (tools/repro-linux.sh builds there). The Windows image of 2026-12-07 has no unzip in Git Bash. A Store
+# it has neither (tools/repro-build.sh builds there). The Windows image of 2026-12-07 has no unzip in Git Bash. A Store
 # alias that only offers to install Python fails the import and is passed over.
 zip_reader() {
     local py

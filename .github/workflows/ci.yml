@@ -190,18 +190,60 @@ jobs:
         if: always()
         run: cat "$RUNNER_TEMP/mining.log" 2>/dev/null || echo "no mining log"
 
-  # The release builds its Linux archive with tools/repro-linux.sh. This builds it twice, the second time in another
+  # The release builds its archives with tools/repro-build.sh. This builds each of them twice, the second time in another
   # folder, on fewer processors and with the clock moved forward, and fails when any byte differs. The release gate
-  # requires this job (release.yml).
-  reproducible-linux:
-    name: Reproducible Linux archive (two builds compared)
+  # requires these jobs and the next one (release.yml).
+  reproducible-archives:
+    name: Reproducible archive (${{ matrix.rid }}, two builds compared)
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, osx-arm64, win-x64]
     runs-on: ubuntu-24.04
+    env:
+      FIRST: first/Xrypt-dev-${{ matrix.rid }}.${{ matrix.rid == 'win-x64' && 'zip' || 'tar.gz' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the archive as the release does
-        run: bash tools/repro-linux.sh --output first.tar.gz
+        run: bash tools/repro-build.sh --rid ${{ matrix.rid }} --output "$FIRST"
       - name: Build it again in another folder, on two processors, dated three days later, and compare
-        run: bash tools/verify-reproducible.sh first.tar.gz --build-dir /elsewhere/deeper/xrypt-checkout --cpus 2 --fake-date +3d
+        run: bash tools/verify-reproducible.sh "$FIRST" --build-dir /elsewhere/deeper/xrypt-checkout --cpus 2 --fake-date +3d
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.rid == 'win-x64'
+        with:
+          name: reproducible-win-x64
+          path: first/
+
+  # The installers wrap the program of the zip (tools/build-installers.ps1). They are built twice too, the second time from
+  # another folder on a computer set to another time zone, since both tools store local times.
+  reproducible-installers:
+    name: Reproducible installers (two builds compared)
+    needs: reproducible-archives
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reproducible-win-x64
+          path: zip
+      - name: Build the installers as the release does
+        shell: pwsh
+        run: ./tools/build-installers.ps1 -Zip zip/Xrypt-dev-win-x64.zip -OutputDir first -InstallMissing
+      - name: Another folder and another time zone (one with summer time in December)
+        shell: pwsh
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP/elsewhere/xrypt checkout"
+          tzutil /s 'New Zealand Standard Time'
+          if ($LASTEXITCODE -ne 0) { throw "tzutil failed ($LASTEXITCODE)" }
+      - name: Build them again there and compare
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/elsewhere/xrypt checkout/tools/build-installers.ps1" -Zip zip/Xrypt-dev-win-x64.zip -OutputDir second
+          $names = @(Get-ChildItem first | ForEach-Object Name)
+          if (($names -join ' ') -ne 'Xrypt-dev-win-x64-setup.exe Xrypt-dev-win-x64.msi') { throw "Unexpected files: $($names -join ', ')" }
+          $different = @($names | Where-Object { (Get-FileHash "first/$_").Hash -ne (Get-FileHash "second/$_").Hash })
+          if ($different.Count -gt 0) { throw "Not identical: $($different -join ', ')" }
+          Write-Host "identical: $($names -join ', ')"
 
   extension:
     name: Browser link extension (unit tests + build)

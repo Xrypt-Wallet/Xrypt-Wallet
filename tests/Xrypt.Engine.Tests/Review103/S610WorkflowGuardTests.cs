@@ -92,9 +92,8 @@ public sealed class S610WorkflowGuardTests
     {
         string release = File.ReadAllText(Path.Combine(Root(), ".github", "workflows", "release.yml"));
         Assert.Contains("dotnet restore Xrypt.sln --locked-mode", release, StringComparison.Ordinal);
-        Assert.Contains("dotnet restore Xrypt.sln --locked-mode", File.ReadAllText(Path.Combine(Root(), "publish-linux.sh")), StringComparison.Ordinal);
+        Assert.Contains("dotnet restore Xrypt.sln --locked-mode", File.ReadAllText(Path.Combine(Root(), "tools", "publish-release.sh")), StringComparison.Ordinal);
         Assert.Contains("dotnet restore Xrypt.sln --locked-mode", File.ReadAllText(Path.Combine(Root(), "publish-windows.ps1")), StringComparison.Ordinal);
-        Assert.Contains("tools/runtime-packs.sh locks", release, StringComparison.Ordinal);
         Assert.Contains("commits/$GITHUB_SHA/check-runs", release, StringComparison.Ordinal);       // CI passed (S6-03)
         Assert.Contains("refs/tags/$tag^{commit}", release, StringComparison.Ordinal);              // no tag elsewhere (S6-05)
         Assert.Equal(2, Regex.Matches(release, "persist-credentials: false").Count);                // the release and draft-signature jobs (S6-17, D15)

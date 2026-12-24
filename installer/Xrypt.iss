@@ -1,13 +1,11 @@
-; Inno Setup 6 script for the Xrypt setup program. The release workflow builds it from the published
-; single-file Xrypt.exe. The result is unsigned, as is the zip beside it.
+; Inno Setup 6 script for the Xrypt setup program. The release workflow builds it from the
+; single-file Xrypt.exe of the release zip. The result is unsigned, as is the zip beside it.
 ;
 ; The default is a per-user install into %LOCALAPPDATA%\Programs\Xrypt, which needs no administrator
 ; rights. The first dialog also offers an install for all users. Setup and the uninstaller handle the
 ; program files only. The vault and the settings in %APPDATA%\Xrypt are never written, moved or deleted.
 ;
-; To build locally from the repository root, publish win-x64 into .\out, copy README.md, SECURITY.md,
-; CHANGELOG.md, LICENSE and THIRD-PARTY-NOTICES.md next to the exe, and run:
-;   iscc /DAppVersion=1.0.0 /DAppNumericVersion=1.0.0.0 /DSourceDir=%CD%\out /DOutputDir=%CD%\dist installer\Xrypt.iss
+; tools\build-installers.ps1 builds it from a win-x64 zip.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"

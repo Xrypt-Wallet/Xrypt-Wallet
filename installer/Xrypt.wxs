@@ -1,21 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   WiX Toolset 3.14 source for the Xrypt Windows Installer package (.msi). The release workflow builds it
-  from the published single-file Xrypt.exe. The package is unsigned, as are the zip and the setup program.
+  from the single-file Xrypt.exe of the release zip. The package is unsigned, as are the zip and the setup program.
 
   The package installs per user and needs no administrator rights. It writes %LOCALAPPDATA%\Programs\Xrypt
   and a Start menu entry, and it is listed in Apps and features for the current user. The vault and the
   settings in %APPDATA%\Xrypt are never written, moved or deleted by the package.
 
-  To build locally from the repository root, publish win-x64 into .\out with the docs copied next to it, then run:
-    candle -arch x64 -ext WixUtilExtension -dVersion=1.0.0.0 -dSourceDir=%CD%\out -dRepoDir=%CD% -out obj\Xrypt.wixobj installer\Xrypt.wxs
-    light -ext WixUIExtension -ext WixUtilExtension -out dist\Xrypt.msi obj\Xrypt.wixobj
+  tools\build-installers.ps1 builds it from the win-x64 zip. The product code and the package code come from that script,
+  which makes them from a hash of what goes into the package, so that two builds of the same files are the same package.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <!-- UpgradeCode stays fixed for good, because a later package uses it to find and replace this one. -->
-  <Product Id="*" Name="Xrypt" Language="1033" Version="$(var.Version)" Manufacturer="Xrypt contributors"
+  <Product Id="$(var.ProductCode)" Name="Xrypt" Language="1033" Version="$(var.Version)" Manufacturer="Xrypt contributors"
            UpgradeCode="{74D052D9-9836-4734-BFCC-E5C837AB4186}">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+    <Package Id="$(var.PackageCode)" InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
              Manufacturer="Xrypt contributors" Description="Xrypt, a Monero wallet with a duress password"
              Comments="Unsigned. Check it against SHA256SUMS." />
 

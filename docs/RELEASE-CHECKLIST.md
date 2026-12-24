@@ -57,7 +57,7 @@ TO FILL
 
 ## Installers
 TO FILL
-<!-- installer/, publish-linux.sh, publish-windows.ps1: files and registry keys written, what uninstalling removes. -->
+<!-- installer/, tools/build-installers.ps1: files and registry keys written, what uninstalling removes. -->
 
 ## Release workflow
 TO FILL

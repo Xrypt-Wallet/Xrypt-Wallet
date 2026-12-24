@@ -8,12 +8,12 @@ using Xunit;
 
 namespace Xrypt.Engine.Tests;
 
-/// <summary>The reproducible Linux archive (RELEASE.md): the release and anyone rebuilding it use one build script and one
-/// packing script, the SDK image is named by digest, and the packing and comparing scripts do what they say. The tests
-/// that run the scripts need bash and GNU tar, so they run on Linux only.</summary>
+/// <summary>The reproducible archives and installers (RELEASE.md): the release and anyone rebuilding them use one build
+/// script, one packing script and one installer script, the SDK image is named by digest, and the packing and comparing
+/// scripts do what they say. The tests that run the scripts need bash, GNU tar and Perl, so they run on Linux only.</summary>
 public sealed class ReproducibleBuildTests
 {
-    private const string CiJob = "Reproducible Linux archive (two builds compared)";
+    private static readonly string[] Platforms = ["linux-x64", "osx-arm64", "win-x64"];
     private static readonly string[] Documents = ["README.md", "SECURITY.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md"];
 
     private static string Root() => ReleaseKeyTests.Root();
@@ -27,40 +27,84 @@ public sealed class ReproducibleBuildTests
         using JsonDocument json = JsonDocument.Parse(Read("global.json"));
         string sdk = json.RootElement.GetProperty("sdk").GetProperty("version").GetString()!;
 
-        Match image = Regex.Match(Read("tools", "repro-linux.sh"),
+        Match image = Regex.Match(Read("tools", "repro-build.sh"),
             @"^IMAGE=mcr\.microsoft\.com/dotnet/sdk:([0-9.]+)-noble@sha256:[0-9a-f]{64}$", RegexOptions.Multiline);
 
-        Assert.True(image.Success, "tools/repro-linux.sh names no SDK image by digest");
+        Assert.True(image.Success, "tools/repro-build.sh names no SDK image by digest");
         Assert.Equal(sdk, image.Groups[1].Value);
     }
 
     [Fact]
-    public void TheReleaseAndCiBuildTheLinuxArchiveWithTheSharedScripts()
+    public void TheReleaseAndCiBuildEveryArchiveWithTheSharedScripts()
     {
-        string build = Read("tools", "repro-linux.sh");
+        string build = Read("tools", "repro-build.sh");
         // The publish inside the image is the script that holds it to the lock files and the pinned runtime packs.
-        Assert.Contains("\n    bash publish-linux.sh\n", build, StringComparison.Ordinal);
-        Assert.Contains("\n    bash tools/pack-linux.sh release/linux-x64 \"$1\"\n", build, StringComparison.Ordinal);
+        Assert.Contains("\n    bash tools/publish-release.sh \"$1\"\n", build, StringComparison.Ordinal);
+        Assert.Contains("\n    bash tools/pack-release.sh \"$1\" \"release/$1\" \"$2\"\n", build, StringComparison.Ordinal);
         // Committed files only: a .git folder or an earlier build's output changes the program's bytes.
         Assert.Contains("archive --format=tar", build, StringComparison.Ordinal);
         // With the monotonic clock left real, libfaketime ends some of .NET's timed waits at once and the faked build fails.
         Assert.DoesNotContain("FAKETIME_DONT_FAKE_MONOTONIC", build, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"--mount|--volume|-v\s+""?[^\s""]*:/", build);
 
+        // The macOS program is signed on Linux, and the script that publishes it checks that signature.
+        Assert.Contains("if [ \"$RID\" = osx-arm64 ]; then", Read("tools", "publish-release.sh"), StringComparison.Ordinal);
+        Assert.Contains("\n    bash tools/check-mac-signature.sh \"$OUT/$PROGRAM\"\n", Read("tools", "publish-release.sh"), StringComparison.Ordinal);
+
         string release = Read(".github", "workflows", "release.yml");
-        Assert.Contains("run: bash tools/repro-linux.sh --output \"dist/Xrypt-", release, StringComparison.Ordinal);
-        // Nothing else packs the Linux archive: the step that packs the others leaves Linux out.
-        Assert.Contains("      - name: Package\n        if: matrix.rid != 'linux-x64'\n", release, StringComparison.Ordinal);
-        Assert.Contains("      - name: Publish (single file, self-contained)\n        if: matrix.rid != 'linux-x64'\n", release, StringComparison.Ordinal);
-        Assert.Contains($"\"{CiJob}\"", release, StringComparison.Ordinal); // the release waits for the two builds to match
-        // No package waits for a Mac, which GitHub often has none of, and the macOS program built on Linux is checked for its signature.
-        Assert.DoesNotContain("os: macos", release, StringComparison.Ordinal);
-        Assert.Contains("if: matrix.rid == 'osx-arm64'\n        shell: bash\n        run: bash tools/check-mac-signature.sh out/", release, StringComparison.Ordinal);
+        Assert.Contains("run: bash tools/repro-build.sh --rid ${{ matrix.rid }} --output \"dist/Xrypt-", release, StringComparison.Ordinal);
+        Assert.Equal(Platforms.Order(), Matrix(release).Order());
+        // Nothing in the workflow compiles or packs a program itself, and no package waits for a Mac, which GitHub often has none of.
+        Assert.DoesNotContain("dotnet publish", release, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\btar [^\n]*-c|\b7z a\b|Compress-Archive", release);
+        Assert.DoesNotContain("macos-", release.Replace("(macos-15-intel)", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
 
         string ci = Read(".github", "workflows", "ci.yml");
-        Assert.Contains($"name: {CiJob}\n", ci, StringComparison.Ordinal);
-        Assert.Contains("bash tools/repro-linux.sh --output first.tar.gz", ci, StringComparison.Ordinal);
-        Assert.Contains("bash tools/verify-reproducible.sh first.tar.gz --build-dir ", ci, StringComparison.Ordinal);
+        Assert.Contains("name: Reproducible archive (${{ matrix.rid }}, two builds compared)\n", ci, StringComparison.Ordinal);
+        Assert.Equal(Platforms.Order(), Matrix(ci).Order());
+        Assert.Contains("bash tools/repro-build.sh --rid ${{ matrix.rid }} --output \"$FIRST\"", ci, StringComparison.Ordinal);
+        Assert.Contains("bash tools/verify-reproducible.sh \"$FIRST\" --build-dir ", ci, StringComparison.Ordinal);
+        foreach (string rid in Platforms)
+        {
+            Assert.Contains($"\"Reproducible archive ({rid}, two builds compared)\"", release, StringComparison.Ordinal); // the release waits for the two builds to match
+        }
+
+        static string[] Matrix(string workflow) =>
+            Regex.Match(workflow, @"\n +rid: \[([^\]]+)\]").Groups[1].Value.Split(',', StringSplitOptions.TrimEntries);
+    }
+
+    [Fact]
+    public void TheReleaseAndCiBuildTheInstallersFromTheZipWithTheSharedScript()
+    {
+        const string Job = "Reproducible installers (two builds compared)";
+        string release = Read(".github", "workflows", "release.yml");
+        Assert.Contains("./tools/build-installers.ps1 -Zip ", release, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"(?i)iscc|candle|light\.exe", release); // no second way to build them
+        Assert.Contains($"\"{Job}\"", release, StringComparison.Ordinal);
+        Assert.Contains("needs: [plan, publish, installers, e2e-windows, extension]", release, StringComparison.Ordinal);
+
+        string ci = Read(".github", "workflows", "ci.yml");
+        Assert.Contains($"name: {Job}\n", ci, StringComparison.Ordinal);
+        Assert.Contains("tzutil /s ", ci, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(ci, @"tools/build-installers\.ps1""? -Zip ").Count);
+
+        // Two builds of the same files are one package to Windows Installer, and a build of other files is another one: both
+        // codes come from the script, which makes them from a hash of the content. WiX would make them random.
+        string wxs = Read("installer", "Xrypt.wxs");
+        Assert.Contains("<Product Id=\"$(var.ProductCode)\"", wxs, StringComparison.Ordinal);
+        Assert.Contains("<Package Id=\"$(var.PackageCode)\"", wxs, StringComparison.Ordinal);
+        Assert.DoesNotContain("=\"*\"", wxs, StringComparison.Ordinal);
+        string script = Read("tools", "build-installers.ps1");
+        Assert.Contains("$product = Get-ContentGuid 'product'", script, StringComparison.Ordinal);
+        Assert.Contains("$package = Get-ContentGuid 'package'", script, StringComparison.Ordinal);
+        foreach (Match source in Regex.Matches(wxs, @"\$\(var\.RepoDir\)\\installer\\([^""]+)"))
+        {
+            Assert.Contains($"'{source.Groups[1].Value}'", script, StringComparison.Ordinal); // every file of the repository in the package counts
+        }
+
+        string[] packed = Regex.Matches(wxs, @"\$\(var\.SourceDir\)\\([^""]+)").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(Documents.Append("Xrypt.exe").Order(StringComparer.Ordinal), packed);
+        Assert.Contains($"$files = @({string.Join(", ", packed.Select(f => $"'{f}'"))})", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -124,17 +168,87 @@ public sealed class ReproducibleBuildTests
         // Unset or empty: tar would take an empty time with a warning and stamp the files with a nonsense one.
         foreach (string? epoch in new[] { null, "" })
         {
-            (int refused, string why) = box.Run("tools/pack-linux.sh", epoch, published, output);
+            (int refused, string why) = box.Run("tools/pack-release.sh", epoch, "linux-x64", published, output);
             Assert.NotEqual(0, refused);
             Assert.Contains("set SOURCE_DATE_EPOCH", why, StringComparison.Ordinal);
             Assert.False(File.Exists(output));
         }
 
         File.Delete(Path.Combine(published, "LICENSE"));
-        (int code, string text) = box.Run("tools/pack-linux.sh", "1700000000", published, output);
+        (int code, string text) = box.Run("tools/pack-release.sh", "1700000000", "linux-x64", published, output);
         Assert.NotEqual(0, code);
         Assert.Contains("LICENSE is missing", text, StringComparison.Ordinal);
         Assert.False(File.Exists(output));
+
+        (code, text) = box.Run("tools/pack-release.sh", "1700000000", "osx-x64", published, output);
+        Assert.NotEqual(0, code);
+        Assert.Contains("no release archive for osx-x64", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheWindowsZipIsTheSameWhateverTheTimesOfItsFilesWere()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var box = new Scratch();
+        string first = box.Published("one");
+        string second = box.Published("two");
+        foreach (string file in Directory.GetFiles(second))
+        {
+            File.SetLastWriteTimeUtc(file, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        }
+
+        const long Epoch = 1700000000;
+        string a = box.Pack(first, Epoch, "a-win-x64.zip");
+        string b = box.Pack(second, Epoch, "b-win-x64.zip");
+        Assert.Equal(File.ReadAllBytes(a), File.ReadAllBytes(b));
+
+        using (ZipArchive zip = ZipFile.OpenRead(a))
+        {
+            Assert.Equal(Documents.Append("Xrypt.exe").Order(StringComparer.Ordinal), zip.Entries.Select(e => e.FullName));
+            foreach (ZipArchiveEntry entry in zip.Entries)
+            {
+                Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(Epoch).DateTime, entry.LastWriteTime.DateTime); // a zip keeps a wall clock
+                Assert.Equal(0, entry.ExternalAttributes);
+                using var content = new MemoryStream();
+                using (Stream stream = entry.Open())
+                {
+                    stream.CopyTo(content);
+                }
+
+                Assert.Equal(File.ReadAllBytes(Path.Combine(first, entry.FullName)), content.ToArray());
+            }
+        }
+
+        // The comparison reads a zip as well, and names what differs.
+        (int code, string text) = box.Compare(a, b);
+        Assert.True(code == 0 && text.StartsWith("identical:", StringComparison.Ordinal), text);
+        File.AppendAllText(Path.Combine(second, "README.md"), "more\n");
+        (code, text) = box.Compare(a, box.Pack(second, Epoch, "c-win-x64.zip"));
+        Assert.Equal(1, code);
+        Assert.Contains("differs: README.md (content", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("differs: LICENSE", text, StringComparison.Ordinal);
+        (code, text) = box.Compare(a, box.Pack(first, Epoch + 2, "d-win-x64.zip"));
+        Assert.Equal(1, code);
+        Assert.Contains("differs: Xrypt.exe (same content", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheComparisonAsksForThePlatformWhenTheNameDoesNotSayIt()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var box = new Scratch();
+        string archive = box.Pack(box.Published("one"), 1700000000, "renamed.tar.gz");
+        (int code, string text) = box.Run("tools/verify-reproducible.sh", null, archive);
+        Assert.Equal(2, code);
+        Assert.Contains("add --rid", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -244,12 +358,14 @@ public sealed class ReproducibleBuildTests
 
         public string Dir { get; } = Path.Combine(Path.GetTempPath(), "xr-" + Guid.NewGuid().ToString("N")[..8]);
 
-        /// <summary>A folder as publish-linux.sh leaves it: the program, the documents, and a file that does not ship.</summary>
+        /// <summary>A folder as tools/publish-release.sh leaves it: the program (under both its names here), the documents, and a
+        /// file that does not ship.</summary>
         public string Published(string name)
         {
             string folder = Path.Combine(Dir, name);
             Directory.CreateDirectory(folder);
             File.WriteAllBytes(Path.Combine(folder, "Xrypt"), _program);
+            File.WriteAllBytes(Path.Combine(folder, "Xrypt.exe"), _program);
             foreach (string doc in Documents)
             {
                 File.WriteAllText(Path.Combine(folder, doc), doc + " text\n");
@@ -262,7 +378,8 @@ public sealed class ReproducibleBuildTests
         public string Pack(string published, long epoch, string name)
         {
             string output = Path.Combine(Dir, name);
-            (int code, string text) = Run("tools/pack-linux.sh", epoch.ToString(System.Globalization.CultureInfo.InvariantCulture), published, output);
+            string rid = name.EndsWith(".zip", StringComparison.Ordinal) ? "win-x64" : "linux-x64";
+            (int code, string text) = Run("tools/pack-release.sh", epoch.ToString(System.Globalization.CultureInfo.InvariantCulture), rid, published, output);
             Assert.True(code == 0, text);
             return output;
         }

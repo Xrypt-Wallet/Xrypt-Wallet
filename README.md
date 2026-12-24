@@ -924,10 +924,9 @@ dotnet run --project src/Xrypt.App        # run the program
 - **Visual Studio 2026.** Open `Xrypt.sln` and press F5. On Windows, `./build.ps1` does what `build.sh` does.
 - **Single-file release** for your platform: `./publish-windows.ps1` or `./publish-linux.sh`, or
   `dotnet publish src/Xrypt.App -c Release -r <win-x64|linux-x64|osx-x64|osx-arm64>`.
-- **Windows installers.** Publish `win-x64` into `out/`, copy the docs next to the exe, then run
-  `iscc /DAppVersion=1.0.0 /DAppNumericVersion=1.0.0.0 /DSourceDir=%CD%\out installer\Xrypt.iss` (Inno Setup 6)
-  for the setup program. The header of `installer/Xrypt.wxs` has the MSI commands (WiX Toolset 3). The release
-  workflow builds both and test-installs each.
+- **Windows installers.** `tools/build-installers.ps1` builds the setup program (Inno Setup 6) and the MSI (WiX Toolset 3)
+  from a `win-x64` zip ([RELEASE.md](RELEASE.md#windows-installers)). The release workflow builds both with it and
+  test-installs each.
 - **UI snapshots** (every screen, a zero-binding-error check, and a QR round trip with `zbarimg`):
   `dotnet run -c Release --project tools/ScreenChecks -- ui-snapshots`.
 - **Integration tests** against a real `monero-wallet-rpc`, most quickly on a private regtest chain, are described
@@ -936,8 +935,8 @@ dotnet run --project src/Xrypt.App        # run the program
   wallet, contacts, a two-recipient send), on Linux in process and on Windows against the released exe, are
   described in [STAGENET-TESTING.md](STAGENET-TESTING.md#end-to-end-tests).
 
-The release's Linux archive can be rebuilt from its tag and compared
-([RELEASE.md](RELEASE.md#reproducible-linux-archive)). Windows and macOS builds are not claimed to be reproducible.
+The archives and the Windows installers of a release can be built again from its tag and compared byte for byte
+([RELEASE.md](RELEASE.md#reproducible-archives-and-installers)).
 CI (GitHub Actions) runs all of the above on every push: unit tests on Linux, Windows and
 macOS, the regtest integration and end-to-end tests on Linux, the UI smoke test, and the Windows end-to-end test of
 the published exe. A release is drafted only after that Windows test passes on the exact zip being released (see
@@ -1009,7 +1008,6 @@ and, for privacy, not the view key either.
 
 ## Planned work
 
-- Reproducible Windows and macOS builds (the Linux archive can be rebuilt and compared)
 - A second reviewer for each release (each one has a recorded self-review, which is not an audit)
 - Hardware wallets (Ledger and Trezor through monero-wallet-rpc)
 - Enhanced Security on macOS

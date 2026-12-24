@@ -28,10 +28,16 @@ moment, because a single-file program unpacks its native libraries to a temporar
 ## Windows installers
 
 Both installers are in the repository: `installer/Xrypt.iss` (Inno Setup 6, the setup program) and
-`installer/Xrypt.wxs` (WiX Toolset 3, the `.msi`). Each takes the published exe and the docs from `out/`. Publish
-`win-x64` there, copy `README.md`, `SECURITY.md`, `CHANGELOG.md`, `LICENSE` and `THIRD-PARTY-NOTICES.md` next to the
-exe, then run the commands in the header of the installer file. The release workflow builds and test-installs both.
-A silent per-user install must put the exact published exe in place, and uninstalling must remove it again.
+`installer/Xrypt.wxs` (WiX Toolset 3, the `.msi`). `tools/build-installers.ps1` builds both from a `win-x64` zip that holds
+`Xrypt.exe` and the five documents:
+
+```powershell
+Compress-Archive release\win-x64\* Xrypt-dev-win-x64.zip
+.\tools\build-installers.ps1 -Zip Xrypt-dev-win-x64.zip -OutputDir dist
+```
+
+The release workflow builds them with the same script and test-installs both. A silent per-user install must put the exact
+published exe in place, and uninstalling must remove it again.
 
 ## Linux and macOS
 
@@ -42,7 +48,7 @@ On Linux:
 ```
 
 This builds a program that runs, but not the bytes of the released archive; for that, see
-[Reproducible Linux archive](#reproducible-linux-archive).
+[Reproducible archives and installers](#reproducible-archives-and-installers).
 
 On macOS, publish with `-r osx-x64` (Intel) or `-r osx-arm64` (Apple Silicon). A macOS program from an unidentified
 developer needs a right-click and Open the first time, or code signing and notarization for distribution.
@@ -52,43 +58,67 @@ developer needs a right-click and Open the first time, or code signing and notar
 no symbol files. Source paths in compiler output are mapped to `/src/`, except in a CI build of a git checkout, where
 the SDK maps them to `/_/`.
 
-## Reproducible Linux archive
+## Reproducible archives and installers
 
-From 1.0.10 the release's `Xrypt-<tag>-linux-x64.tar.gz` is built by `tools/repro-linux.sh`, the script anyone can run.
-It takes the committed files of one commit (no `.git` folder, nothing an earlier build left), builds them inside
-Microsoft's .NET SDK image named by its digest, publishes with `publish-linux.sh` (locked restore, pinned runtime packs)
-and packs with `tools/pack-linux.sh`. Releases before 1.0.10 were built another way and cannot be rebuilt byte for byte.
-Windows and macOS builds are not claimed to be reproducible.
+From 1.1.0 every download of a release except the Browser link packages can be built again and compared byte for byte: the
+Linux and macOS archives, the Windows zip, and the two installers made from that zip. 1.0.10 can be rebuilt for Linux only
+(its own RELEASE.md says how), and earlier releases not at all.
 
-**Check a published archive.** It needs git, Docker on an x64 Linux computer and access to nuget.org and
-mcr.microsoft.com. Verify the download first (README.md, Verify a download), then:
+**The archives.** `tools/repro-build.sh` builds all three on Linux, and the release uses it too. It takes the committed files
+of one commit (no `.git` folder, nothing an earlier build left), builds them inside Microsoft's .NET SDK image named by its
+digest, publishes with `tools/publish-release.sh` (locked restore, pinned runtime packs) and packs with
+`tools/pack-release.sh`. The .NET SDK writes the Windows program there, with its icon, version information and manifest, and
+signs the macOS one as it does on a Mac.
+
+To check a published archive you need git, Docker on an x64 Linux computer and access to nuget.org and mcr.microsoft.com.
+Verify the download first (README.md, Verify a download), then:
 
 ```bash
 git clone https://github.com/Xrypt-Wallet/Xrypt-Wallet && cd Xrypt-Wallet
 git checkout <tag>
-bash tools/verify-reproducible.sh ~/Downloads/Xrypt-<tag>-linux-x64.tar.gz
+bash tools/verify-reproducible.sh ~/Downloads/Xrypt-<tag>-win-x64.zip      # or -linux-x64.tar.gz, or -osx-arm64.tar.gz
 ```
 
-It rebuilds the archive and says `identical` and the SHA-256, or names each file that differs. A match says that the
-published archive came from that commit with these inputs. It does not say that the SDK image, the NuGet packages or
-the source are honest.
+It rebuilds the archive and says `identical` and the SHA-256, or names each file that differs.
 
-**What has been compared.** On one x64 computer, two builds of one commit gave byte-identical archives with the second
-build in another folder, on 2 processors instead of 28 and with the clock three days ahead. CI makes the same
-comparison on every push (job *Reproducible Linux archive*), and a release is not drafted unless it passed. Builds on
-other computers have not been compared until someone runs the check above.
+**The installers.** `tools/build-installers.ps1` wraps the `Xrypt.exe` of the zip and compiles nothing, so check the zip
+first, as above. Then, on Windows, with git and the versions of Inno Setup and WiX Toolset that the release notes name, in a
+checkout of the tag:
+
+```powershell
+.\tools\build-installers.ps1 -Zip Xrypt-<tag>-win-x64.zip -OutputDir rebuilt
+```
+
+It prints the SHA-256 of both, to compare with `SHA256SUMS`. Another version of a tool writes other bytes.
+
+**What a match says.** The published file came from that commit with these inputs. It does not say that the SDK image, the
+NuGet packages, the installer tools or the source are honest.
+
+**What has been compared.** On one x64 computer, two builds of one commit gave byte-identical archives for each platform, with
+the second build in another folder, on 2 processors instead of 28 and with the clock three days ahead. The Linux archive of
+1.0.10, built on GitHub, came out byte-identical on that computer too. Two builds of the installers from one zip, from two
+folders, were identical as well. CI makes these comparisons on every push, the installers also in another time zone (jobs
+*Reproducible archive* and *Reproducible installers*), and a release is not drafted unless they passed.
 
 **What made earlier builds differ**, so that a change does not bring it back:
 
 - The archive recorded the time of each build for every file. The packing script writes the commit's time, a fixed
-  order, owner 0, fixed modes (they followed the umask before) and a gzip header without name or time.
+  order, owner 0, fixed modes (they followed the umask before) and a gzip header without name or time. The zip holds no
+  modes and no extra fields.
 - A `.git` folder changed the program: the SDK then maps source paths to `/_/` instead of `/src/`, and the paths decide
   names the compiler generates. The build takes the committed files without it.
 - A test build left an `Xrypt.Engine.dll` that the publish reused, with a reference to a symbol file that does not ship.
-  The Linux build starts from a clean tree, so its program holds the assembly the publish itself built.
+  The build starts from a clean tree, so its program holds the assembly the publish itself built.
+- The Windows program was built on Windows. There, two JSON files inside it end their lines another way, and one of them,
+  the list of libraries, names the version of a native graphics library that the SDK on Linux writes as `0.0.0.0`.
+- Both installers store the local time of each file. The script gives the files the wall clock that the commit's time has
+  in UTC, whatever the time zone of the computer.
+- WiX makes the product code and the package code of an `.msi` random and writes the current time into it. The script
+  makes both codes from a hash of what goes into the package, so another content always has other codes, and writes the
+  commit's time.
 
 **Raising the SDK** also needs the new image: `docker pull mcr.microsoft.com/dotnet/sdk:<version>-noble`, read its digest
-with `docker images --digests mcr.microsoft.com/dotnet/sdk` and change `IMAGE=` in `tools/repro-linux.sh`. A unit test
+with `docker images --digests mcr.microsoft.com/dotnet/sdk` and change `IMAGE=` in `tools/repro-build.sh`. A unit test
 fails while the image's version differs from `global.json`.
 
 ## Signing
@@ -208,11 +238,11 @@ assembly takes its version and metadata from `Directory.Build.props`.
 ## Automated releases
 
 `.github/workflows/release.yml` runs the unit tests, then builds single-file self-contained executables for
-`win-x64`, `linux-x64` (inside the pinned SDK image, see [Reproducible Linux archive](#reproducible-linux-archive))
-and `osx-arm64`, plus two Windows installers: `Xrypt-<tag>-win-x64-setup.exe` (Inno Setup,
-from `installer/Xrypt.iss`) and `Xrypt-<tag>-win-x64.msi` (WiX Toolset 3, from `installer/Xrypt.wxs`).
-`<tag>` is the release tag, so the Windows archive of 1.0.0 is `Xrypt-v1.0.0-win-x64.zip`. Each installer is
-checked in the same job. A silent per-user install must put the exact published exe in place, and
+`win-x64`, `linux-x64` and `osx-arm64` on Linux, inside the pinned SDK image (see [Reproducible archives and
+installers](#reproducible-archives-and-installers)). A Windows job then makes two installers from the zip:
+`Xrypt-<tag>-win-x64-setup.exe` (Inno Setup, from `installer/Xrypt.iss`) and `Xrypt-<tag>-win-x64.msi` (WiX Toolset 3,
+from `installer/Xrypt.wxs`). `<tag>` is the release tag, so the Windows archive of 1.0.0 is `Xrypt-v1.0.0-win-x64.zip`.
+Each installer is checked in the same job. A silent per-user install must put the exact published exe in place, and
 uninstalling must remove it again, together with a `monero:` link handler pointing at it. Each archive holds the
 executable plus `README.md`, `SECURITY.md`, `CHANGELOG.md`, `LICENSE` and `THIRD-PARTY-NOTICES.md`. The
 Browser link is packaged for Chrome and Firefox (`Xrypt-<tag>-browser-chrome.zip` and `...-browser-firefox.zip`, from
@@ -229,8 +259,8 @@ Before building, the workflow stops if the version is not `vX.Y.Z`, optionally f
 not match `<ReleaseVersion>` in `Xrypt.App.csproj` (or `<Version>` when there is no `<ReleaseVersion>`), if
 `CHANGELOG.md` has no `## <version>` section, if a release already exists for it (draft or published), if a tag of
 that name already exists on another commit, or unless CI has finished and passed on the commit (the unit tests on
-Linux and Windows, the integration and headless end-to-end suites, the screen checks, the extension and the two
-matching builds of the Linux archive; the macOS jobs count when they ran). A commit can have several CI runs (its
+Linux and Windows, the integration and headless end-to-end suites, the screen checks, the extension and the
+matching builds of each archive and of the installers; the macOS jobs count when they ran). A commit can have several CI runs (its
 branch, a pull request, `main`), and all of them count: one still going, or a job that failed in one of them, stops the
 release even when another run passed. A macOS job stops it only when it failed, not while it runs or waits for a machine. Wait for CI, or re-run the failed jobs, which replaces their result, and run again. After building, it starts the Linux package once (`--remove-registrations` under a throwaway home), runs the Windows
 end-to-end test (`e2e-windows.yml`) on the very `win-x64` zip it built, and drafts
@@ -255,13 +285,12 @@ seven expected files, and the release notes name the SDK, Inno Setup and WiX ver
 image decides the installer tools; the pinned versions are installed only where the image has none). It attests the
 files it attaches (who built them, from which commit and run) when GitHub can store an attestation for the
 repository, and the release notes say so. Check one with `gh attestation verify <file> --repo <owner>/<repo>`, which
-tells you what a `SHA256SUMS` made in the same run cannot. The Apple Silicon package is built on
-Linux, where the SDK signs it (ad hoc) as it does on a Mac. `tools/check-mac-signature.sh` checks that signature, and
-the program is not started on a Mac before it ships.
+tells you what a `SHA256SUMS` made in the same run cannot. The Apple Silicon package is signed (ad hoc) by the SDK
+on Linux. `tools/check-mac-signature.sh` checks that signature, and the program is not started on a Mac before it ships.
 
 The SDK the release is built with is exactly the one `global.json` names. Every workflow reads it from there, no newer
 patch is taken, and Dependabot proposes the next one. Raising it is a reviewed change, because the runtime packs inside
-the exe come with it, and the SDK image of the Linux build changes with it. Those packs (the .NET runtime and apphost for each platform) are not in any lock file, so
+the exe come with it, and the SDK image the archives are built in changes with it. Those packs (the .NET runtime and apphost for each platform) are not in any lock file, so
 `tools/runtime-packs.sh` holds them to the hashes in `tools/runtime-packs.sha512`. The SDK carries its own copy of the
 apphost pack for the system it runs on, and a publish for that system takes the host stub from it, so the check also
 downloads that pack and requires the SDK's `singlefilehost` and `apphost` to equal the pinned package's (it needs

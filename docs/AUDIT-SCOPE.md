@@ -26,7 +26,7 @@ Sizes are rough line counts of source, tests not included.
 | Offline signing: the files between the two computers, the review of a payment before it is signed | `OfflineSigning.cs` and `OfflineFile.cs` in `src/Xrypt.Engine/Rpc` | in the above | Offline signing |
 | Tor and proxy routing, bridges | `src/Xrypt.Engine/Tor`, `src/Xrypt.Engine/Rpc` | 1,000 | Network and Tor |
 | Downloads: the OpenPGP verifier written for Xrypt, the monero-wallet-rpc and Tor installers, unpacking | `src/Xrypt.Engine/Provisioning` | 4,700 | Downloads and releases, The programs a seed is handed to |
-| Program installers and packages | `installer/`, `publish-linux.sh`, `publish-windows.ps1` | 230 and scripts | Files on disk |
+| Program installers and packages | `installer/`, `tools/`, `publish-linux.sh`, `publish-windows.ps1` | 230 and scripts | Files on disk |
 | Browser link: native messaging host, local channel, parent check, requests and consent, the extension | `src/Xrypt.Engine/Browser`, `src/Xrypt.App/Browser`, `extension/src` | 3,400 and 1,100 | Browser link |
 | Files: permissions, replacing and overwriting, synced-folder detection | `src/Xrypt.Engine/Files` | 2,500 | Files on disk |
 | Addresses, amounts, payment links and review text; the address checksum (Base58 and Keccak-256 are implemented here) | `src/Xrypt.Engine/Money` | 2,000 | Swapped and lookalike addresses |
@@ -93,9 +93,9 @@ dotnet run -c Release --project tools/ScreenChecks -- ui-snapshots   # every scr
 
 The integration tests (real `monero-wallet-rpc` on a private regtest chain) and the end-to-end tests are set up as
 [STAGENET-TESTING.md](../STAGENET-TESTING.md) describes. Never run a test build against a data folder that holds a real
-vault. `publish-linux.sh` and `publish-windows.ps1` make the packages. The released Linux archive can be rebuilt and
-compared with `tools/verify-reproducible.sh`; what that comparison has and has not shown is in
-[RELEASE.md](../RELEASE.md#reproducible-linux-archive).
+vault. `tools/repro-build.sh` makes the released archives and `tools/build-installers.ps1` the Windows installers. Both can be
+run again and compared with a release; what that comparison has and has not shown is in
+[RELEASE.md](../RELEASE.md#reproducible-archives-and-installers).
 
 ## Suggested order
 
