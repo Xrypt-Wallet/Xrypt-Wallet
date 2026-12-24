@@ -3,6 +3,27 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.1.0
+
+Still a beta and unaudited. The Windows and macOS downloads can now be built again from their tag and compared byte for byte
+with the published files, as the Linux archive could since 1.0.10.
+
+Vaults and settings are unchanged, and 1.0.10 opens them.
+
+### Added
+- `tools/verify-reproducible.sh` rebuilds a published Linux archive, macOS archive or Windows zip from its tag and names any
+  file that differs. It needs Linux, git and Docker.
+- `tools/build-installers.ps1` builds the setup program and the .msi from the Windows zip, so they can be built again and
+  compared as well. It needs Windows and the versions of Inno Setup and WiX that the release notes name.
+- CI builds every archive and both installers twice and compares them, and no release is drafted unless they match.
+- When the vault file is missing and you choose *Set up a new vault instead*, the next screen has a Back button to the lock
+  screen, where the copy of your vault can still be restored.
+
+### Changed
+- All three programs are compiled on Linux, in the same .NET SDK image. Before, the Windows program was compiled on Windows
+  and the macOS one on a Mac. The macOS package is still a native Apple Silicon build with an ad hoc signature, and the build
+  checks that signature. It was not started on a Mac before this release.
+
 ## 1.0.10
 
 Still a beta and unaudited. This release adds offline signing, shortens the scan of old wallets, erases the memory a

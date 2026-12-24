@@ -325,7 +325,7 @@
           "QRCoder": "[1.8.0, )",
           "System.Drawing.Common": "[6.0.0, )",
           "Tmds.DBus.Protocol": "[0.94.1, )",
-          "Xrypt.Engine": "[1.0.10, )"
+          "Xrypt.Engine": "[1.1.0, )"
         }
       },
       "xrypt.engine": {
@@ -337,7 +337,7 @@
       "xrypt.peerstub": {
         "type": "Project",
         "dependencies": {
-          "Xrypt": "[1.0.10, )"
+          "Xrypt": "[1.1.0, )"
         }
       }
     }
