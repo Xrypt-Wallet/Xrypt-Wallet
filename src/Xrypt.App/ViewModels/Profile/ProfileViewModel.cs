@@ -1012,6 +1012,18 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         }
     }
 
+    /// <summary>Gets the number of wallets whose files wait for the lock to store them (for the checks).</summary>
+    internal int TakenCountForCheck
+    {
+        get
+        {
+            lock (_taken)
+            {
+                return _taken.Count;
+            }
+        }
+    }
+
     /// <summary>Takes the files of a wallet as its backend stopped at the lock; they go into the sync
     /// cache once every backend has stopped. Takes ownership of <paramref name="files"/>.</summary>
     internal void Take(WalletCredentials wallet, WalletFiles files)

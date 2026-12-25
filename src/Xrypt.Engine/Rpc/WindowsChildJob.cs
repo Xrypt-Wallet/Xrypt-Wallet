@@ -35,13 +35,13 @@ internal static class WindowsChildJob
 
                 if (_job != IntPtr.Zero && !AssignProcessToJobObject(_job, child.Handle))
                 {
-                    Log.Warn($"wallet-rpc was not added to the kill-on-close job (error {Marshal.GetLastWin32Error()}).");
+                    Log.WarnOnce("child-job-assign", $"wallet-rpc was not added to the kill-on-close job (error {Marshal.GetLastWin32Error()}).");
                 }
             }
         }
         catch (Exception ex)
         {
-            Log.Warn("Adding wallet-rpc to the kill-on-close job threw " + ex.GetType().Name);
+            Log.WarnOnce("child-job-add", "Adding wallet-rpc to the kill-on-close job threw " + ex.GetType().Name);
         }
     }
 
@@ -50,7 +50,7 @@ internal static class WindowsChildJob
         IntPtr job = CreateJobObject(IntPtr.Zero, null);
         if (job == IntPtr.Zero)
         {
-            Log.Warn($"CreateJobObject failed (error {Marshal.GetLastWin32Error()}).");
+            Log.WarnOnce("child-job-create", $"CreateJobObject failed (error {Marshal.GetLastWin32Error()}).");
             return IntPtr.Zero;
         }
 
@@ -66,7 +66,7 @@ internal static class WindowsChildJob
             Marshal.StructureToPtr(info, native, fDeleteOld: false);
             if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, native, (uint)size))
             {
-                Log.Warn($"SetInformationJobObject failed (error {Marshal.GetLastWin32Error()}).");
+                Log.WarnOnce("child-job-limit", $"SetInformationJobObject failed (error {Marshal.GetLastWin32Error()}).");
                 CloseHandle(job);
                 return IntPtr.Zero;
             }

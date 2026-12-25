@@ -321,6 +321,24 @@ public sealed class NodeTofuProbeTests
         Assert.Equal(1, node.Requests);
     }
 
+    /// <summary>An .onion or .i2p node is never offered a pin and the backend does not check its certificate, so neither
+    /// does the program's own check: it must learn the height of such a node.</summary>
+    [Theory]
+    [InlineData("abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion")]
+    [InlineData("node.b32.i2p")]
+    public async Task AnOnionOrI2pNodeWithItsOwnCertificateIsReadAsTheBackendReadsIt(string host)
+    {
+        using X509Certificate2 cert = TestCertificates.Make("node.test");
+        await using var node = new TlsTestNode(cert);
+        await using var proxy = new Socks4aStandIn();
+        string address = $"https://{host}:{new Uri(node.Url).Port}";
+
+        DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(address, proxy.Address, NodeTrust.For(address, storedPin: null, skipped: false));
+
+        Assert.Equal(4242UL, probe.Height);
+        Assert.Equal(host, Assert.Single(proxy.Hosts));
+    }
+
     [Fact]
     public async Task PinnedAcceptsOnlyItsCertificate()
     {

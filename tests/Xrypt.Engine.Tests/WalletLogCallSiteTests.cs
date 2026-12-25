@@ -33,6 +33,16 @@ public class WalletLogCallSiteTests
     }
 
     [Fact]
+    public void WindowsChildJobWarnsOncePerRun()
+    {
+        // It runs for every backend, and a warning for each would count the wallets of the open profile in a log both
+        // profiles share. The class works on Windows only, so its source is checked.
+        string source = File.ReadAllText(Path.Combine(Root(), "src", "Xrypt.Engine", "Rpc", "WindowsChildJob.cs"));
+        Assert.Contains("Log.WarnOnce(", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("Log.Warn(", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void NoSourceFileLogsAnExceptionMessage()
     {
         // Tor and installer messages repeat what a download or another program printed, and both profiles share the log.

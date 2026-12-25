@@ -34,6 +34,7 @@ public sealed class SentPaymentPayloadTests : IDisposable
         TxKey = KeyA,
         Destinations = { new SentDestination { Address = AddressA, Amount = 1_250_000_000_000 }, new SentDestination { Address = AddressB, Amount = 7 } },
         NeedsCheck = needsCheck,
+        Account = 3,
     };
 
     private static JsonElement WalletJson(WalletProfile profile)
@@ -54,6 +55,7 @@ public sealed class SentPaymentPayloadTests : IDisposable
         SentPayment kept = Assert.Single(back.Wallets[0].Payments, p => p.Key == TxA).Value;
         Assert.Equal(KeyA, kept.TxKey);
         Assert.True(kept.NeedsCheck);
+        Assert.Equal(3u, kept.Account);
         Assert.Equal(new[] { AddressA, AddressB }, kept.Destinations.Select(d => d.Address));
         Assert.Equal(new ulong[] { 1_250_000_000_000, 7 }, kept.Destinations.Select(d => d.Amount));
     }
@@ -71,8 +73,23 @@ public sealed class SentPaymentPayloadTests : IDisposable
         Assert.Contains("\"payments\":{}", Encoding.UTF8.GetString(SlotContent.Serialize(WalletProfile.OfOne(decoy))), StringComparison.Ordinal);
         Assert.Equal(withPayments.EnumerateObject().Select(p => p.Name), without.EnumerateObject().Select(p => p.Name));
         JsonElement record = withPayments.GetProperty("payments").GetProperty(TxA);
-        Assert.Equal(new[] { "txKey", "destinations", "needsCheck" }, record.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(new[] { "txKey", "destinations", "needsCheck", "account" }, record.EnumerateObject().Select(p => p.Name));
         Assert.Equal(new[] { "address", "amount" }, record.GetProperty("destinations")[0].EnumerateObject().Select(p => p.Name));
+    }
+
+    /// <summary>A record written by 1.1.0 names no account, and one without a known account has the same shape as any other.
+    /// 1.1.0 skips the field when it reads a record of this version.</summary>
+    [Fact]
+    public void RecordWithoutAnAccountStaysUnknown()
+    {
+        byte[] old = Encoding.UTF8.GetBytes("{\"v\":1,\"wipeOther\":false,\"active\":\"x\",\"wallets\":[{\"id\":\"x\",\"name\":\"W\",\"type\":0,\"network\":1,\"mnemonic\":\"m\",\"payments\":{\"" + TxA
+            + "\":{\"txKey\":\"" + KeyA + "\",\"destinations\":[],\"needsCheck\":true}}}],\"contacts\":[]}");
+
+        WalletProfile profile = SlotContent.Deserialize(old, out _);
+
+        Assert.True(profile.Wallets[0].Payments[TxA].NeedsCheck);
+        Assert.Null(profile.Wallets[0].Payments[TxA].Account);
+        Assert.False(WalletJson(profile).GetProperty("payments").GetProperty(TxA).TryGetProperty("account", out _)); // it does not grow
     }
 
     [Fact]

@@ -399,7 +399,7 @@ public sealed class OfflineSigning
         SubmitTransferResult result;
         try
         {
-            result = await _wallet.TrustedRpc.SubmitTransferAsync(payment.SignedSet, ct).ConfigureAwait(false);
+            result = await _wallet.WhileOpenAsync(() => _wallet.TrustedRpc.SubmitTransferAsync(payment.SignedSet, ct), ct).ConfigureAwait(false);
         }
         catch (MoneroRpcClient.MoneroRpcException ex) when (ex.Code is BadHex or BadSignedSet)
         {

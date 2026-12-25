@@ -242,7 +242,14 @@ public sealed partial class WalletViewModel
     {
         if (!_wallet.IsOpen)
         {
-            return null;
+            if (!_disposed)
+            {
+                return null;
+            }
+
+            WalletFiles? held = _resume; // a restart that the lock interrupted took them already
+            _resume = null;
+            return held;
         }
 
         IsReady = false;

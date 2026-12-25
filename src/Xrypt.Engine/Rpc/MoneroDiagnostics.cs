@@ -124,10 +124,8 @@ public static class MoneroDiagnostics
 
     /// <summary>Returns whether <paramref name="ex"/>, from <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/>,
     /// means a node checked without a pin answered over TLS with a certificate this check does not accept (self-signed,
-    /// or not for that name). That happens to a node not pinned yet, which only the typed-node Test asks this way, and to
-    /// an https:// node on an .onion name, which the backend reaches without checking its certificate (see
-    /// <see cref="MoneroProcessManager.DaemonSslMode"/>), so such a node may sync well, and its silence is not to be read
-    /// from this. A pinned node that shows another certificate is refused by the backend too, so that case
+    /// or not for that name). That happens to a node not pinned yet, which only the typed-node Test asks this way. A
+    /// wallet that meets it anyway takes it for no sign that the node is silent. A pinned node that shows another certificate is refused by the backend too, so that case
     /// (<see cref="NodeCertificateChangedException"/>) never counts here.</summary>
     public static bool IsUnverifiedTls(Exception ex)
     {
@@ -164,10 +162,11 @@ public static class MoneroDiagnostics
 
     /// <summary>Works like <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/> under
     /// <paramref name="trust"/>, the way the wallet backend treats the node. <see cref="NodeTrustKind.Pinned"/> accepts
-    /// only the pinned leaf. <see cref="NodeTrustKind.NotChecked"/> accepts any certificate of a node that can be pinned,
-    /// as the backend does with <c>--daemon-ssl-allow-any-cert</c>, so a node the backend reaches unchecked is not taken
-    /// for a silent one. <see cref="NodeTrustKind.ReadFirst"/>, a node not decided yet, and a not-checked .onion node use
-    /// the system's certificate authorities and the node's name, as an unpinned node did in 1.0.6.</summary>
+    /// only the pinned leaf. <see cref="NodeTrustKind.NotChecked"/> accepts any certificate, as the backend does with
+    /// <c>--daemon-ssl-allow-any-cert</c>, so a node the backend reaches unchecked is not taken for a silent one and its
+    /// height is known. An .onion or .i2p node is one of them: its name authenticates it. <see
+    /// cref="NodeTrustKind.ReadFirst"/>, a node not decided yet, uses the system's certificate authorities and the node's
+    /// name, as an unpinned node did in 1.0.6.</summary>
     public static async Task<DaemonProbe> ProbeDaemonInfoAsync(string daemonAddress, string? proxyAddress, NodeTrust trust, CancellationToken ct = default)
     {
         if (!DaemonAddress.TryParse(daemonAddress, out Uri baseUri))
@@ -176,7 +175,7 @@ public static class MoneroDiagnostics
         }
 
         PinCheck? check = trust.Kind == NodeTrustKind.Pinned ? PinCheckFor(daemonAddress, trust.Pin ?? string.Empty) : null;
-        using HttpClient http = trust.Kind == NodeTrustKind.NotChecked && NodePin.CanPin(daemonAddress)
+        using HttpClient http = trust.Kind == NodeTrustKind.NotChecked
             ? DaemonClient(proxyAddress, timeout: null, accept: AcceptAnyCheck.Accept)
             : DaemonClient(proxyAddress, timeout: null, check);
         Uri probeUri = DaemonEndpoint(baseUri, "get_info");

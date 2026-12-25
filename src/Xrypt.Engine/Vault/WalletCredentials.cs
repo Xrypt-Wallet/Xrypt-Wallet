@@ -376,6 +376,10 @@ public sealed class SentPayment
     /// the network and the user has not yet confirmed checking it. It is shown again after a lock until they do.</summary>
     public bool NeedsCheck { get; set; }
 
+    /// <summary>Gets or sets the account it was paid from, whose History lists it, or null when the record does not say
+    /// (a payment signed offline, or one recorded by Xrypt 1.1.0 or earlier).</summary>
+    public uint? Account { get; set; }
+
     internal static bool IsTxId(string? s) => s is { Length: 64 } && s.All(Uri.IsHexDigit);
 
     internal static bool IsTxKey(string? s) => s is { Length: > 0 and <= MaxTxKeyLength } && s.All(Uri.IsHexDigit);

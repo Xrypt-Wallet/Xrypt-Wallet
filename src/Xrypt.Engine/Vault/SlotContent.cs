@@ -123,6 +123,7 @@ internal static class SlotContent
                     TxKey = p.Value.TxKey,
                     Destinations = p.Value.Destinations.Select(d => new DestinationDto { Address = d.Address, Amount = d.Amount }).ToList(),
                     NeedsCheck = p.Value.NeedsCheck,
+                    Account = p.Value.Account,
                 }, StringComparer.Ordinal),
             }).ToList(),
             Contacts = profile.Contacts.Select(c => new ContactDto { Id = c.Id, Name = c.Name, Address = c.Address, Note = c.Note }).ToList(),
@@ -280,6 +281,7 @@ internal static class SlotContent
                 Destinations = SentPayment.CleanDestinations(
                     (p.Destinations ?? []).Select(d => d is null ? null : new SentDestination { Address = d.Address ?? string.Empty, Amount = d.Amount })),
                 NeedsCheck = p.NeedsCheck,
+                Account = p.Account,
             });
         }
 
@@ -353,6 +355,9 @@ internal static class SlotContent
         [JsonPropertyName("txKey")] public string? TxKey { get; set; }
         [JsonPropertyName("destinations")] public List<DestinationDto>? Destinations { get; set; }
         [JsonPropertyName("needsCheck")] public bool NeedsCheck { get; set; }
+
+        // Left out when unknown, so the records of an earlier version do not grow and a nearly full vault still saves.
+        [JsonPropertyName("account"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? Account { get; set; }
     }
 
     private sealed class DestinationDto

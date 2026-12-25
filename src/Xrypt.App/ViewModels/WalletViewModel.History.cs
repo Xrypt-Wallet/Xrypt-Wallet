@@ -47,7 +47,7 @@ public sealed partial class WalletViewModel
     internal void SetHistory(IReadOnlyList<TransferEntry> entries)
     {
         IReadOnlyList<TransferEntry> before = _entries;
-        _entries = WithKeptDestinations(entries);
+        _entries = WithKeptDestinations(WithOwnPayments(entries));
         try
         {
             RebuildHistoryRows();
@@ -58,6 +58,51 @@ public sealed partial class WalletViewModel
             _entries = before;
             throw;
         }
+    }
+
+    /// <summary>
+    /// Shows a payment the vault records as sent for what it is. Until the scan has found the coins it spent, wallet-rpc
+    /// knows it only by its change and reports that as an arrival. Such a row becomes the payment, waiting for its block,
+    /// with the amount and the recipients recorded for it. A payment that really arrives, in another account of this
+    /// wallet, stays one.
+    /// </summary>
+    private IReadOnlyList<TransferEntry> WithOwnPayments(IReadOnlyList<TransferEntry> entries)
+    {
+        SentPayment? OwnPayment(TransferEntry e) =>
+            e.Type == "pool" && _secrets.Payments.TryGetValue(e.TxId.ToLowerInvariant(), out SentPayment? p) && p.Destinations.Count > 0
+            && (p.Account is { } from ? from == e.SubaddrIndex.Major : p.Destinations.All(d => d.Amount != e.Amount))
+                ? p : null;
+
+        if (!entries.Any(e => OwnPayment(e) is not null))
+        {
+            return entries;
+        }
+
+        var listed = entries.Where(e => e.Type is not ("in" or "pool" or "block")).Select(e => e.TxId).ToHashSet(StringComparer.Ordinal);
+        var shown = new List<TransferEntry>(entries.Count);
+        foreach (TransferEntry e in entries)
+        {
+            if (OwnPayment(e) is not { } paid)
+            {
+                shown.Add(e);
+            }
+            else if (listed.Add(e.TxId)) // otherwise it already has its row
+            {
+                shown.Add(new TransferEntry
+                {
+                    TxId = e.TxId,
+                    Type = "pending",
+                    Amount = paid.Destinations.Aggregate(0UL, (sum, d) => unchecked(sum + d.Amount)),
+                    Fee = e.Fee,
+                    Timestamp = e.Timestamp,
+                    SubaddrIndex = new SubaddressIndex { Major = e.SubaddrIndex.Major },
+                    DoubleSpendSeen = e.DoubleSpendSeen,
+                    Locked = e.Locked,
+                });
+            }
+        }
+
+        return shown;
     }
 
     /// <summary>Gets the recipient of each sent payment from the vault record where wallet-rpc no longer has
@@ -158,7 +203,8 @@ public sealed partial class WalletViewModel
             labels.AddRange(dests.Select(d => Who(d.Address)).Distinct());
         }
 
-        string balance = HideBalances ? Masked : XmrAmount.Format(balanceAfter);
+        // A payment can be listed before the scan has found the coins it spent, and no balance is below zero.
+        string balance = HideBalances ? Masked : XmrAmount.Format(Math.Max(0m, balanceAfter));
         return new HistoryRow(t, Height, HideBalances, note, receivedAt, destinations, labels, balance);
     }
 

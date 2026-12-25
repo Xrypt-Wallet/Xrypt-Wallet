@@ -310,7 +310,7 @@ public sealed partial class WalletViewModel
                 return;
             }
 
-            if (await KeepTrustAsync(isCurrent ? _secrets.DaemonAddress : backup!, pin: null, skip: true) is { } error)
+            if (await KeepTrustAsync(isCurrent ? _secrets.DaemonAddress : backup!, pin: null, skip: true, restart) is { } error)
             {
                 Notice(error, error: true);
                 return;
@@ -413,7 +413,7 @@ public sealed partial class WalletViewModel
                 return;
             }
 
-            if (await KeepTrustAsync(isCurrent ? _secrets.DaemonAddress : backup!, pin, skip: false) is { } error)
+            if (await KeepTrustAsync(isCurrent ? _secrets.DaemonAddress : backup!, pin, skip: false, restart) is { } error)
             {
                 Notice(error, error: true);
                 return;
@@ -466,9 +466,10 @@ public sealed partial class WalletViewModel
     }
 
     /// <summary>Keeps a pin or a skip for <paramref name="node"/>, this wallet's node or one of its backups, in the vault.
-    /// A pin or a skip that would leave the vault too little room is refused, as a backup is. Returns null once saved, and
-    /// otherwise the message to show; then nothing has changed.</summary>
-    private async Task<string?> KeepTrustAsync(string node, string? pin, bool skip)
+    /// A pin or a skip that would leave the vault too little room is refused, as a backup is, and one that needs a
+    /// <paramref name="restart"/> is taken back when a payment was opened for review during the save. Returns null once
+    /// saved, and otherwise the message to show; then nothing has changed.</summary>
+    private async Task<string?> KeepTrustAsync(string node, string? pin, bool skip, bool restart = false)
     {
         var pinsBefore = new Dictionary<string, string>(_secrets.NodePins, StringComparer.Ordinal);
         List<string> uncheckedBefore = [.. _secrets.UncheckedNodes];
@@ -501,9 +502,20 @@ public sealed partial class WalletViewModel
             return error;
         }
 
+        if (restart && PaymentInFlight)
+        {
+            Undo();
+            await SaveProfileAsync(); // if this fails too, the saved choice is still one the user made
+            return PaymentOpenedMeanwhile;
+        }
+
         RaiseNodeProtection(); // a pin or a skip kept from the offer changes the words of the pill at once
         return null;
     }
+
+    /// <summary>Said when a payment was opened for review while a choice that restarts the wallet was being saved.</summary>
+    internal const string PaymentOpenedMeanwhile =
+        "Not changed: a payment is being confirmed or sent, and this restarts the wallet. Let the payment finish, then try again.";
 
     /// <summary>Records that the pinned node at <paramref name="address"/> showed the certificate with pin <paramref
     /// name="fingerprint"/> instead of its pinned one.</summary>

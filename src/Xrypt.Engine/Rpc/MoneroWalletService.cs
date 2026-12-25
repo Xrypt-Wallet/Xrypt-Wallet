@@ -1,4 +1,5 @@
 using Xrypt.Engine.Logging;
+using Xrypt.Engine.Memory;
 using Xrypt.Engine.Money;
 using Xrypt.Engine.Vault;
 
@@ -325,8 +326,164 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
 
         // Publishing happens only after a complete start, so a failed open leaves the service closed, and only when no
-        // close intervened.
-        await PublishOrStopAsync(generation, backend, rpc, _options.Offline ? string.Empty : secrets.DaemonAddress, isResumed).ConfigureAwait(false);
+        // close intervened. The caller disposes the typed keys after this, so the file password is copied for the one
+        // reopen that follows the scan (ReadPoolAgainAsync), and nothing else of them.
+        PoolRead? poolRead = _options.Offline ? null
+            : new PoolRead(typed is null ? secrets.EphemeralWalletPassword : null, typed is null ? null : new CharSecret(typed.FilePassword.Span));
+        try
+        {
+            await PublishOrStopAsync(generation, backend, rpc, _options.Offline ? string.Empty : secrets.DaemonAddress, isResumed).ConfigureAwait(false);
+        }
+        catch
+        {
+            poolRead?.Dispose();
+            throw;
+        }
+
+        lock (_lifecycle)
+        {
+            if (generation == _generation)
+            {
+                _poolRead = poolRead;
+                return;
+            }
+        }
+
+        poolRead?.Dispose(); // closed in the meantime
+    }
+
+    // Reading the transactions that wait in the node once more.
+
+    /// <summary>What is left of reading the node's waiting transactions again for the open wallet: the password for the
+    /// reopen, held until that reopen or the close, and whether the reopen is done and only the refresh is missing.</summary>
+    private sealed class PoolRead(string? password, CharSecret? typed) : IDisposable
+    {
+        public bool IsReopened { get; set; }
+
+        public Task OpenAsync(MoneroRpcClient rpc) => typed is null
+            ? rpc.OpenWalletAsync(MoneroProcessManager.WalletFileName, password!)
+            : rpc.OpenWalletAsync(MoneroProcessManager.WalletFileName, typed);
+
+        public void Dispose() => typed?.Dispose();
+    }
+
+    private PoolRead? _poolRead;
+
+    /// <summary>The node a live switch moved the open wallet to, or null while it uses the one it was started with.</summary>
+    private (string Address, NodeTrust Trust)? _switchedTo;
+
+    /// <summary>Held while the wallet is closed and opened again in its backend, so no payment is built or broadcast and
+    /// no files are taken in between.</summary>
+    private readonly SemaphoreSlim _reopenGate = new(1, 1);
+
+    /// <summary>
+    /// Gets whether the transactions that wait in the node still have to be read once more. wallet-rpc looks at each of
+    /// them once, during the first step of its scan. A payment of this wallet that waits for a block and spends coins the
+    /// scan finds only later is taken for a stranger's then and never looked at again: History misses it or shows its
+    /// change as an arrival, and the coins it spends count as unspent, until a block holds it. Whoever trusts that pays
+    /// twice.
+    /// </summary>
+    public bool PoolReadDue => _poolRead is not null;
+
+    /// <summary>Gives up the second read, and the password held for it, for a wallet that needs none.</summary>
+    public void SkipPoolRead()
+    {
+        lock (_lifecycle)
+        {
+            _poolRead?.Dispose();
+            _poolRead = null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the transactions that wait in the node once more, now that the scan has found the coins they can spend. The
+    /// wallet is stored, closed and opened again in its own backend, because wallet-rpc forgets which of them it has seen
+    /// only then, and a refresh follows. When the refresh fails or runs out of time, the next call repeats only the
+    /// refresh, and <see cref="PoolReadDue"/> stays set until one succeeds.
+    /// </summary>
+    /// <exception cref="WalletReopenException">The wallet did not open again, so its backend holds none.</exception>
+    public async Task ReadPoolAgainAsync(CancellationToken ct = default)
+    {
+        if (_poolRead is not { } read)
+        {
+            return;
+        }
+
+        if (!read.IsReopened)
+        {
+            await _freezeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await _reopenGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await ReopenForPoolAsync(read, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _reopenGate.Release();
+                }
+            }
+            finally
+            {
+                _freezeGate.Release();
+            }
+        }
+
+        await TrustedRpc.RefreshAsync(ct).ConfigureAwait(false);
+        lock (_lifecycle)
+        {
+            _poolRead = ReferenceEquals(_poolRead, read) ? null : _poolRead;
+        }
+    }
+
+    /// <summary>Closes and opens the wallet. Up to the store, <paramref name="ct"/> cancels it, so a lock does not wait for
+    /// a stalled node; from the close on it runs to the end, since a lock that follows takes the files of an open wallet.
+    /// The timed refresh rests meanwhile: open_wallet returns to the node of the command line, and nothing
+    /// may reach that one after a live switch to another.</summary>
+    private async Task ReopenForPoolAsync(PoolRead read, CancellationToken ct)
+    {
+        await TrustedRpc.AutoRefreshAsync(false, ct).ConfigureAwait(false);
+        bool isClosed = false;
+        try
+        {
+            await TrustedRpc.StoreAsync(ct).ConfigureAwait(false);
+            isClosed = true;
+            await TrustedRpc.CloseWalletAsync(CancellationToken.None).ConfigureAwait(false);
+            await read.OpenAsync(TrustedRpc).ConfigureAwait(false);
+            if (_switchedTo is { } node)
+            {
+                await TrustedRpc.SetDaemonAsync(node.Address, MoneroDiagnostics.IsOwnLocalNode(node.Address), node.Trust, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            read.IsReopened = true;
+            read.Dispose();
+        }
+        catch (Exception ex) when (isClosed)
+        {
+            throw new WalletReopenException(ex);
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested && (!isClosed || read.IsReopened))
+            {
+                await ResumeRefreshAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Runs <paramref name="call"/> while the wallet is not being opened again (<see cref="ReadPoolAgainAsync"/>).</summary>
+    internal async Task<T> WhileOpenAsync<T>(Func<Task<T>> call, CancellationToken ct)
+    {
+        await _reopenGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        finally
+        {
+            _reopenGate.Release();
+        }
     }
 
     /// <summary>Performs the close that starts every open and returns the generation the open publishes under.</summary>
@@ -444,11 +601,13 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
     }
 
-    /// <summary>Attaches an existing RPC client for unit tests, without starting monero-wallet-rpc.</summary>
-    internal void AttachRpcForTesting(MoneroRpcClient rpc)
+    /// <summary>Attaches an existing RPC client for unit tests, without starting monero-wallet-rpc. With
+    /// <paramref name="reopenPassword"/> the waiting transactions are still to be read again.</summary>
+    internal void AttachRpcForTesting(MoneroRpcClient rpc, CharSecret? reopenPassword = null)
     {
         ArgumentNullException.ThrowIfNull(rpc);
         _rpc = rpc;
+        _poolRead = reopenPassword is null ? null : new PoolRead(null, reopenPassword);
     }
 
     public async Task<(decimal balance, decimal unlocked)> GetBalanceAsync(CancellationToken ct = default) =>
@@ -651,8 +810,13 @@ public sealed class MoneroWalletService : IAsyncDisposable
         }
 
         string address = daemonAddress.Trim();
-        await TrustedRpc.SetDaemonAsync(address, MoneroDiagnostics.IsOwnLocalNode(address), trust, ct).ConfigureAwait(false);
-        _daemon = address;
+        await WhileOpenAsync(async () =>
+        {
+            await TrustedRpc.SetDaemonAsync(address, MoneroDiagnostics.IsOwnLocalNode(address), trust, ct).ConfigureAwait(false);
+            _daemon = address;
+            _switchedTo = (address, trust);
+            return true;
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>Returns the private keys and seed of the open wallet for a backup the user asked to view. The seed is
@@ -730,7 +894,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             atomic.Add((destination, amount));
         }
 
-        return await TrustedRpc.PrepareTransferAsync(atomic, account, level, ct).ConfigureAwait(false);
+        return await WhileOpenAsync(() => TrustedRpc.PrepareTransferAsync(atomic, account, level, ct), ct).ConfigureAwait(false);
     }
 
     /// <summary>The recipient limit. A Monero transaction has at most 16 outputs, and one of them is change.</summary>
@@ -744,7 +908,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             throw new ArgumentException("The transaction metadata is empty.", nameof(txMetadata));
         }
 
-        RelayTxResult result = await TrustedRpc.RelayTxAsync(txMetadata.Trim(), ct).ConfigureAwait(false);
+        RelayTxResult result = await WhileOpenAsync(() => TrustedRpc.RelayTxAsync(txMetadata.Trim(), ct), ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.TxHash))
         {
             // Not a success: the reply does not say the transaction was broadcast, so the caller says to check History.
@@ -775,7 +939,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             priority = 3;
         }
 
-        SweepAllResult result = await TrustedRpc.PrepareSweepAllAsync(address.Trim(), account, priority, ct).ConfigureAwait(false);
+        SweepAllResult result = await WhileOpenAsync(() => TrustedRpc.PrepareSweepAllAsync(address.Trim(), account, priority, ct), ct).ConfigureAwait(false);
         if (result.TxMetadataList.Count == 0
             || result.TxMetadataList.Count != result.AmountList.Count
             || result.TxMetadataList.Count != result.FeeList.Count
@@ -851,6 +1015,10 @@ public sealed class MoneroWalletService : IAsyncDisposable
         GetTransfersResult result = await TrustedRpc.GetTransfersAsync(account, ct).ConfigureAwait(false);
         return MergeTransfers(result);
     }
+
+    /// <summary>Returns the history of every account, newest first.</summary>
+    public async Task<IReadOnlyList<TransferEntry>> GetWholeHistoryAsync(CancellationToken ct = default) =>
+        MergeTransfers(await TrustedRpc.GetAllTransfersAsync(ct).ConfigureAwait(false));
 
     /// <summary>Combines every kind of transfer into one list, newest first. A failed send appears once, as failed, even
     /// when wallet-rpc also lists it as pending or sent.</summary>
@@ -1412,14 +1580,14 @@ public sealed class MoneroWalletService : IAsyncDisposable
             progress = _take;
         }
 
-        WalletFiles files = await TakeClosedFilesAsync(
+        WalletFiles files = await WhileOpenAsync(() => TakeClosedFilesAsync(
             c => TrustedRpc.StoreAsync(c),
             async c => (await TrustedRpc.GetAddressAsync(0, c).ConfigureAwait(false)).Address,
             c => TrustedRpc.CloseWalletAsync(c),
             Path.Combine(session, "wallet"),
             ReadPinnedAsync,
             progress,
-            ct).ConfigureAwait(false);
+            ct), ct).ConfigureAwait(false);
         await CloseCoreAsync().ConfigureAwait(false);
         return files;
     }
@@ -1518,7 +1686,16 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
     /// <summary>Kills the backend process immediately without waiting, because the computer is about to sleep.
     /// <see cref="CloseAsync"/> still follows to shred the files. It may be called from any thread, with or without a backend.</summary>
-    public void KillBackendNow() => _proc?.KillNow();
+    public void KillBackendNow()
+    {
+        _proc?.KillNow();
+        lock (_lifecycle)
+        {
+            // The password held for the second read must not reach a hibernation file. PoolReadDue stays, so
+            // nothing is taken for read; the lock that follows drops it.
+            _poolRead?.Dispose();
+        }
+    }
 
     /// <summary>Kills every backend this program runs without waiting: those of open wallets, of wallets still opening, and
     /// the short-lived ones behind add-wallet, create and restore checks, since the computer is about to sleep and each
@@ -1543,6 +1720,9 @@ public sealed class MoneroWalletService : IAsyncDisposable
             _rpc = null;
             _proc = null;
             _take = null;
+            _poolRead?.Dispose();
+            _poolRead = null;
+            _switchedTo = null;
             _daemon = string.Empty;
             Resumed = false;
         }
@@ -1569,6 +1749,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
 
     public async ValueTask DisposeAsync() => await CloseAsync().ConfigureAwait(false);
 }
+
+/// <summary>Reports that monero-wallet-rpc closed the wallet to read the waiting transactions again and did not open it
+/// again, so no wallet is open in the backend.</summary>
+public sealed class WalletReopenException(Exception inner)
+    : Exception("The wallet did not open again in monero-wallet-rpc.", inner);
 
 /// <summary>Describes a wallet made by <see cref="MoneroWalletService.GenerateNewWalletAsync"/>: its 25 words, the height
 /// to scan from and its primary address (for the words without a seed offset).</summary>

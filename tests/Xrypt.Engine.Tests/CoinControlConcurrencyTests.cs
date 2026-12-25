@@ -142,7 +142,7 @@ public sealed class CoinControlConcurrencyTests
         Assert.Contains(KeyImageB, server.Calls.Single(c => c.Method == "thaw").ParamsJson, StringComparison.Ordinal);
     }
 
-    private sealed class ConcurrentFreezeRpcServer : IDisposable
+    internal sealed class ConcurrentFreezeRpcServer : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _cts = new();

@@ -480,7 +480,12 @@ public sealed partial class WalletViewModel
     /// backend resumes from the files of the old one (held in memory meanwhile) rather than from the restore height,
     /// unless <paramref name="goOn"/> is false, in which case it is restored and scans from the newly set restore
     /// height.</summary>
-    private async Task RestartBackendAsync(bool goOn = true)
+    private Task RestartBackendAsync(bool goOn = true) => _starting = StopAndStartAsync(goOn); // a start from the stop on, so no node switch comes in between
+
+    /// <summary>Runs the restart a change of route or certificate runs (for the checks).</summary>
+    internal Task RestartBackendForCheck() => RestartBackendAsync();
+
+    private async Task StopAndStartAsync(bool goOn)
     {
         await _refreshGate.WaitAsync(_cts.Token);
         try
@@ -495,7 +500,7 @@ public sealed partial class WalletViewModel
             try { _refreshGate.Release(); } catch (ObjectDisposedException) { }
         }
 
-        await (_starting = InitializeAsync());
+        await InitializeAsync();
     }
 
     // ------------------------------------------------------------------ backup: seed, keys and wallet info

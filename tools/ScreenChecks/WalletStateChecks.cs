@@ -25,6 +25,7 @@ internal static partial class Program
         CheckNetworkLabelFollowsANodeSwitch();
         CheckLookalikeCoversEveryRecipient();
         CheckRowsOfOneTransactionOpenApart();
+        CheckWaitingPayments();
     }
 
     /// <summary>Checks that one transaction paying two addresses of this wallet gives two History rows, that a rebuild keeps
@@ -284,7 +285,8 @@ internal static partial class Program
 
         WalletViewModel next = WalletViewModel.ForPreview(secrets); // stands for the next unlock
         bool shownAgain = next.SendNeedsCheck && next.SendResult.Contains(txid, StringComparison.Ordinal);
-        next.IsSynced = true; // History is complete, so one press records the check
+        next.IsSynced = true;
+        next.WholeHistoryForCheck = _ => Task.FromResult<IReadOnlyList<TransferEntry>>([new TransferEntry { TxId = txid, Type = "pending" }]); // History lists it, so one press records the check
         Run(next.DismissSendResultCommand.ExecuteAsync(null));
         bool cleared = next.SendResult.Length == 0 && !next.SendNeedsCheck && !secrets.Payments[txid].NeedsCheck;
         bool goneForGood = !WalletViewModel.ForPreview(secrets).SendNeedsCheck;

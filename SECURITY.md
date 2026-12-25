@@ -855,8 +855,20 @@ comes during that step waits for it, and the system can be answered before the k
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
 and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock, with the
-recipients and amounts the vault recorded for it. Until the wallet shows Synced, History may not list it yet, so
-*I checked it* then asks to be pressed a second time. Sleep
+recipients and amounts the vault recorded for it. *I checked it* asks to be pressed a second time unless History
+lists the payment as sent.
+
+wallet-rpc looks through a node's waiting transactions once, during its scan, and takes a payment for spent only if it
+knew the coins by then. After a scan from the restore height it can therefore still count the coins of a payment that
+waits for its block, and offer them again. So once such a scan is done, the program has wallet-rpc open the wallet
+again and read the waiting transactions with every coin known. The wallet shows Synced only after that, and Review and
+Send max wait for it once the scan has reached the last height the node reported, also while the node does not answer,
+and as long as no node has reported one. A wallet
+resumed from kept sync progress does this only when a recorded payment is not listed as sent, or a transaction waits.
+It asks the node for some of the last blocks a second time. A node that hides a waiting transaction can still make a
+payment look as if it never left, so look the txid up elsewhere before paying again.
+
+Sleep
 does not wait, and the backends are ended first. The sync progress that *Remember sync progress* would have kept is
 not saved for such a lock, and those wallets scan again from their restore height at the next unlock. A session
 lock (Win+L) keeps the computer running, so it takes the full lock, sync progress included.
@@ -1302,10 +1314,9 @@ secure wallet itself.
 The program's own checks follow the backend: a pinned node, and the wallet's node under the certificate read at its
 start, must show that certificate, and a node you chose not to check may show any. *Test* of a node typed in Manage
 that is not pinned yet checks its certificate against the system's certificate authorities and the host name, so it
-refuses a self-signed one. *Switch to this node* and *Add to backups* wait until such a node is pinned or chosen not to
-be checked; their first press reads its certificate. For the node a wallet already uses, an answer refused only by
-that system check (an `https://` `.onion` node, for example) is not taken as silence: the sync line shows no node
-height, and the wallet is not moved to a backup.
+refuses a self-signed one. An `.onion` or `.i2p` node is not checked that way: the backend accepts whatever certificate
+it shows, so these checks do too, and its name is what authenticates it. *Switch to this node* and *Add to backups*
+wait until such a node is pinned or chosen not to be checked; their first press reads its certificate.
 
 Every TLS connection the program makes itself (node checks, *Check certificate*, price rates, *Check for updates*, the downloads of
 monero-wallet-rpc and Tor) builds the certificate chain only from what the server sends and the certificates on this
@@ -1622,7 +1633,10 @@ passphrase typed at each open. It is meant for funds the vault password alone mu
 or a stolen seed, does not reach it without the passphrase.
 
 - **The passphrase is never stored.** It is typed into memory that can be zeroed, sent to wallet-rpc, and zeroed
-  after the first open. The vault, the sync cache, the settings and the log record nothing of the wallet, and the
+  after the first open. The password of the wallet's files is not the passphrase, and stays longer: in one pinned
+  buffer, until the scan is done and the waiting transactions were read again, or until the wallet closes. With a node
+  that never answers, that is as long as the wallet is open. For files you keep, that password opens them, so a capture
+  of the program's memory in that time together with those files gives the wallet. The vault, the sync cache, the settings and the log record nothing of the wallet, and the
   Browser link cannot reach it. A typo opens another, empty wallet, and money sent there is lost.
 - **Nothing is kept by default.** Every open scans again from the height you type. Labels, accounts, frozen coins
   and proofs last only for the session, and new addresses start again from the first subaddress.
