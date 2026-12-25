@@ -3,6 +3,53 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.1.1
+
+Still a beta and unaudited. This release fixes what a review of the whole program found after 1.1.0.
+
+The vault file format is unchanged, and 1.1.0 opens the vaults this release saves.
+
+### Added
+- Settings, Vault & backup can delete the vault copies that a restore kept. A restore now says what such a copy can show.
+
+### Changed
+- Review and Send max wait until the wallet has looked for payments that wait for a block.
+- *I checked it* asks for a second press unless History lists the payment as sent.
+- A secure wallet keeps the password of its files (never the passphrase or seed) in memory until that look is done.
+- The documents say how to allow Xrypt on macOS 15 and later, that `publish-windows.ps1` does not give the bytes of a
+  release, and what stays on a disk whose folders cannot be flushed.
+
+### Fixed
+- After a lock, a payment still waiting for its block could be missing from History and its coins counted as unspent, so it
+  could be paid twice. The wallet now looks for waiting payments again before it shows Synced.
+- After `settings.json` was lost or damaged, Tor no longer starts without bridges, also after a restart or after Settings are
+  saved, until you choose bridges or none.
+- On Linux, a middle click in a password field pastes the selected text and not the clipboard.
+- A duress wipe that could only be written as Xrypt closed no longer leaves its setting readable with the duress password.
+- On macOS, monero-wallet-rpc and tor installed by Xrypt start again after a restart. An install that had stopped working is
+  repaired without a new download.
+- A second launch no longer changes the vault files or file permissions of the running copy.
+- An `https://` `.onion` or `.i2p` node with its own certificate is now asked for its height, so the sync line shows progress
+  and the wallet reaches Synced.
+- The warning about a payment to check names the account to look in, and a failed Send max names the transactions that may
+  have left.
+- A payment link without an amount no longer keeps the amount of the link before it.
+- A payment opened while a certificate choice is being saved no longer loses its backend, and a node change during a restart
+  of the wallet is refused instead of saved and not used.
+- While your vault file is missing and a copy of it is still here, the connection can no longer be changed without the
+  password, and a payment link waits for the unlock.
+- Opening Settings on the startup screen now stops its node check.
+- Settings no longer open during the seconds a new vault is being written, which threw away changes.
+- A wallet that finishes adding while Settings are open is now shown when you close them.
+- An encrypted backup that needs more memory than is free shows a message instead of ending the program.
+- If the choice of monero-wallet-rpc cannot be saved, the startup screen says that, and no longer that the install failed.
+- Settings no longer calls a browser connected when Xrypt does not answer it.
+- The notice about unreadable settings names `settings.json.bad` only when that copy was made.
+- A long payment link with many accented or non-Latin characters now reaches Xrypt.
+- On macOS, the lock screen and the tooltips name Cmd shortcuts.
+- On Windows, a warning about ending backends with the program is logged once.
+- The product code of the .msi now also covers its icon.
+
 ## 1.1.0
 
 Still a beta and unaudited. The Windows and macOS downloads can now be built again from their tag and compared byte for byte

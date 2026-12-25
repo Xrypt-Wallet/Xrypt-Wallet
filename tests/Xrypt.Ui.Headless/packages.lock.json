@@ -246,7 +246,7 @@
           "QRCoder": "[1.8.0, )",
           "System.Drawing.Common": "[6.0.0, )",
           "Tmds.DBus.Protocol": "[0.94.1, )",
-          "Xrypt.Engine": "[1.1.0, )"
+          "Xrypt.Engine": "[1.1.1, )"
         }
       },
       "xrypt.engine": {
