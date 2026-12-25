@@ -84,6 +84,50 @@ public class C2PendingWipeTests : IDisposable
         Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
     }
 
+    /// <summary>The wipe written at the exit leaves the opener without its flag, in the vault and in the recovery copy, as a
+    /// wipe written at the unlock does: whoever has the duress password cannot read there that a wipe happened.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void AWipeWrittenAtTheExitUsesUpItsFlag(bool passwordChange, bool oldFormat)
+    {
+        if (oldFormat) // a vault last written by 1.0.8 or before
+        {
+            File.WriteAllBytes(VaultPath, MultiWalletVaultTests.FileFromLayout(out _, decoyWipes: true));
+        }
+        else
+        {
+            PendingDuressWork.CreateVault(VaultPath);
+        }
+
+        Assert.True(PendingDuressWork.HoldsWipeFlag(VaultPath));
+        Directory.CreateDirectory(Blocker);
+        VaultStore store = VaultStore.Load(VaultPath);
+        if (passwordChange)
+        {
+            using PinnedSecret duress = PendingDuressWork.Pw(PendingDuressWork.Duress);
+            using PinnedSecret next = PendingDuressWork.Pw("another-duress-789");
+            Assert.ThrowsAny<Exception>(() => store.ChangePassword(duress, next, new AttemptLimiter(VaultPath + ".attempts.json")));
+        }
+        else
+        {
+            Assert.True(PendingDuressWork.Opens(store, PendingDuressWork.Duress));
+        }
+
+        Directory.Delete(Blocker);
+        Assert.True(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+        VaultStore.FinishPendingDuressWork(VaultPath);
+
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+        Assert.False(PendingDuressWork.HoldsWipeFlag(VaultPath));
+        Assert.False(PendingDuressWork.HoldsWipeFlag(VaultStore.RecoveryPath(VaultPath)));
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+    }
+
     [Fact]
     public void AnotherVaultRestoredUnderTheNameIsLeftAlone()
     {
@@ -127,6 +171,23 @@ internal static class PendingDuressWork
         using PinnedSecret pw = Pw(password);
         using OpenVault? session = store.OpenSession(pw);
         return session is not null;
+    }
+
+    /// <summary>Returns whether the slot that the duress password opens in the vault file <paramref name="file"/> still says
+    /// that it wipes the other one.</summary>
+    public static bool HoldsWipeFlag(string file)
+    {
+        using PinnedSecret pw = Pw(Duress);
+        var hit = VaultImage.Deserialize(File.ReadAllBytes(file)).TryUnlock(pw) ?? throw new Xunit.Sdk.XunitException("the duress password opened nothing");
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(hit.plaintext.Span));
+            return json.RootElement.GetProperty("wipeOther").GetBoolean();
+        }
+        finally
+        {
+            hit.plaintext.Dispose();
+        }
     }
 
     private static WalletCredentials Wallet(string words, bool wipe = false) => new()

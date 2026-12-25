@@ -282,6 +282,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// recovery case is a lost vault file with only the exported backup at hand.</summary>
     public bool CanRestoreVault { get; }
 
+    /// <summary>Gets whether vault copies that a restore kept lie beside the vault and can be deleted here
+    /// (<see cref="VaultStore.KeptCopies"/>). Only Settings opened with a password of this vault offer it, so it goes
+    /// away with a restore: the copy stays at least until the restored vault has opened.</summary>
+    [ObservableProperty] private bool _hasKeptCopies;
+
     /// <summary>The open profile when Settings were opened from an unlocked wallet. Password changes
     /// then go through its session and only ever change its own password.</summary>
     private readonly ProfileViewModel? _profile;
@@ -378,6 +383,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
         };
         CanRestoreVault = profile is null;
+        RefreshKeptCopies(passwordOfThisVault: profile is not null || passwordChecked);
         RefreshBinaryHint();
 
         // A verified install becomes the configured path (the setup view model saved it), so it is
@@ -902,9 +908,56 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
     }
 
+    private void RefreshKeptCopies(bool passwordOfThisVault) =>
+        HasKeptCopies = passwordOfThisVault && VaultExists && VaultStore.KeptCopies(AppServices.Instance.VaultPath).Count > 0;
+
+    /// <summary>Overwrites and deletes the vault copies that restores kept, after asking. Not logged, for the same
+    /// deniability reason as the export.</summary>
+    [RelayCommand]
+    private async Task DeleteKeptCopiesAsync()
+    {
+        if (Busy || !HasKeptCopies || DestroyConfirm.IsOpen)
+        {
+            return;
+        }
+
+        BackupResult = string.Empty;
+        BackupOk = false;
+        string vaultPath = AppServices.Instance.VaultPath;
+        int count = VaultStore.KeptCopies(vaultPath).Count;
+        if (count == 0)
+        {
+            HasKeptCopies = false; // removed in the file manager meanwhile
+            return;
+        }
+
+        if (!await DestroyConfirm.AskKeptCopiesAsync(count) || Busy)
+        {
+            return;
+        }
+
+        Busy = true;
+        try
+        {
+            await _closing; // the last save of a lock may still be writing the vault
+            await Task.Run(() => VaultStore.DeleteKeptCopies(vaultPath));
+            BackupOk = true;
+            BackupResult = "The kept copies are deleted.";
+        }
+        catch (Exception ex)
+        {
+            BackupResult = "The kept copies could not be deleted: " + ex.Message;
+        }
+        finally
+        {
+            RefreshKeptCopies(passwordOfThisVault: true);
+            Busy = false;
+        }
+    }
+
     /// <summary>Replaces the live vault with an exported backup, offered only while no wallet is
-    /// unlocked. The replaced vault is kept next to the original with a timestamp and never
-    /// destroyed, so a bad restore can always be reversed.</summary>
+    /// unlocked. The replaced vault is kept next to the original with a timestamp until the user
+    /// deletes it, so a bad restore can be reversed.</summary>
     [RelayCommand]
     private async Task RestoreVaultAsync()
     {
@@ -985,10 +1038,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
             VaultExists = true;
             AppServices.Instance.AttemptLimiter.ForgetRefused(); // another vault, which a password refused earlier may open
+            RefreshKeptCopies(passwordOfThisVault: false);
             BackupOk = true;
-            BackupResult = kept is null
+            BackupResult = (kept ?? keptCopy) is not { } earlier
                 ? "The backup is restored. Close Settings to open it."
-                : $"The backup is restored. The vault it replaced is kept as {Path.GetFileName(kept)}. Close Settings to open the restored one.";
+                : $"The backup is restored. Close Settings to open it. The vault it replaced is kept as {Path.GetFileName(earlier)}. " +
+                  "Someone who finds both files can see which parts of the vault changed since. " +
+                  "Once the restored vault opens, you can delete the kept copy here.";
             // Not logged, for the same deniability reason as the export.
         }
         catch (InvalidDataException)

@@ -359,7 +359,7 @@ public sealed partial class VaultStore
                 replaced = true;
                 store._image = restored;
                 store.StoreOpened(match, candidate);
-                session = new OpenVault(store, match.Slot, match.Profile, match.Wiped);
+                session = new OpenVault(store, match.Slot, match.Profile, match.Wiped) { IsRestoredFromCopy = true };
                 return true;
             }
             catch

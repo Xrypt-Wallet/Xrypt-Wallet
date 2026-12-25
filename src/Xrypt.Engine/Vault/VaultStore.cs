@@ -192,6 +192,54 @@ public sealed partial class VaultStore
         throw new IOException("Too many vault copies were kept within this second, so nothing was changed. Try again in a moment.");
     }
 
+    /// <summary>
+    /// Returns the copies of earlier vaults that a restore, or a new vault in place of a missing one, kept beside the vault at
+    /// <paramref name="vaultPath"/> under a dated name (<see cref="UnusedReplacedPath(string)"/>), by name. The recovery
+    /// copy is not one of them. Beside the vault in use, such a copy shows which slots changed since it was made.
+    /// </summary>
+    public static IReadOnlyList<string> KeptCopies(string vaultPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(vaultPath);
+        string full = Path.GetFullPath(vaultPath);
+        string prefix = Path.GetFileName(full) + ReplacedSuffix;
+        try
+        {
+            return [.. Directory.EnumerateFiles(Path.GetDirectoryName(full)!, prefix + "*")
+                .Where(file => KeptCopyDate().IsMatch(Path.GetFileName(file)[prefix.Length..]))
+                .Order(StringComparer.Ordinal)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Overwrites and deletes the <see cref="KeptCopies"/>, as a duress wipe does (see
+    /// <see cref="AtomicReplace.ShredReplacedCopy"/>). Call it only when the user asked for it. The vault and its recovery copy
+    /// are not touched, and nothing is deleted while the vault itself cannot be read, since a copy may then be the last one.
+    /// </summary>
+    /// <exception cref="IOException">The vault cannot be read, and nothing was deleted; or a copy is still there because another
+    /// program holds it.</exception>
+    /// <exception cref="InvalidDataException">The vault is damaged, and nothing was deleted.</exception>
+    public static void DeleteKeptCopies(string vaultPath)
+    {
+        IReadOnlyList<string> copies = KeptCopies(vaultPath);
+        ReadImage(vaultPath);
+        foreach (string copy in copies)
+        {
+            AtomicReplace.ShredReplacedCopy(copy, vaultPath);
+        }
+
+        if (copies.Any(IsNameTaken))
+        {
+            throw new IOException("Another program holds a copy open. Close that program and try again.");
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?\z")]
+    private static partial System.Text.RegularExpressions.Regex KeptCopyDate();
+
     /// <summary>Creates a vault holding one wallet and, optionally, a one-wallet decoy profile.</summary>
     public static VaultStore Create(
         string path,
@@ -860,6 +908,7 @@ public sealed partial class VaultStore
 
             // The slot is sealed again on every open (new nonce, existing key). A duress unlock has to write the
             // vault for the wipe, so a normal unlock writes it too and both look alike on disk.
+            byte[] asOpened = candidate.GetSlotBytes(slot.SlotIndex);
             byte[] payload = SlotContent.Serialize(profile);
             try
             {
@@ -881,7 +930,7 @@ public sealed partial class VaultStore
                 CryptographicOperations.ZeroMemory(payload);
             }
 
-            return new Opened(slot, profile, shouldWipe, wipeSlot, wipedSalt);
+            return new Opened(slot, profile, shouldWipe, wipeSlot, wipedSalt, asOpened, candidate.GetSlotBytes(slot.SlotIndex));
         }
         catch
         {
@@ -1028,11 +1077,15 @@ public sealed partial class VaultStore
     }
 
     /// <summary>Holds a slot opened by a password after its policy ran in memory. <paramref name="WipedSalt"/> is the
-    /// salt the wiped slot had when this open is the duress unlock that wipes it, and null otherwise.</summary>
-    private sealed record Opened(OpenedSlot Slot, WalletProfile Profile, bool Wiped, int WipedSlot, byte[]? WipedSalt);
+    /// salt the wiped slot had when this open is the duress unlock that wipes it, and null otherwise.
+    /// <paramref name="AsOpened"/> and <paramref name="Resealed"/> are the bytes of the opened slot before and after its
+    /// re-seal.</summary>
+    private sealed record Opened(OpenedSlot Slot, WalletProfile Profile, bool Wiped, int WipedSlot, byte[]? WipedSalt, byte[] AsOpened, byte[] Resealed);
 
-    /// <summary>Holds a wipe that could not be written yet: the slot, and the salt it had when the wipe was made.</summary>
-    private sealed record PendingWipe(int Slot, byte[] Salt);
+    /// <summary>Holds a wipe that could not be written yet: the slot, and the salt it had when the wipe was made. The slot
+    /// of the password that wiped is held too (both as ciphertext): <paramref name="AsOpened"/> still has the wipe flag, and
+    /// <paramref name="Resealed"/> takes its place when the wipe is written.</summary>
+    private sealed record PendingWipe(int Slot, byte[] Salt, byte[] AsOpened, byte[] Resealed);
 
     /// <summary>Holds what a duress wipe could not remove yet: the kept copies still there (null when a failure left
     /// that unknown, so every kept copy is tried again) and whether the displaced version is.</summary>
@@ -1044,7 +1097,7 @@ public sealed partial class VaultStore
     {
         if (match.Wiped && match.WipedSalt is { } salt)
         {
-            PendingWipes[Key] = new PendingWipe(match.WipedSlot, salt);
+            PendingWipes[Key] = new PendingWipe(match.WipedSlot, salt, match.AsOpened, match.Resealed);
         }
     }
 
@@ -1138,11 +1191,21 @@ public sealed partial class VaultStore
         lock (store._sync)
         {
             VaultImage image = store._image.Copy();
+            PendingWipes.TryGetValue(path, out PendingWipe? pending);
             if (!store.ApplyPendingWipe(image))
             {
                 PendingWipes.TryRemove(path, out _);
+                return;
             }
-            else if (store.PersistQuietly(image, wipes: true))
+
+            // The flag that caused the wipe is used up with it. Left on disk, it would show whoever has the duress password
+            // that a wipe happened. A slot written since then no longer has it and stays as it is.
+            if (pending is not null && image.GetSlotBytes(OtherSlot(pending.Slot)).AsSpan().SequenceEqual(pending.AsOpened))
+            {
+                image.SetResealedSlot(OtherSlot(pending.Slot), pending.Resealed);
+            }
+
+            if (store.PersistQuietly(image, wipes: true))
             {
                 store._image = image;
                 store.SettlePendingWipe(image);

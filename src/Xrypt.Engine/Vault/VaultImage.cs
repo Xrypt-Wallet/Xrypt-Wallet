@@ -297,6 +297,14 @@ public sealed class VaultImage
     /// <summary>Returns a copy of one slot's raw bytes, for carrying it into another copy of the file.</summary>
     internal byte[] GetSlotBytes(int slotIndex) => (byte[])_slots[slotIndex].Clone();
 
+    /// <summary>Replaces a slot with one that was sealed again by this version, which only the current format opens: an
+    /// image read in the old format moves to it, and its other slot still opens as before.</summary>
+    internal void SetResealedSlot(int slotIndex, byte[] slot)
+    {
+        SetSlotBytes(slotIndex, slot);
+        _format = Version;
+    }
+
     /// <summary>Replaces one slot's raw bytes with bytes taken from another copy of this vault.</summary>
     internal void SetSlotBytes(int slotIndex, byte[] slot)
     {

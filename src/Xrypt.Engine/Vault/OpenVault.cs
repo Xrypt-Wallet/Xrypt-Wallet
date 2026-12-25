@@ -65,6 +65,11 @@ public sealed class OpenVault : IDisposable
     /// <summary>Gets the open profile. Edits to it are written by <see cref="Save"/>.</summary>
     public WalletProfile Profile { get; }
 
+    /// <summary>Gets whether this unlock restored the vault from its recovery copy
+    /// (<see cref="VaultStore.RecoverSession"/>), whichever password it was and whether or not a file was there to
+    /// replace.</summary>
+    public bool IsRestoredFromCopy { get; internal init; }
+
     /// <summary>Test hook run after a password check or change has copied what it needs and released the session
     /// lock, before any key is derived. Null in the app.</summary>
     internal Action? AfterSnapshotForTest { get; set; }

@@ -184,16 +184,43 @@ internal static partial class Program
             Settle();
         }
 
+        // A paste from another clipboard, as a middle click on X11 makes from the PRIMARY selection, takes what that one holds.
+        IClipboard primary = DispatchProxy.Create<IClipboard, OtherClipboard>();
+        box.SelectAll();
+        box.RaiseEvent(new PastingFromClipboardEventArgs(TextBox.PastingFromClipboardEvent, primary));
+        Run(Task.Delay(200));
+        Settle();
+        bool fromItsClipboard = Held() == OtherClipboard.Text && Masked();
+
         secret.Clear();
         Settle();
         bool cleared = string.IsNullOrEmpty(box.Text);
         window.Close();
         Settle();
 
-        Expect(typed && backspace && delete && insertAtCaret && typedOver && wordBack && automation && shown && hiddenAgain && pasted && notCopied && cleared && !box.IsUndoEnabled,
+        Expect(typed && backspace && delete && insertAtCaret && typedOver && wordBack && automation && shown && hiddenAgain && pasted && notCopied && fromItsClipboard && cleared && !box.IsUndoEnabled,
             "Password field ok: typed, pasted and deleted characters go to the holder of the field, its text is mask characters alone, editing, automation input, Show password and a clear work, nothing is copied or cut out, and there is no undo history.",
             $"Password field: typed={typed}, backspace={backspace}, delete={delete}, insert at caret={insertAtCaret}, typed over a selection={typedOver}, " +
-            $"ctrl+backspace={wordBack}, automation={automation}, shown={shown}, hidden again={hiddenAgain}, pasted={pasted}, not copied or cut={notCopied}, cleared={cleared}, undo off={!box.IsUndoEnabled}");
+            $"ctrl+backspace={wordBack}, automation={automation}, shown={shown}, hidden again={hiddenAgain}, pasted={pasted}, not copied or cut={notCopied}, pasted from the clipboard of the event={fromItsClipboard}, cleared={cleared}, undo off={!box.IsUndoEnabled}");
+    }
+
+    /// <summary>Stands for a clipboard other than the regular one (Avalonia lets no program implement the interface). It holds
+    /// <see cref="Text"/> and answers nothing else.</summary>
+    private class OtherClipboard : DispatchProxy
+    {
+        internal const string Text = "primary-Secret7";
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name != nameof(IClipboard.TryGetDataAsync))
+            {
+                throw new NotSupportedException(targetMethod.Name);
+            }
+
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.CreateText(Text));
+            return Task.FromResult<IAsyncDataTransfer?>(data);
+        }
     }
 
     private const string TypedAlphabet = "abcdefghjkmnpqrstuvwxyz23456789";

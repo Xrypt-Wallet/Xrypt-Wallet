@@ -337,7 +337,9 @@ The checksum tells a damaged file from a wrong password. A damaged file is repor
 wrong password toward the slowdown or auto-destroy, and is never opened by force.
 If the encrypted copy beside it is whole, enter its password and select **Restore the copy and unlock**. When the
 copy could not be refreshed at the last save, recent changes are missing. If `wallets.dat` is gone and the copy is still
-there, the lock screen says so and restores it in the same way. If the copy is damaged as well, close Xrypt, move
+there, the lock screen says so and restores it in the same way. The damaged file stays beside the vault under a dated name.
+Someone who finds both can see which parts of the vault changed since, so once the restored vault opens, select
+**Delete kept copies** in Settings, Vault & backup. If the copy is damaged as well, close Xrypt, move
 `wallets.dat` to another folder and start Xrypt again. Then restore a backup in Settings, Vault & backup, or import your
 seed.
 
@@ -857,7 +859,7 @@ later block. There is no suggestion while the wallet is syncing, for about a day
 
 | Path | Contents | Secret |
 |---|---|---|
-| `%APPDATA%\Xrypt\wallets.dat` (Linux `~/.config/Xrypt/`, macOS `~/Library/Application Support/Xrypt/`) | The encrypted vault, the only persistent wallet data unless Remember sync progress is on. Each save is also written beside the vault as `wallets.dat.replaced-recovery`, which the unlock screen can restore when the vault is damaged or missing. Settings, Restore from backup keeps the vault it replaced as `wallets.dat.replaced-<date>`. A duress wipe shreds all of those and writes a new recovery copy without the wiped profile. | Encrypted (AES-256-GCM, Argon2id) |
+| `%APPDATA%\Xrypt\wallets.dat` (Linux `~/.config/Xrypt/`, macOS `~/Library/Application Support/Xrypt/`) | The encrypted vault, the only persistent wallet data unless Remember sync progress is on. Each save is also written beside the vault as `wallets.dat.replaced-recovery`, which the unlock screen can restore when the vault is damaged or missing. Restore from backup in Settings, and a restore on the unlock screen, keep the file they replaced as `wallets.dat.replaced-<date>` until you delete it in Settings, Vault & backup ([what it shows](SECURITY.md#limits)). A duress wipe shreds all of those and writes a new recovery copy without the wiped profile. | Encrypted (AES-256-GCM, Argon2id) |
 | `...\Xrypt\wallets.cache` (only while Remember sync progress is on) | Each wallet's scan, kept between unlocks. Always 128 MiB, one 64 MiB part per password whatever it holds ([what it shows](SECURITY.md#remember-sync-progress)). | Encrypted (AES-256-GCM, keys from the vault) |
 | `...\Xrypt\settings.json` | Binary and tor paths, default node and network, refresh and auto-lock intervals, the Tor or proxy choice, hidden amounts, window size | No secrets, plain JSON |
 | `...\Xrypt\attempts.json` | The wrong-password count, the Slow down and auto-destroy settings, and a pending change to them | No secrets and no trace of what was typed |
@@ -869,7 +871,7 @@ later block. There is no suggestion while the wallet is syncing, for about a day
 | Browser connections and `monero:` links (only once turned on in Settings) | Native messaging host manifests and registry keys naming this Xrypt ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.md#install)) | Not secret, but they show that Xrypt is installed |
 
 On Linux and macOS the `Xrypt` folder is `0700` and its files `0600` whatever the umask (an existing folder is
-tightened at startup), and exports are written `0600` too. A seed backup is written only where other ordinary accounts
+tightened at startup; installed programs stay executable for you alone), and exports are written `0600` too. A seed backup is written only where other ordinary accounts
 cannot read it. On macOS the vault, the Monero and Tor
 installs and Tor's state all sit in the one folder `~/Library/Application Support/Xrypt`, since macOS has no separate
 local data folder.

@@ -189,12 +189,9 @@ public sealed class TorInstaller
             if (!OperatingSystem.IsWindows())
             {
                 // tor, its libraries and lyrebird are executable; the GeoIP files and pt_config.json are only read.
-                foreach (string f in Directory.EnumerateFiles(unpacked).Concat(transports
-                             ? Directory.EnumerateFiles(System.IO.Path.Combine(unpacked, TorTransports.FolderName))
-                             : []))
+                foreach (string f in InstalledFiles(unpacked))
                 {
-                    string name = System.IO.Path.GetFileName(f);
-                    File.SetUnixFileMode(f, name == TorFileName || IsNativeLibrary(name) || f == stagedLyrebird
+                    File.SetUnixFileMode(f, IsExecutable(f)
                         ? RestrictedFiles.OwnerFile | UnixFileMode.UserExecute
                         : RestrictedFiles.OwnerFile);
                 }
@@ -340,6 +337,15 @@ public sealed class TorInstaller
         {
             throw new InvalidOperationException(
                 $"The installed tor at '{binaryPath}' was not started: {reason} " + Provisioning.WalletRpcInstaller.UnsafeInstallHelp);
+        }
+
+        if (matches == true && !OperatingSystem.IsWindows())
+        {
+            // Every file here was just matched to install.json.
+            foreach (string f in InstalledFiles(System.IO.Path.GetDirectoryName(binaryPath)!).Where(IsExecutable))
+            {
+                RestrictedFiles.RestoreOwnerExecute(f);
+            }
         }
 
         if (matches is null && checkOwnCopy)
@@ -559,6 +565,17 @@ public sealed class TorInstaller
             return null;
         }
     }
+
+    /// <summary>Lists the files of a tor in <paramref name="versionDir"/> and those of its transports folder.</summary>
+    private static IEnumerable<string> InstalledFiles(string versionDir)
+    {
+        string transports = System.IO.Path.Combine(versionDir, TorTransports.FolderName);
+        return Directory.EnumerateFiles(versionDir).Concat(Directory.Exists(transports) ? Directory.EnumerateFiles(transports) : []);
+    }
+
+    /// <summary>Returns whether an installed file is one the owner executes: tor, its libraries or lyrebird.</summary>
+    private static bool IsExecutable(string file) =>
+        System.IO.Path.GetFileName(file) is { } name && (name == TorFileName || IsNativeLibrary(name) || name == TorTransports.LyrebirdFileName);
 
     private static bool IsNativeLibrary(string fileName) =>
         fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)

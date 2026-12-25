@@ -58,6 +58,36 @@ public class C5FolderFlushTests : IDisposable
         Assert.False(File.Exists(AtomicReplace.PreviousPath(VaultPath)));
     }
 
+    /// <summary>What SECURITY.md says of a disk whose folders cannot be flushed: the version before the first such save stays
+    /// for as long as that lasts, and the versions after it are not kept.</summary>
+    [Fact]
+    public void WhileFlushesFailTheFirstDisplacedVersionStays()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.WriteAllText(VaultPath, "first version");
+        AtomicReplace.FailFolderSyncForTesting.Value = true;
+        try
+        {
+            foreach (string version in new[] { "second version", "third version", "fourth version" })
+            {
+                File.WriteAllText(VaultPath + ".tmp", version);
+                AtomicReplace.Replace(VaultPath + ".tmp", VaultPath);
+                Assert.Equal(version, File.ReadAllText(VaultPath));
+                Assert.Equal("first version", File.ReadAllText(AtomicReplace.PreviousPath(VaultPath)));
+            }
+        }
+        finally
+        {
+            AtomicReplace.FailFolderSyncForTesting.Value = false;
+        }
+
+        Assert.Equal(2, Directory.GetFiles(_dir).Length);
+    }
+
     [Fact]
     public void DuressPasswordChangeLeavesNoDisplacedVersionAfterAFailedFlush()
     {

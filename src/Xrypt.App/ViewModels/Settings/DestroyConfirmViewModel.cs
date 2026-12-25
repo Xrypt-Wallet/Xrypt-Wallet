@@ -5,8 +5,8 @@ namespace Xrypt.App.ViewModels;
 
 /// <summary>The question asked before automatic destroy is switched on (Settings, Wrong passwords): what a destroy
 /// removes, what remains to recover funds from, what it cannot reach, and that anyone at the lock screen can
-/// trigger it. Cancel is where a stray Enter lands, and closing the dialog (close button, Esc) also answers
-/// Cancel.</summary>
+/// trigger it. The same dialog asks before the kept vault copies are deleted (Settings, Encrypted vault backup).
+/// Cancel is where a stray Enter lands, and closing the dialog (close button, Esc) also answers Cancel.</summary>
 public sealed partial class DestroyConfirmViewModel : ViewModelBase
 {
     public const int MinCount = 5;
@@ -25,16 +25,35 @@ public sealed partial class DestroyConfirmViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(Announcement))]
     private bool _isOpen;
 
-    public string Title => $"Destroy the vault after {DestroyAfter} wrong passwords?";
+    /// <summary>Gets the number of kept vault copies the question is about, or 0 when it is about automatic
+    /// destroy.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    [NotifyPropertyChangedFor(nameof(WhatGoes))]
+    [NotifyPropertyChangedFor(nameof(Recovery))]
+    [NotifyPropertyChangedFor(nameof(Anyone))]
+    [NotifyPropertyChangedFor(nameof(YesText))]
+    [NotifyPropertyChangedFor(nameof(Announcement))]
+    private int _keptCopies;
 
-    public string WhatGoes =>
-        $"After {DestroyAfter} failed attempts, Xrypt deletes the vault and all copies it manages. After the waiting period, one attempt expires every 10 minutes. A correct password does not reset the count.";
+    public string Title => KeptCopies > 0 ? "Delete the kept vault copies?" : $"Destroy the vault after {DestroyAfter} wrong passwords?";
 
-    public string Recovery => "Recovery requires your seeds or an exported backup.";
+    public string WhatGoes => KeptCopies > 0
+        ? $"Xrypt overwrites and deletes {(KeptCopies == 1 ? "the dated vault copy" : $"the {KeptCopies} dated vault copies")} in its data folder. The vault you use now stays."
+        : $"After {DestroyAfter} failed attempts, Xrypt deletes the vault and all copies it manages. After the waiting period, one attempt expires every 10 minutes. A correct password does not reset the count.";
+
+    public string Recovery => KeptCopies > 0
+        ? "A copy can hold wallets that this vault does not. Make sure you have their seeds or an exported backup."
+        : "Recovery requires your seeds or an exported backup.";
 
     public string NotReached => "External copies remain intact.";
 
-    public string Anyone => "Anyone at the lock screen can trigger deletion by entering wrong passwords.";
+    public string Anyone => KeptCopies > 0
+        ? "Deleted copies cannot be brought back."
+        : "Anyone at the lock screen can trigger deletion by entering wrong passwords.";
+
+    /// <summary>Gets the text of the button that answers yes.</summary>
+    public string YesText => KeptCopies > 0 ? "Delete the copies" : "Enable automatic deletion";
 
     /// <summary>Gets the screen reader text read when the dialog opens: all of it, then the focused
     /// answer.</summary>
@@ -46,10 +65,24 @@ public sealed partial class DestroyConfirmViewModel : ViewModelBase
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(destroyAfter, MinCount);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(destroyAfter, MaxCount);
+        DestroyAfter = destroyAfter;
+        return OpenAsync(keptCopies: 0);
+    }
+
+    /// <summary>Opens the dialog for deleting <paramref name="count"/> kept vault copies. Returns true only for Delete the
+    /// copies.</summary>
+    public Task<bool> AskKeptCopiesAsync(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        return OpenAsync(count);
+    }
+
+    private Task<bool> OpenAsync(int keptCopies)
+    {
         _answer?.TrySetResult(false);
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _answer = answer;
-        DestroyAfter = destroyAfter;
+        KeptCopies = keptCopies;
         IsOpen = true;
         return answer.Task;
     }

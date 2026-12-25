@@ -16,13 +16,9 @@ public sealed class AppServices
     private AppServices()
     {
         DataDirectory = DefaultDataDirectory();
-        // Folder mode 0700 and file mode 0600, also tightening anything created earlier under a
-        // looser umask.
-        RestrictedFiles.EnsureDirectory(DataDirectory);
-        RestrictedFiles.TightenTree(DataDirectory);
         LogsDirectory = Path.Combine(DataDirectory, "logs");
         VaultPath = Path.Combine(DataDirectory, "wallets.dat");
-        VaultStore.RecoverInterruptedSwap(VaultPath); // a vault a swap cut short left without its name is put back first
+        PrepareDataFolder(DataDirectory, VaultPath);
         SettingsPath = Path.Combine(DataDirectory, "settings.json");
         // A vault without settings (deleted, or a profile restored without them) leaves Tor and its proxy unknown,
         // so no node is contacted until Settings are reviewed. Neither file present means a new install, which
@@ -50,6 +46,22 @@ public sealed class AppServices
             ? new BrowserPaths(Path.Combine(test, "home"), Path.Combine(test, "home", ".config"), Path.Combine(test, "home", ".local", "share"), Path.Combine(test, "local", "Xrypt"))
             : BrowserPaths.ForCurrentUser(Path.Combine(LocalDataRoot() ?? DataDirectory, "Xrypt"));
         UserRegistry = !OperatingSystem.IsWindows() ? null : TestProfile.Root is not null ? new MemoryRegistry() : new WindowsUserRegistry();
+    }
+
+    /// <summary>Makes the data folder ready at a start: folder mode 0700 and file mode 0600, also tightening anything created
+    /// earlier under a looser umask, and a vault that a swap cut short left without its name is put back. Not while another
+    /// copy of the program runs on the folder: a second launch gets this far before it hands over, and the swap it would
+    /// finish could be one that the other copy is making.</summary>
+    internal static void PrepareDataFolder(string dataDirectory, string vaultPath)
+    {
+        RestrictedFiles.EnsureDirectory(dataDirectory);
+        if (InstanceLock.IsHeld(dataDirectory))
+        {
+            return;
+        }
+
+        RestrictedFiles.TightenTree(dataDirectory);
+        VaultStore.RecoverInterruptedSwap(vaultPath);
     }
 
     /// <summary>Returns the folder of the vault and settings (%APPDATA%\Xrypt, ~/.config/Xrypt and

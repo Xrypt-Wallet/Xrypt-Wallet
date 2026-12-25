@@ -9,7 +9,7 @@
              x:DataType="vm:DestroyConfirmViewModel"
              IsVisible="{Binding IsOpen}">
 
-    <!-- Switch on automatic destroy? Shown over a scrim; Tab cycles through the dialog and never reaches the screen under it -->
+    <!-- Switch on automatic destroy, or delete the kept vault copies? Shown over a scrim; Tab cycles through the dialog and never reaches the screen under it -->
     <Border x:Name="Scrim" Background="{DynamicResource Scrim}">
       <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Border x:Name="Sheet" Classes="card solid" Width="560" Padding="28,26" Margin="0,16" VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -35,8 +35,8 @@
                     <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.Cancel" Command="{Binding CancelCommand}"/>
                     <Button Grid.Column="2" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.TurnOn" AutomationProperties.Name="Enable automatic deletion" Command="{Binding TurnOnCommand}">
-                        <TextBlock Text="Enable automatic deletion"/>
+                            AutomationProperties.AutomationId="Settings.Lockout.DestroyConfirm.TurnOn" AutomationProperties.Name="{Binding YesText}" Command="{Binding TurnOnCommand}">
+                        <TextBlock Text="{Binding YesText}"/>
                     </Button>
                 </Grid>
             </StackPanel>

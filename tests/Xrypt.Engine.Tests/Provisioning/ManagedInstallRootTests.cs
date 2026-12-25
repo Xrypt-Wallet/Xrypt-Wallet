@@ -37,6 +37,60 @@ public sealed class ManagedInstallRootTests : IDisposable
     private static BinaryTrustPolicy PinnedTo(string hash, bool safeLocation) =>
         new() { PinnedHash = _ => hash, RequireSafeLocation = safeLocation };
 
+    /// <summary>An installed program that lost the owner's execute permission, as every start up to 1.1.0 took it on macOS, gets
+    /// it back at the check before its launch. A program from elsewhere or one that changed does not.</summary>
+    [Fact]
+    public void AnInstalledProgramGetsItsExecutePermissionBack()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Windows has no file modes
+        }
+
+        const UnixFileMode Stripped = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        string rpcRoot = Path.Combine(_dir, "monero-cli");
+        string torRoot = Path.Combine(_dir, "tor");
+        WalletRpcInstaller.RegisterManagedRoot(rpcRoot);
+        TorInstaller.RegisterManagedRoot(torRoot);
+        string rpc = WithMatchingManifest(Path.Combine(rpcRoot, "v1"), ExecutableLocator.WalletRpcFileName, "installed");
+        string tor = WithMatchingManifest(Path.Combine(torRoot, "v1"), TorInstaller.TorFileName, "installed");
+        string broughtRpc = WithMatchingManifest(Path.Combine(_dir, "brought-rpc"), ExecutableLocator.WalletRpcFileName, "own");
+        string broughtTor = WithMatchingManifest(Path.Combine(_dir, "brought-tor"), TorInstaller.TorFileName, "own");
+        foreach (string file in new[] { rpc, tor, broughtRpc, broughtTor })
+        {
+            File.SetUnixFileMode(file, Stripped);
+        }
+
+        BinaryTrustPolicy? before = ReleaseVerifier.Policy;
+        try
+        {
+            ReleaseVerifier.Policy = PinnedTo(Sha(broughtRpc), safeLocation: false);
+            WalletRpcInstaller.EnsureMatchesManifest(rpc);
+            WalletRpcInstaller.EnsureMatchesManifest(broughtRpc);
+            TorInstaller.EnsureMatchesManifest(tor);
+            TorInstaller.EnsureMatchesManifest(broughtTor);
+            Assert.Equal(Stripped | UnixFileMode.UserExecute, File.GetUnixFileMode(rpc));
+            Assert.Equal(Stripped | UnixFileMode.UserExecute, File.GetUnixFileMode(tor));
+            Assert.Equal(Stripped, File.GetUnixFileMode(broughtRpc));
+            Assert.Equal(Stripped, File.GetUnixFileMode(broughtTor));
+
+            foreach (string file in new[] { rpc, tor })
+            {
+                File.AppendAllText(file, "changed");
+                File.SetUnixFileMode(file, Stripped);
+            }
+
+            Assert.Throws<InvalidOperationException>(() => WalletRpcInstaller.EnsureMatchesManifest(rpc));
+            Assert.Throws<InvalidOperationException>(() => TorInstaller.EnsureMatchesManifest(tor));
+            Assert.Equal(Stripped, File.GetUnixFileMode(rpc));
+            Assert.Equal(Stripped, File.GetUnixFileMode(tor));
+        }
+        finally
+        {
+            ReleaseVerifier.Policy = before;
+        }
+    }
+
     [Fact]
     public void AManifestOutsideTheInstallRootDoesNotBypassThePin()
     {

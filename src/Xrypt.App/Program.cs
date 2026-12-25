@@ -182,6 +182,9 @@ internal static class Program
             return 2;
         }
 
+        // Again now that the lock is held: the copy that ended a moment ago may have held it when the data folder was
+        // made ready (AppServices.PrepareDataFolder).
+        VaultStore.RecoverInterruptedSwap(AppServices.Instance.VaultPath);
         if (unconfirmed)
         {
             // Switched on last time but never confirmed: the app was closed during the countdown,

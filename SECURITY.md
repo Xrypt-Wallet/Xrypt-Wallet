@@ -40,7 +40,7 @@ guarantees. Read the limits as carefully as the protections. Xrypt is a beta, un
 | The local wallet RPC | Loopback only, TLS under a certificate made for each session that the program pins, per-session credentials, and a port-ownership check before every call. | A program running as you, which can read the session's files while the backend starts. On macOS the check reads the system netstat, whose layout a future macOS could change; the program then refuses instead of guessing. |
 | Download certificates | No revocation check is made, online or offline, and no missing certificate is fetched, so the TLS handshake for a download never leaves the chosen route (Tor or the user's proxy). What gets installed is decided by signatures: Tor and monero-wallet-rpc are installed only when their checksum list verifies with the publisher key built into Xrypt and the download matches the signed checksum. *Check for updates* connects under the same rule and downloads nothing. | A revoked but unexpired certificate is accepted. Whoever holds it can see or block a download, but cannot change what is installed without the publisher's signing key. For *Check for updates*, they can hide a newer version or name one that does not exist. |
 | Memory | The vault key is sealed in RAM on Windows; on Linux and macOS the pool is locked in RAM but readable by a whole-process capture. Password fields avoid strings. | Seeds and keys of the open profile, and the memory of monero-wallet-rpc. |
-| Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
+| Disk | Every write of the vault, the sync cache and the wrong-password count overwrites the version it replaces, where the folder can be flushed. | Earlier versions of `settings.json` and the logs, SSD wear leveling, copy-on-write file systems and snapshots. |
 | Network | Built-in Tor fails closed and isolates wallets. | What a node learns from the requests themselves. |
 | Malware | Clipboard and lookalike checks, and Enhanced Security on Windows and, for memory alone, Linux. | A program running as you or as an administrator. |
 
@@ -91,7 +91,9 @@ or alter a salt so that even the correct password fails and counts toward auto-d
 the header CRC. Damage to a legacy slot can still look like a wrong password before migration.
 
 After a save, Xrypt writes the same bytes again as `wallets.dat.replaced-recovery`. The two files are equal, so
-one image of the folder does not show which slot was used last. (In 1.0.9 the copy was one save older and did show it.)
+these two do not show which slot was used last. (In 1.0.9 the copy was one save older and did show it.) A dated copy that a
+restore kept is an earlier vault, and one image of a folder that holds one does show which slots changed since (see
+[Limits](#limits)).
 Auto-destroy removes this copy with the other replaced copies. A duress wipe shreds it as well and then writes a new one
 from the wiped vault, so the folder shows the same files as after a normal unlock and no copy keeps the wiped profile. A
 copy that cannot be refreshed because another program holds it open or the disk is full does not stop a save: an older
@@ -100,7 +102,7 @@ removes the older copy first, so none is left with the old password.
 Independent backups remain outside Xrypt's control.
 If the current vault is damaged, the unlock screen can offer the copy. Restoring requires a valid password
 for that copy, uses the usual attempt limiter and can lose recent changes when the copy is an older one. The damaged file
-is retained under a dated name unless a wipe applies. If `wallets.dat` is gone and the copy is there, the lock screen says
+is retained under a dated name, until you delete it, unless a wipe applies. If `wallets.dat` is gone and the copy is there, the lock screen says
 so, and the password restores the copy. Settings then open only with a password of the copy too. Setting up a new vault or
 restoring a backup instead first gives the copy a dated name, also when it is damaged. A restore puts the copy in place and
 then goes on as an unlock does, so one with a duress password that wipes shreds the copies first, and a restore that is
@@ -204,6 +206,11 @@ before, so a second restore in the same second, or one after a restore that was 
 copy already kept. The wipe overwrites every one of them except a name that is the live vault itself, which
 a cut-short restore can leave behind. That name is only removed.
 
+The program never deletes such a copy by itself without a wipe or auto-destroy, since it can be the last one of an
+earlier vault. Settings, Vault & backup, opened with a password of the vault, has **Delete kept copies** while there are
+any. After a question it overwrites and deletes them as a wipe does, and leaves the vault and its recovery copy alone.
+It deletes nothing while the vault itself cannot be read.
+
 The kept copies are shredded before the wiped vault is written. If the program is stopped in between, the wipe is still
 due, and the next use of the duress password completes it.
 
@@ -233,14 +240,18 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   last. Every successful unlock also re-seals the opened slot (fresh nonce, no extra key derivation) and
   rewrites the vault, so a duress unlock, which must write to wipe, and a normal unlock leave the same trace
   on disk.
+- **A dated copy beside the vault** is such an earlier copy, in the same folder. Restoring a backup in Settings and
+  restoring the recovery copy on the lock screen keep the vault or the damaged file they replace as
+  `wallets.dat.replaced-<date and time>`. Whoever finds it beside the vault can see which slots changed since the
+  restore, and once both passwords have been used, that both are in use. The damage is no protection, since it leaves
+  most of the file readable. The restore says so, on the lock screen in the same words for every password. Delete the
+  copies in Settings, Vault & backup once the restored vault opens.
 - **What that rewrite leaves.** The write is silent and best-effort. When it fails (a locked file, a disk that fills
   up at that moment) the unlock still succeeds and writes nothing, which differs from an unlock
   of the other profile on the same computer. On read-only media or a full disk the wrong-password count cannot be
   written either, so no password is tried and the vault does not open there. Copy it to a disk that can be written. The file's modification time, a short-lived `wallets.dat.tmp`,
   `wallets.dat.prev` (the version replaced, overwritten before it is deleted when that is its only name, and
-  only removed when the vault is hard-linked elsewhere; on Linux and macOS it stays until a later save when the
-  folder could not be flushed, since overwriting it before the save is on disk could cost both versions, and a
-  write that carries a duress wipe removes it, and overwrites the version that write replaces, at once), backup and
+  only removed when the vault is hard-linked elsewhere), backup and
   sync-client activity, and file-system
   journals can show that an unlock happened. A duress unlock that wipes also shreds the
   `wallets.dat.replaced-*` copies before it writes the vault, and then leaves a new recovery copy equal to the vault, as a
@@ -248,10 +259,19 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   work makes such an unlock measurably slower, by milliseconds against the seconds the key derivation takes, so someone who
   times unlocks closely could tell it apart. A copy of the vault taken before and after an unlock still shows which slot
   changed, which is the opened one.
+- **A folder that cannot be flushed.** On Linux and macOS a few file systems refuse to flush a folder. A save there keeps
+  the version it replaced as `wallets.dat.prev`, since overwriting it before the save is on disk could cost both versions.
+  That file stays for as long as the flush fails, not only until the next save. Beside the vault it shows which slots
+  were used since, as a dated copy does, and the versions that later saves replace go to free space without being
+  overwritten. The same holds for `wallets.cache` and `attempts.json`. The first save whose flush succeeds
+  overwrites the waiting file, and a write that carries a duress wipe overwrites it, and the version it replaces, at once.
+  Keep the data folder on the computer's own disk.
 - **A wipe flag read before it fires.** With wipe-on-duress on, someone who decrypts the decoy offline,
   without the program ever opening it, can read `wipeOther: true` and infer that a second profile exists.
   The instruction has to be readable with the duress password. Once the program opens the decoy, the flag
-  is consumed and gone. Without wipe-on-duress the decoy is indistinguishable.
+  is consumed and gone, also when the wipe could only be written as the program closed. One case remains: when a restore of
+  the recovery copy with the duress password cannot be written, the recovery copy keeps the flag until the next use of
+  that password, which needs it to finish the wipe. Without wipe-on-duress the decoy is indistinguishable.
 - **macOS.** The port-ownership check reads the system `netstat` (`/usr/sbin/netstat -anv -p tcp`) and the
   account of a process from `/bin/ps`, both fixed paths of programs Apple protects. If either is missing,
   fails, hangs for 5 s, or prints a layout the parser does not read, the answer is unknown and nothing is sent. A
@@ -277,7 +297,8 @@ The program counts wrong passwords typed on the lock screen and on the screen th
 (one count for both), in `attempts.json` beside `settings.json`. The file holds no secret and no trace of
 what was typed. Every try writes it, a correct one included, and each write overwrites the version it
 replaces, as for the vault, so earlier versions (the time of each try, a destroy) are not left in free space
-(the limits under [Secure deletion on SSDs](#secure-deletion-on-ssds) apply). In Settings opened from the lock
+(the limits under [Secure deletion on SSDs](#secure-deletion-on-ssds) apply, and those of a folder that cannot be
+flushed under [Limits](#limits)). In Settings opened from the lock
 screen, the current password asked for a password change counts with the lock screen's wrong passwords.
 
 - **Counted before checking.** The count is written before the password is checked, so stopping the
@@ -754,7 +775,8 @@ until Settings are opened and saved once.
 ### File permissions on Linux and macOS
 
 The data folder is `0700`, and everything the program writes in it (vault, settings, logs, kept vault copies)
-is `0600`, whatever the umask. A folder above it that the program has to create inside your home folder (a
+is `0600`, whatever the umask. The installed `monero-wallet-rpc`, `tor` and its libraries are `0700`, since the program
+runs them. A folder above it that the program has to create inside your home folder (a
 missing `~/.config` on a new account) is `0700` too, so another account cannot swap the data folder through it. An existing data folder is tightened at startup. A link is never followed to
 change a mode, so a data folder that is a link to a folder of your own keeps the mode you gave that folder.
 The files the program appends to (the logs) are opened without following a link at their name: with `O_NOFOLLOW` on
@@ -771,7 +793,9 @@ protection, and the program changes nothing there.
 
 The temporary-file shredder overwrites bytes before deleting, and every write of `wallets.dat`, `wallets.cache`
 and `attempts.json` overwrites the version it replaces. On Linux and macOS that takes a file system with hard links. On a FAT or
-exFAT drive, or a network share without them, the version replaced is left in free space.
+exFAT drive, or a network share without them, the version replaced is left in free space. It also takes a folder that can
+be flushed: while the flush fails, the first version replaced stays as a `.prev` file and later ones are left in free
+space (see [Limits](#limits)).
 
 The overwrite happens only when the replaced version has no other name. A copy of the vault made as a hard
 link (`ln`, `cp -al`, `mklink /H`) is the same blocks under a second name, so it is left as it was and only

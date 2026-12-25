@@ -54,7 +54,7 @@ public sealed class MultiWalletVaultTests : IDisposable
     /// [salt][nonce][tag][AES-GCM([len][payload][zero padding to 256 KiB])] with associated data BD 7B 01 slot.
     /// Fixed salts, nonces and padding make the bytes reproducible.
     /// </summary>
-    private static byte[] FileFromLayout(out string[] slotKeys, bool decoyWipes = false)
+    internal static byte[] FileFromLayout(out string[] slotKeys, bool decoyWipes = false)
     {
         byte[] file = new byte[VaultImage.LegacyFileBytes];
         byte[] header = [0x8F, 0xA7, 0x5B, 0x63, 0x01, 0x02, 0xD1, 0xA0]; // the last two bytes: CRC-16 of the rest, from an independent calculation

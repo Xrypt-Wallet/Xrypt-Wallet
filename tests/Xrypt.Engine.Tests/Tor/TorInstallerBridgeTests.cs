@@ -76,6 +76,30 @@ public sealed partial class TorInstallerTests
     }
 
     [Fact]
+    public async Task TheCheckBeforeAStartGivesTheExecutePermissionBack()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        InstalledTor installed = await BridgeInstaller(Serve(BridgeBundle())).InstallAsync(null, default);
+        string[] files = Directory.GetFiles(_root, "*", SearchOption.AllDirectories);
+        var asInstalled = new Dictionary<string, UnixFileMode>();
+        foreach (string file in files)
+        {
+            asInstalled[file] = File.GetUnixFileMode(file);
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        TorInstaller.EnsureMatchesManifest(installed.Path);
+        foreach ((string file, UnixFileMode mode) in asInstalled)
+        {
+            Assert.True(mode == File.GetUnixFileMode(file), $"{Path.GetFileName(file)} is {File.GetUnixFileMode(file)}, not {mode}");
+        }
+    }
+
+    [Fact]
     public async Task AChangeInTheTransportsStopsTheStart()
     {
         InstalledTor installed = await BridgeInstaller(Serve(BridgeBundle())).InstallAsync(null, default);

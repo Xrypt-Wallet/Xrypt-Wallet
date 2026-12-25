@@ -419,6 +419,11 @@ public sealed class WalletRpcInstaller
                 $"monero-wallet-rpc at '{binaryPath}' was not started: {reason} " + UnsafeInstallHelp);
         }
 
+        if (matches == true)
+        {
+            RestrictedFiles.RestoreOwnerExecute(binaryPath);
+        }
+
         if (matches is null && checkOwnCopy)
         {
             // The user's own copy must match the hash chosen in Settings when the host app set up a policy.

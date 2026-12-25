@@ -726,10 +726,10 @@
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Text="Encrypted vault backup" Classes="h2" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.BackupCard.Info" Title="Encrypted vault backup" Summary="Keep backups private, especially if you use a duress password."
-                                                        Detail="The backup is a password-protected copy of wallets.dat. Older backups can still contain wallets erased by a duress wipe.&#10;&#10;Lock the vault before restoring. Xrypt keeps the previous vault beside the restored copy. A duress wipe also removes these local copies."/>
+                                                        Detail="The backup is a password-protected copy of wallets.dat. Older backups can still contain wallets erased by a duress wipe.&#10;&#10;Lock the vault before restoring. Xrypt keeps the previous vault beside the restored copy until you delete it here. A duress wipe also removes these local copies."/>
                                         </StackPanel>
                                     </Grid>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <WrapPanel ItemSpacing="8" LineSpacing="8">
                                         <Button AutomationProperties.AutomationId="Settings.ExportVault" AutomationProperties.Name="Export backup" Command="{Binding ExportVaultCommand}" IsEnabled="{Binding VaultExists}">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <c:Icon Data="{StaticResource IconDownload}" Width="16" Height="16"/>
@@ -742,7 +742,13 @@
                                                 <TextBlock Text="Restore from backup…"/>
                                             </StackPanel>
                                         </Button>
-                                    </StackPanel>
+                                        <Button AutomationProperties.AutomationId="Settings.DeleteKeptCopies" AutomationProperties.Name="Delete kept copies" Command="{Binding DeleteKeptCopiesCommand}" IsVisible="{Binding HasKeptCopies}" IsEnabled="{Binding !Busy}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <c:Icon Data="{StaticResource IconTrash}" Width="16" Height="16"/>
+                                                <TextBlock Text="Delete kept copies…"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
                                     <TextBlock AutomationProperties.AutomationId="Settings.BackupResult" AutomationProperties.LiveSetting="Polite" Text="{Binding BackupResult}" Classes="result"
                                                IsVisible="{Binding BackupResult, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                Foreground="{Binding BackupOk, Converter={x:Static conv:BoolToBrushConverter.OkWarn}}"/>
@@ -884,7 +890,7 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- Switching on automatic destroy: the question, over the whole screen -->
+        <!-- Switching on automatic destroy, or deleting the kept vault copies: the question, over the whole screen -->
         <v:DestroyConfirmView Grid.RowSpan="2" DataContext="{Binding DestroyConfirm}"/>
     </Grid>
 </UserControl>

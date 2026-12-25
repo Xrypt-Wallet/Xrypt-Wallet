@@ -108,6 +108,11 @@ public class RestrictedFilesTests : IDisposable
         File.SetUnixFileMode(vault, Loose);
         File.SetUnixFileMode(log, Loose);
 
+        // On macOS the installed programs lie below the data folder and must still start.
+        string program = Path.Combine(Directory.CreateDirectory(Path.Combine(data, "tor", "v1")).FullName, "tor");
+        File.WriteAllText(program, "p");
+        File.SetUnixFileMode(program, Loose | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+
         string outside = Path.Combine(_dir, "not-ours.txt");
         File.WriteAllText(outside, "x");
         File.SetUnixFileMode(outside, Loose);
@@ -119,6 +124,7 @@ public class RestrictedFilesTests : IDisposable
         Assert.Equal(RestrictedFiles.OwnerDirectory, File.GetUnixFileMode(logs));
         Assert.Equal(RestrictedFiles.OwnerFile, File.GetUnixFileMode(vault));
         Assert.Equal(RestrictedFiles.OwnerFile, File.GetUnixFileMode(log));
+        Assert.Equal(RestrictedFiles.OwnerFile | UnixFileMode.UserExecute, File.GetUnixFileMode(program));
         Assert.Equal(Loose, File.GetUnixFileMode(outside)); // the symbolic link target keeps its mode
     }
 

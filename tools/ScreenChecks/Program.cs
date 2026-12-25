@@ -292,6 +292,7 @@ internal static partial class Program
         CheckRowsStylesAndContrast(outDir);
         CheckWrongPasswords();
         CheckVaultRecovery(outDir);
+        CheckKeptCopies(outDir);
         CheckReview103Browser();
         CheckAutoDestroy(outDir);
         CheckReview103SendAndWallet(outDir);

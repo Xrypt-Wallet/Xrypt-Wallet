@@ -226,8 +226,10 @@ public sealed class SecretTextBox : TextBox
             return; // TextBox would paste into Text
         }
 
+        // The event names the clipboard the paste is from: a middle click on X11 pastes the PRIMARY selection, and the
+        // regular clipboard in its place would put another text behind the mask.
         e.Handled = true;
-        if (IsReadOnly || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        if (IsReadOnly || ((e as PastingFromClipboardEventArgs)?.Clipboard ?? TopLevel.GetTopLevel(this)?.Clipboard) is not { } clipboard)
         {
             return;
         }

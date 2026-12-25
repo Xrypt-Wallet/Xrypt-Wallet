@@ -70,6 +70,12 @@ which slot opened.
   the vault a restore replaces: `<vault>.replaced-yyyyMMdd-HHmmss`, with `-2`, `-3` and so on added while the name is
   taken (`IOException` past `-999`). `File.Replace` overwrites an existing backup name, so never pass it one that a
   copy already has.
+- `KeptCopies(vaultPath)` lists the files with such a dated name beside the vault, by name, without the recovery
+  copy. `DeleteKeptCopies(vaultPath)` overwrites and deletes them as a duress wipe does and touches neither the vault nor
+  its recovery copy. It deletes nothing and throws when the vault cannot be read (`IOException`) or is damaged
+  (`InvalidDataException`), and throws `IOException` when a copy is still there because another program holds it. Call it
+  only when the user asked for it.
+- `OpenVault.IsRestoredFromCopy` is true for a session that `RecoverSession` opened, whichever password it was.
 
 Wipe-on-duress fires on `Unlock`, `OpenSession` and `ChangePassword` (never on `CheckPassword`, which only checks)
 when the opened profile carries `WipeOtherSlotOnUnlock`. The other
@@ -305,7 +311,8 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
   written), `AppendAllText` (the open itself refuses a link at the name: `O_NOFOLLOW` on Linux and macOS, and on
   Windows the name is opened without following it and a symbolic link or junction is refused; a missing file is
   created exclusively; another kind of reparse point and other Unix systems keep a check followed by the open),
-  `Tighten`, and `TightenTree` (the startup sweep, which never follows symbolic links). On
+  `Tighten`, and `TightenTree` (the startup sweep, which never follows symbolic links and leaves a file its owner may
+  execute executable for the owner). On
   Windows a file it creates gets a protected access list that admits only the user, SYSTEM and Administrators, and
   `Tighten` applies the same list to an existing file; `EnsureDirectory` and `TightenTree` do nothing extra there. The
   vault, settings and log writers all go through it.

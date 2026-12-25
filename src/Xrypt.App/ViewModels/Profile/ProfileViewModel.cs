@@ -230,8 +230,20 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     {
         WalletCredentials first = Profile.ActiveWallet ?? throw new InvalidOperationException("The vault contains no wallet.");
         Switch(first.Id);
+        if (_session is { IsRestoredFromCopy: true })
+        {
+            SessionNotice?.Invoke(RestoredFromCopyNotice);
+        }
+
         return Active!;
     }
+
+    /// <summary>The notice after the lock screen restored the vault from its copy. It is the same for every password and every
+    /// vault, so it does not say whether a file was kept: a missing vault leaves none, and neither does a wipe.</summary>
+    internal const string RestoredFromCopyNotice =
+        "Your vault was restored from its copy. If a damaged file was replaced, it can still lie beside the vault under a dated name, " +
+        "and someone who finds both files can see which parts of the vault changed since. " +
+        "Settings, Vault & backup can delete such a file.";
 
     /// <summary>Brings a wallet on screen, starting its backend the first time.</summary>
     public void Switch(string id)

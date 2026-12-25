@@ -504,7 +504,8 @@ public static class RestrictedFiles
 
     /// <summary>
     /// Narrows a data folder at startup for installs whose files predate these modes: <paramref name="directory"/>
-    /// becomes 0700, files below it 0600 and folders 0700. Symbolic links are neither followed nor changed.
+    /// becomes 0700, files below it 0600 and folders 0700. A file its owner may execute keeps that (0700), since on macOS
+    /// the installed monero-wallet-rpc and tor lie below the data folder. Symbolic links are neither followed nor changed.
     /// </summary>
     public static void TightenTree(string directory)
     {
@@ -539,12 +540,36 @@ public static class RestrictedFiles
 
             try
             {
-                File.SetUnixFileMode(entry.FullName, OwnerFile);
+                File.SetUnixFileMode(entry.FullName, OwnerFile | (File.GetUnixFileMode(entry.FullName) & UnixFileMode.UserExecute));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A file that cannot be changed does not stop the rest of the sweep.
             }
+        }
+    }
+
+    /// <summary>Gives the owner back the right to execute <paramref name="path"/>, a program or library that Xrypt installed
+    /// and has just checked against its record: up to 1.1.0 every start on macOS took it away. Best effort, since a start that
+    /// still fails says so itself.</summary>
+    internal static void RestoreOwnerExecute(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            UnixFileMode mode = File.GetUnixFileMode(path);
+            if ((mode & UnixFileMode.UserExecute) == 0)
+            {
+                File.SetUnixFileMode(path, mode | UnixFileMode.UserExecute);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The start of the program reports it.
         }
     }
 
