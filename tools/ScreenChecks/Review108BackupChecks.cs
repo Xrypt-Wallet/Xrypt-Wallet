@@ -573,6 +573,17 @@ internal static partial class Program
                     add.RestorePassphrase.Set(BackupPassphrase);
                     Run(add.OpenBackupCommand.ExecuteAsync(null));
                     bool tampered = add.Error == AddWalletViewModel.BackupNotOpenedText && add.Mode == 4 && add.ImportMnemonic.Length == 0;
+
+                    // The memory the file asks for is refused: the screen says so and stays.
+                    add.OpeningBackupForCheck = () => throw new InsufficientMemoryException();
+                    add.RestorePassphrase.Set(BackupPassphrase);
+                    Task refused = add.OpenBackupCommand.ExecuteAsync(null);
+                    if (!Finished(refused, 30) || refused.IsFaulted || add.Error != AddWalletViewModel.BackupNeedsMemoryText || add.Busy || add.Mode != 4)
+                    {
+                        failed.Add($"{theme}: memory refused: {refused.Exception?.InnerException?.GetType().Name ?? "no exception"}, error '{add.Error}', busy={add.Busy}, mode {add.Mode}");
+                    }
+
+                    add.OpeningBackupForCheck = null;
                     if (!waits || !wrong || !tampered)
                     {
                         failed.Add($"{theme}: Add waits for the backup={waits} ('{add.Error}'), wrong passphrase refused={wrong}, changed byte refused alike={tampered}");

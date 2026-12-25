@@ -1,7 +1,7 @@
-# Publishes Xrypt for x64 Windows the way the release workflow does (.github/workflows/release.yml): one
-# self-contained executable, release\win-x64\Xrypt.exe, with the documents that travel with it. Run build.ps1 first,
-# since a release runs the same unit tests before it publishes. The installers (Inno Setup and MSI) are built only
-# by the release workflow.
+# Publishes Xrypt for x64 Windows on Windows: one self-contained executable, release\win-x64\Xrypt.exe, with the
+# documents that travel with it. The result runs, but it is not the bytes of the released program, which is built on
+# Linux; tools/repro-build.sh builds those. Run build.ps1 first, since a release runs the same unit tests before it
+# publishes. tools\build-installers.ps1 builds the installers (Inno Setup and MSI) from a zip of the result.
 #
 # Needs the .NET SDK named in global.json, and Git for Windows, whose bash and openssl run tools/runtime-packs.sh.
 #

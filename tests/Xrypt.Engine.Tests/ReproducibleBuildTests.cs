@@ -97,9 +97,12 @@ public sealed class ReproducibleBuildTests
         string script = Read("tools", "build-installers.ps1");
         Assert.Contains("$product = Get-ContentGuid 'product'", script, StringComparison.Ordinal);
         Assert.Contains("$package = Get-ContentGuid 'package'", script, StringComparison.Ordinal);
-        foreach (Match source in Regex.Matches(wxs, @"\$\(var\.RepoDir\)\\installer\\([^""]+)"))
+        string parts = Regex.Match(script, @"\$parts = .*?Join-Path \$root \$_ \}\)", RegexOptions.Singleline).Value;
+        string[] sources = Regex.Matches(wxs, @"\$\(var\.RepoDir\)\\([^""]+)").Select(m => m.Groups[1].Value).ToArray();
+        Assert.NotEmpty(sources);
+        foreach (string source in sources.Append(@"installer\Xrypt.wxs"))
         {
-            Assert.Contains($"'{source.Groups[1].Value}'", script, StringComparison.Ordinal); // every file of the repository in the package counts
+            Assert.Contains($"'{source}'", parts, StringComparison.Ordinal); // every file of the repository in the package counts
         }
 
         string[] packed = Regex.Matches(wxs, @"\$\(var\.SourceDir\)\\([^""]+)").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal).ToArray();

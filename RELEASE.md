@@ -25,6 +25,9 @@ The result is `release/win-x64/Xrypt.exe`, one file of roughly 70 to 90 MB, sinc
 carries the program icon, can be copied anywhere, and needs nothing else installed. The first start can take a
 moment, because a single-file program unpacks its native libraries to a temporary folder once.
 
+This builds a program that runs, but not the bytes of the released `Xrypt.exe`, which is built on Linux; for that, see
+[Reproducible archives and installers](#reproducible-archives-and-installers).
+
 ## Windows installers
 
 Both installers are in the repository: `installer/Xrypt.iss` (Inno Setup 6, the setup program) and
@@ -50,8 +53,10 @@ On Linux:
 This builds a program that runs, but not the bytes of the released archive; for that, see
 [Reproducible archives and installers](#reproducible-archives-and-installers).
 
-On macOS, publish with `-r osx-x64` (Intel) or `-r osx-arm64` (Apple Silicon). A macOS program from an unidentified
-developer needs a right-click and Open the first time, or code signing and notarization for distribution.
+On macOS, publish with `-r osx-x64` (Intel) or `-r osx-arm64` (Apple Silicon). The program is
+not signed with an Apple certificate or notarized, so macOS refuses to open it the first time. After that first try,
+allow it under System Settings, Privacy & Security, with Open Anyway. On macOS 14 and earlier, a right-click and Open
+also works.
 
 `SelfContained` and `PublishSingleFile` apply only when publishing (`_IsPublishing`), so a plain
 `dotnet publish -r <rid>` produces the single file while ordinary builds stay framework-dependent. Publishing writes

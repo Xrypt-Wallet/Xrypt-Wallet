@@ -342,7 +342,7 @@
                             <c:Icon Data="{StaticResource IconRefresh}" Classes.spin="{Binding RefreshCommand.IsRunning}"/>
                         </Button>
                         <Button Classes="icon" Width="40" Height="40" AutomationProperties.AutomationId="Wallet.Lock" AutomationProperties.Name="Lock" Command="{Binding LockCommand}"
-                                ToolTip.Tip="Lock all wallets and shred temporary files (Ctrl+L)">
+                                ToolTip.Tip="{x:Static vm:WalletViewModel.LockTip}">
                             <c:Icon Data="{StaticResource IconLock}" Width="17" Height="17"/>
                         </Button>
                     </StackPanel>
@@ -362,7 +362,7 @@
                         <TextBlock Text="XMR" Classes="mono" FontSize="13" VerticalAlignment="Bottom"
                                    Margin="0,0,0,10" Foreground="{DynamicResource TextSecondary}"/>
                         <Button Classes="ghost icon" VerticalAlignment="Bottom" Margin="0,0,0,3"
-                                AutomationProperties.AutomationId="Wallet.HideBalances" AutomationProperties.Name="Show or hide amounts" Command="{Binding ToggleBalancesCommand}" ToolTip.Tip="Show or hide amounts (Ctrl+H)">
+                                AutomationProperties.AutomationId="Wallet.HideBalances" AutomationProperties.Name="Show or hide amounts" Command="{Binding ToggleBalancesCommand}" ToolTip.Tip="{x:Static vm:WalletViewModel.HideAmountsTip}">
                             <Panel>
                                 <c:Icon Data="{StaticResource IconEye}" IsVisible="{Binding !HideBalances}"/>
                                 <c:Icon Data="{StaticResource IconEyeOff}" IsVisible="{Binding HideBalances}"/>

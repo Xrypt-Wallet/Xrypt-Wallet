@@ -109,7 +109,8 @@ try {
     Write-Host "==> MSI package, with WiX Toolset $wixVersion in $wixDir"
     $sha = [Security.Cryptography.SHA256]::Create()
     $parts = @($files | ForEach-Object { Join-Path $source $_ }) +
-        @('Xrypt.wxs', 'License.rtf', 'art\msi-banner.bmp', 'art\msi-dialog.bmp' | ForEach-Object { Join-Path $root "installer\$_" })
+        @('installer\Xrypt.wxs', 'installer\License.rtf', 'installer\art\msi-banner.bmp', 'installer\art\msi-dialog.bmp',
+          'src\Xrypt.App\Assets\app.ico' | ForEach-Object { Join-Path $root $_ })
     $content = "$numeric`n$seconds`nWiX $wixVersion`n"
     foreach ($part in $parts) { $content += "$([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($part)))) $(Split-Path $part -Leaf)`n" }
     # A version 8 UUID (RFC 9562), whose value is up to its maker: here the hash of the purpose and the content.

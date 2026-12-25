@@ -118,8 +118,9 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
     /// <summary>Gets the network route, the built-in Tor for a new install, or Direct (see <see
     /// cref="RouteChoiceViewModel"/>). This screen is shown while no vault exists; should one appear meanwhile (a
-    /// restore from Settings), Settings decide again.</summary>
-    public RouteChoiceViewModel Route { get; } = new(offered: !VaultStore.Exists(AppServices.Instance.VaultPath));
+    /// restore from Settings), Settings decide again. They also decide while a copy of a missing vault is still here, since
+    /// its wallets would use the route chosen here once it is restored.</summary>
+    public RouteChoiceViewModel Route { get; } = new(offered: !VaultStore.IsLockedHere(AppServices.Instance.VaultPath));
 
     /// <summary>Gets the public node list (the same list as in Settings); picking one fills node and
     /// network.</summary>
@@ -419,6 +420,9 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     public BackupSaving Backups { get; } = new();
 
     public event Action? Created;
+
+    /// <summary>Gets whether the vault is being written, which cannot be stopped; the lock screen follows.</summary>
+    [ObservableProperty] private bool _sealing;
 
     /// <summary>Gets whether the screen was opened from the lock screen of a missing vault, whose copy can still be
     /// restored there, so there is a screen to go back to.</summary>
@@ -1341,7 +1345,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     internal async Task SealVaultAsync(WalletCredentials main, WalletCredentials? duress, char[] mainChars, char[]? duressChars)
     {
         string vaultPath = VaultPathForCheck ?? AppServices.Instance.VaultPath;
-        await Task.Run(() =>
+        Task writing = Task.Run(() =>
         {
             using var mainPw = PinnedSecret.FromPassword(mainChars); // FromPassword zeroes mainChars
             PinnedSecret? duressPw = duressChars is null ? null : PinnedSecret.FromPassword(duressChars);
@@ -1354,6 +1358,15 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                 duressPw?.Dispose();
             }
         });
+        Sealing = true;
+        try
+        {
+            await writing;
+        }
+        finally
+        {
+            Sealing = false;
+        }
 
         Route.SaveWithTheVault(); // the route goes with the vault, chosen or left at the default
 

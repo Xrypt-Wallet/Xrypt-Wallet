@@ -779,9 +779,29 @@ internal static partial class Program
             now += Minutes(2);
             bool clearedAt6 = shell.CloseIdleLockedSettings() && create.RealMnemonic.Length == 0 && !create.RealSeedGenerated
                               && create.MainPassword.Length == 0 && ReferenceEquals(shell.Current, create);
-            Expect(keptAt4 && clearedAt6,
+
+            // The shell that shows the create screen of a first run also runs the watch, though no gate opened before it.
+            string vaultPath = AppServices.Instance.VaultPath;
+            var first = new MainWindowViewModel(new StartupViewModel(preview: true));
+            bool watched;
+            try
+            {
+                AppServices.Instance.VaultPath = Path.Combine(Path.GetTempPath(), "xrt-no-vault-" + Guid.NewGuid().ToString("N"), "wallets.dat");
+                first.OpenSettingsCommand.Execute(null);
+                bool before = first.IdleWatchRunning;
+                ((SettingsViewModel)first.Current).CloseCommand.Execute(null);
+                watched = !before && first.Current is CreateWalletViewModel && first.IdleWatchRunning;
+            }
+            finally
+            {
+                AppServices.Instance.VaultPath = vaultPath;
+                first.Current = new NothingShown();
+                first.CloseIdleLockedSettings();
+            }
+
+            Expect(keptAt4 && clearedAt6 && watched && !first.IdleWatchRunning,
                 "Idle create screen ok: the first-vault create screen keeps its seed until the idle lock time, then clears it as a lock would.",
-                $"Idle create screen: kept before the idle time={keptAt4}, cleared after it={clearedAt6}");
+                $"Idle create screen: kept before the idle time={keptAt4}, cleared after it={clearedAt6}, watched on a first run={watched}, watch ended={!first.IdleWatchRunning}");
 
             // The shell's idle watch runs on a timer and also counts wall time, so left on the create screen it would go
             // on clearing every secret field of this process (SecretText.ClearAll) each idle period, in the checks

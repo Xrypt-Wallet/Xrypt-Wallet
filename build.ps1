@@ -57,5 +57,5 @@ Optional checks, which CI also runs on every push:
   $env:XRYPT_WALLET_RPC = 'C:\path\to\monero-wallet-rpc.exe'; $env:XRYPT_DAEMON = 'http://127.0.0.1:18081'; $env:XRYPT_NETWORK = 'regtest'
   dotnet test tests/Xrypt.Chain.Tests -c Release
 
-A release build: .\publish-windows.ps1
+A single-file build: .\publish-windows.ps1 (RELEASE.md says how to build the bytes of a release)
 '@

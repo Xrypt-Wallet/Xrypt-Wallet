@@ -79,15 +79,7 @@ public sealed partial class WalletRpcSetupViewModel : ViewModelBase
             var installer = new WalletRpcInstaller(AppServices.Instance.WalletRpcInstallRoot, proxy);
             var progress = new Progress<InstallProgress>(Report); // created on the UI thread, so progress reports arrive there
             InstalledWalletRpc installed = await installer.InstallAsync(progress, _cts.Token);
-
-            AppServices.Instance.Settings.WalletRpcBinaryPath = installed.Path;
-            AppServices.Instance.SaveSettings();
-
-            Succeeded = true;
-            ResultText = $"monero-wallet-rpc {installed.Version} is installed. The binaryFate signature and the checksum of the download " +
-                         "were verified, and it started on this computer.";
-            Log.Info("Installed monero-wallet-rpc " + installed.Version + " (signature and checksum verified).");
-            Installed?.Invoke(installed);
+            Use(installed);
         }
         catch (OperationCanceledException)
         {
@@ -113,6 +105,38 @@ public sealed partial class WalletRpcSetupViewModel : ViewModelBase
             Installing = false;
             _cts.Dispose();
             _cts = null;
+        }
+    }
+
+    /// <summary>Configures the program that was just installed and verified.</summary>
+    internal void Use(InstalledWalletRpc installed)
+    {
+        AppServices.Instance.Settings.WalletRpcBinaryPath = installed.Path;
+        string unsaved = SaveUse();
+        IsSaved = unsaved.Length == 0;
+        Succeeded = true;
+        ResultText = $"monero-wallet-rpc {installed.Version} is installed. The binaryFate signature and the checksum of the download " +
+                     "were verified, and it started on this computer." + (IsSaved ? string.Empty : " " + unsaved);
+        Log.Info("Installed monero-wallet-rpc " + installed.Version + " (signature and checksum verified).");
+        Installed?.Invoke(installed);
+    }
+
+    /// <summary>Gets whether the last install was also saved as the program to use.</summary>
+    internal bool IsSaved { get; private set; }
+
+    /// <summary>Saves the program just taken into use. Returns what to say when the settings could not be written, which is
+    /// no failure of the program and leaves it in use, or an empty string.</summary>
+    internal static string SaveUse()
+    {
+        try
+        {
+            AppServices.Instance.SaveSettings();
+            return string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("Saving settings failed: " + ex.GetType().Name);
+            return "It is in use now, but the choice could not be saved for the next start: " + ex.Message;
         }
     }
 

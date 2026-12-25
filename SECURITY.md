@@ -277,8 +277,8 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   fails, hangs for 5 s, or prints a layout the parser does not read, the answer is unknown and nothing is sent. A
   future macOS that changes the layout therefore stops wallets from opening until a release follows it; it
   never lets one through. The pid is read only from its place before the fixed fields that end a row, so a
-  process name chosen by another account cannot move it. The program is not signed or notarized, so Gatekeeper asks first (see
-  [RELEASE.md](RELEASE.md)).
+  process name chosen by another account cannot move it. The program is not signed or notarized, so macOS refuses it
+  until you allow it (see [RELEASE.md](RELEASE.md)).
 - **The ring database** lives only for the session. Monero keeps it so a wallet reuses the same rings across
   a chain split, and losing it each session matters only during a contentious fork.
 - **Auto-destroy.** Whoever holds the duress password can turn auto-destroy on and set it off, which destroys
@@ -1046,10 +1046,10 @@ program, is tied to the program's lifetime (a kill-on-close job object on Window
 
 A new install (no settings file and no vault) starts with "Built-in Tor" chosen. The first-run screens offer
 Direct as the other choice and save the choice at once. An existing settings file is never changed, and one
-that does not state a route reads as Direct. The route is offered only while there is no vault. After that it
-changes in Settings, behind the password. On a new install the startup setup card and Set up your vault also
-offer the Tor installer, and say that this one download goes directly to torproject.org, since Tor cannot
-download itself.
+that does not state a route reads as Direct. The route is offered only while there is no vault, nor a copy of one
+whose file is missing. After that it changes in Settings, behind the password. On a new install the startup setup
+card and Set up your vault also offer the Tor installer, and say that this one download goes directly to
+torproject.org, since Tor cannot download itself.
 
 What goes through it is each wallet backend's node traffic (`monero-wallet-rpc --proxy`), the program's own
 node checks (sync height, node tests) and the monero-wallet-rpc download. It fails closed. While Tor is chosen

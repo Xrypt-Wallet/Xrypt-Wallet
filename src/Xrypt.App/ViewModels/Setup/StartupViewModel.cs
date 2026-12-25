@@ -46,8 +46,9 @@ public sealed partial class StartupViewModel : ViewModelBase
     public WalletRpcSetupViewModel Setup { get; } = new();
 
     /// <summary>Gets the first-run route choice on the setup card, before the download, which uses that route. It is
-    /// not offered when this computer has a vault; Settings, behind the password, change the route then.</summary>
-    public RouteChoiceViewModel Route { get; } = new(offered: !VaultStore.Exists(AppServices.Instance.VaultPath), heading: false);
+    /// not offered when this computer has a vault or the copy of a missing one; Settings, behind the password, change the
+    /// route then.</summary>
+    public RouteChoiceViewModel Route { get; } = new(offered: !VaultStore.IsLockedHere(AppServices.Instance.VaultPath), heading: false);
 
     /// <summary>Gets or sets the file picker supplied by the view, which returns the chosen path or
     /// null.</summary>
@@ -67,7 +68,13 @@ public sealed partial class StartupViewModel : ViewModelBase
 
     public StartupViewModel()
     {
-        Setup.Installed += installed => _ = ContinueAfterInstallAsync();
+        Setup.Installed += installed =>
+        {
+            if (Setup.IsSaved) // otherwise the result is there to read until the user goes on
+            {
+                _ = ContinueAfterInstallAsync();
+            }
+        };
         Route.Changed += Setup.RouteChanged;
         _ = RunAsync();
     }
@@ -140,7 +147,7 @@ public sealed partial class StartupViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
-            // app closing
+            // the screen was left
         }
         catch (Exception ex)
         {
@@ -183,6 +190,10 @@ public sealed partial class StartupViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Ends the checks when the screen is left (it is never shown again). Settings opened over it can change the
+    /// route, and the node must not be asked over the earlier one.</summary>
+    internal void Leave() => _cts.Cancel();
+
     private int _finished; // only once, so Go on racing the Finish of RunAsync cannot raise Ready twice
 
     private void Finish()
@@ -210,7 +221,7 @@ public sealed partial class StartupViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
-            return; // Go on was pressed in the meantime and has already moved on
+            return; // Go on was pressed, or Settings opened, in the meantime
         }
 
         _backendReady.TrySetResult();
@@ -254,14 +265,16 @@ public sealed partial class StartupViewModel : ViewModelBase
             string version = await MoneroDiagnostics.ProbeWalletRpcAsync(picked, verifyOwnCopy: false, _cts.Token);
             AppServices.Instance.PinProgram(picked);
             AppServices.Instance.Settings.WalletRpcBinaryPath = picked;
-            AppServices.Instance.SaveSettings();
-            ChooseResult = string.Empty;
+            ChooseResult = WalletRpcSetupViewModel.SaveUse();
             Log.Info("Startup: wallet-rpc chosen by the user: " + version);
-            _backendReady.TrySetResult();
+            if (ChooseResult.Length == 0) // otherwise it is there to read until the user goes on
+            {
+                _backendReady.TrySetResult();
+            }
         }
         catch (OperationCanceledException)
         {
-            // app closing
+            // the screen was left
         }
         catch (Exception ex)
         {

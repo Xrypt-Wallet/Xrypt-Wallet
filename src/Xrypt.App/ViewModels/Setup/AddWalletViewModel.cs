@@ -562,6 +562,10 @@ public sealed partial class AddWalletViewModel : ViewModelBase
 
     private byte[]? _backupFile;
 
+    /// <summary>Gets or sets what runs before a backup is opened, and can throw as the opening does (for the
+    /// checks).</summary>
+    internal Action? OpeningBackupForCheck { get; set; }
+
     /// <summary>Gets the name of the chosen backup file, or empty.</summary>
     [ObservableProperty] private string _backupFileName = string.Empty;
 
@@ -572,6 +576,9 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     /// these) are not told apart.</summary>
     internal const string BackupNotOpenedText =
         "That passphrase did not open the file, or the file is not an encrypted Xrypt backup, or it was changed.";
+
+    internal const string BackupNeedsMemoryText =
+        "There is not enough free memory to open this backup. Close other programs and try again.";
 
     [RelayCommand]
     private async Task ChooseBackupAsync()
@@ -625,6 +632,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             using PinnedSecret password = RestorePassphrase.ToPassword();
             (SeedBackupText.Content Content, MoneroNetwork Network)? opened = await Task.Run(() =>
             {
+                OpeningBackupForCheck?.Invoke();
                 using PinnedSecret? plain = EncryptedSeedBackup.TryOpen(password, file, out MoneroNetwork network);
                 return plain is not null && SeedBackupText.Parse(plain.Span) is { } content ? (content, network) : ((SeedBackupText.Content, MoneroNetwork)?)null;
             });
@@ -656,6 +664,15 @@ public sealed partial class AddWalletViewModel : ViewModelBase
                 (result.Content.NeedsPassphrase
                     ? " The words need a seed passphrase that is not in the file: type it below, or they open another wallet, an empty one."
                     : string.Empty);
+        }
+        catch (Exception ex)
+        {
+            // A file may ask for up to 1 GiB of memory (EncryptedSeedBackup), which the system can refuse.
+            Log.Error("Opening an encrypted backup failed", ex);
+            if (!Abandoned)
+            {
+                Error = ex is OutOfMemoryException ? BackupNeedsMemoryText : "The backup could not be opened.";
+            }
         }
         finally
         {
@@ -850,6 +867,9 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         ConfirmAddress = string.Empty;
     }
 
+    /// <summary>Gets whether the wallet is in the vault, so there is nothing to come back to on this screen.</summary>
+    internal bool Added { get; private set; }
+
     private async Task SaveAsync(WalletCredentials wallet)
     {
         if (await _profile.AddAsync(wallet) is { } error)
@@ -858,6 +878,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             return;
         }
 
+        Added = true;
         WipeSeed();
         ImportMnemonic = ImportSeedOffset = ImportSpendKey = ImportViewKey = string.Empty;
         // The profile switched to the new wallet; the shell shows it, and leaving this screen scrubs the rest.

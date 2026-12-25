@@ -216,7 +216,11 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
     public string RefreshName => StartupFailed ? "Retry" : "Refresh now";
 
-    public string RefreshTip => StartupFailed ? Status : "Refresh now (Ctrl+R)";
+    public string RefreshTip => StartupFailed ? Status : $"Refresh now ({Shortcuts.Command}+R)";
+
+    public static string LockTip => $"Lock all wallets and shred temporary files ({Shortcuts.Command}+L)";
+
+    public static string HideAmountsTip => $"Show or hide amounts ({Shortcuts.Command}+H)";
 
     /// <summary>Reports a backend failure where it stays visible (the sync line) and in the closable callout.</summary>
     internal void ShowStartupFailure(string status)

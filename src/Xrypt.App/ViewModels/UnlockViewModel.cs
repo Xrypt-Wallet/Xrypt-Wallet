@@ -99,6 +99,9 @@ public sealed partial class UnlockViewModel : ViewModelBase
         ? $"Locks itself after {minutes} min without use"
         : "Automatic locking is off";
 
+    /// <summary>Gets the footer line about the lock shortcut.</summary>
+    public static string LockShortcutNote => $"{Shortcuts.Command}+L locks";
+
     /// <summary>Raised on a correct password with the opened profile. It carries no real or decoy
     /// signal, because the vault has none.</summary>
     public event Action<OpenVault>? Unlocked;

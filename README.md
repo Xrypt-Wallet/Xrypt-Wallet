@@ -214,7 +214,8 @@ On Windows, `Xrypt-<tag>-win-x64-setup.exe` (or the `.msi`, for MSI deployments)
 without administrator rights, adds a Start menu entry and an uninstaller, and never touches the vault. Pick one of
 the two and keep to it: both install to `%LOCALAPPDATA%\Programs\Xrypt` but track it separately, so uninstalling one
 removes the program the other still lists. Binaries
-and installers are unsigned, so Windows SmartScreen and macOS Gatekeeper ask before the first run. The
+and installers are unsigned, so Windows SmartScreen asks before the first run, and macOS refuses it: after that
+first try, allow Xrypt under System Settings, Privacy & Security, with Open Anyway. The
 `...-browser-chrome.zip` and `...-browser-firefox.zip` files beside them are the optional Browser link (see
 [the guide](#pay-from-the-browser)).
 
@@ -924,7 +925,7 @@ dotnet run --project src/Xrypt.App        # run the program
   `AVALONIA_TELEMETRY_OPTOUT=1` is set. The build and publish scripts and the workflows set it, together with
   `DOTNET_CLI_TELEMETRY_OPTOUT=1`. Set both in your environment before building from an IDE or with plain `dotnet`.
 - **Visual Studio 2026.** Open `Xrypt.sln` and press F5. On Windows, `./build.ps1` does what `build.sh` does.
-- **Single-file release** for your platform: `./publish-windows.ps1` or `./publish-linux.sh`, or
+- **Single-file build** for your platform: `./publish-windows.ps1` or `./publish-linux.sh`, or
   `dotnet publish src/Xrypt.App -c Release -r <win-x64|linux-x64|osx-x64|osx-arm64>`.
 - **Windows installers.** `tools/build-installers.ps1` builds the setup program (Inno Setup 6) and the MSI (WiX Toolset 3)
   from a `win-x64` zip ([RELEASE.md](RELEASE.md#windows-installers)). The release workflow builds both with it and

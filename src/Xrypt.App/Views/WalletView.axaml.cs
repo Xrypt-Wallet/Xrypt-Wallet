@@ -30,7 +30,7 @@ public partial class WalletView : UserControl
         InitializeComponent();
 
         // The tooltip of each tab names its shortcut (Ctrl, or Cmd on macOS, plus its number).
-        string command = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
+        string command = Shortcuts.Command;
         for (int i = 0; i < Tabs.Items.Count; i++)
         {
             if (Tabs.Items[i] is TabItem tab)

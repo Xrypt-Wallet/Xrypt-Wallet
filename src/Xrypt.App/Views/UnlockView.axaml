@@ -140,7 +140,7 @@
             </WrapPanel.Styles>
             <TextBlock Text="AES-256-GCM · Argon2id"/>
             <TextBlock Text="{x:Static vm:UnlockViewModel.AutoLockNote}"/>
-            <TextBlock Text="Ctrl+L locks"/>
+            <TextBlock Text="{x:Static vm:UnlockViewModel.LockShortcutNote}"/>
         </WrapPanel>
     </Grid>
 </UserControl>

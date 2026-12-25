@@ -5,12 +5,13 @@ using Xrypt.Engine.Logging;
 namespace Xrypt.App.ViewModels;
 
 /// <summary>The network route chosen on the first run (startup setup card and Create your vault): built-in Tor, the
-/// default for a new install, or Direct. It is offered only while no vault exists; afterwards the route changes in
-/// Settings, which ask for the vault password first. A choice is saved immediately, because a first run has no password
-/// to ask for. Settings that could not be read are not decided here but in Settings, after review and save.</summary>
+/// default for a new install, or Direct. It is offered only while no vault exists, nor a copy of a missing one;
+/// afterwards the route changes in Settings, which ask for the vault password first. A choice is saved immediately,
+/// because a first run has no password to ask for. Settings that could not be read are not decided here but in Settings,
+/// after review and save.</summary>
 public sealed partial class RouteChoiceViewModel : ViewModelBase
 {
-    /// <param name="offered">False when this computer has a vault; nothing is shown or looked up then.</param>
+    /// <param name="offered">False when this computer has a vault or the copy of one; nothing is shown or looked up then.</param>
     /// <param name="heading">Whether to show a heading (Create your vault); the setup card keeps it to one
     /// row.</param>
     public RouteChoiceViewModel(bool offered, bool heading = true)
@@ -128,13 +129,13 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Saves the current route once the vault exists, whether it was chosen or left at the offered default. A
-    /// default that was never written would make the next start find a vault without settings and wait for Settings
-    /// showing Direct, so a first run that ended before any other save would return closed and on a different route
-    /// than the one shown.</summary>
+    /// <summary>Saves the current route once the vault exists, whether it was chosen, left at the offered default or not
+    /// offered (a new vault in place of a missing one). A default that was never written would make the next start find a
+    /// vault without settings and wait for Settings showing Direct, so a first run that ended before any other save would
+    /// return closed and on a different route than the one shown.</summary>
     internal void SaveWithTheVault()
     {
-        if (!CanChoose)
+        if (AppServices.Instance.Settings.NeedsReview)
         {
             return; // unreadable settings are decided and saved in Settings
         }

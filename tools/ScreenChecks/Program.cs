@@ -311,6 +311,7 @@ internal static partial class Program
         CheckOfflineSigning(outDir);
         CheckReview110();
         CheckLostSettings();
+        CheckSetupFlows(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

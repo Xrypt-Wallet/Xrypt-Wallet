@@ -146,11 +146,18 @@ internal static partial class Program
             }
 
             backWindow.Close();
-            var firstRun = new MainWindow { DataContext = new MainWindowViewModel(new CreateWalletViewModel()), Width = 1080, Height = 760 };
+            app.VaultPath = Path.Combine(root, "first-run", "wallets.dat"); // no vault and no copy of one
+            var firstShell = new MainWindowViewModel(new StartupViewModel(preview: true));
+            var firstRun = new MainWindow { DataContext = firstShell, Width = 1080, Height = 760 };
             firstRun.Show();
+            firstShell.OpenSettingsCommand.Execute(null);
+            ((SettingsViewModel)firstShell.Current).CloseCommand.Execute(null); // the shell builds the create screen, as after the splash
             Settle();
-            bool noBackOnFirstRun = !Find<Button>(firstRun, "Create.Back").IsEffectivelyVisible;
+            bool noBackOnFirstRun = firstShell.Current is CreateWalletViewModel { CanGoBack: false } && !Find<Button>(firstRun, "Create.Back").IsEffectivelyVisible;
             firstRun.Close();
+            firstShell.Current = new NothingShown();
+            firstShell.CloseIdleLockedSettings(); // one turn off the create screen ends its idle watch
+            app.VaultPath = path;
             Expect(backOffered && wentBack && noBackOnFirstRun, "New vault instead ok: Back returns to the lock screen, which still offers the copy, and a first run has no Back.",
                 $"New vault instead: back offered={backOffered}, went back={wentBack}, none on a first run={noBackOnFirstRun}");
 

@@ -47,5 +47,6 @@ Optional checks, which CI also runs on every push:
   XRYPT_WALLET_RPC=/path/to/monero-wallet-rpc XRYPT_DAEMON=http://127.0.0.1:18081 XRYPT_NETWORK=regtest \
     dotnet test tests/Xrypt.Chain.Tests -c Release
 
-A release build: ./publish-linux.sh on Linux, publish-windows.ps1 on Windows.
+A single-file build: ./publish-linux.sh on Linux, publish-windows.ps1 on Windows (RELEASE.md says how to build the
+bytes of a release).
 EOF

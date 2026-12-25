@@ -63,7 +63,7 @@ public enum PaymentOffer
     /// outside.</summary>
     SecureWallet,
 
-    /// <summary>No vault exists yet.</summary>
+    /// <summary>No vault exists yet, nor a copy of a missing one.</summary>
     NoVault,
 }
 
@@ -90,9 +90,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowsSettingsButton))]
     private bool _destroying;
 
-    /// <summary>Gets whether the gear is shown: not over Settings and not while a destroy is pending (the Settings gate
-    /// takes a password).</summary>
-    public bool ShowsSettingsButton => !SettingsOpen && !Destroying;
+    /// <summary>Gets whether the gear is shown: not over Settings, not while a destroy is pending (the Settings gate
+    /// takes a password), and not while a new vault is written, since the lock screen that follows would take the place
+    /// of the Settings and of what was changed in them.</summary>
+    public bool ShowsSettingsButton => !SettingsOpen && !Destroying && Current is not CreateWalletViewModel { Sealing: true };
 
     private ProfileViewModel? _profile;
 
@@ -269,6 +270,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private readonly IdleWatch _lockedSettingsIdle = new(SteadyClock.Now(), DateTime.UtcNow);
     private DispatcherTimer? _lockedSettingsTimer;
 
+    /// <summary>Gets whether the timer of the idle watch runs (for the checks).</summary>
+    internal bool IdleWatchRunning => _lockedSettingsTimer is not null;
+
     /// <summary>Watches the Settings gate, or the Settings it opened, while no wallet is open, the same way a
     /// wallet is watched: the idle lock time closes them (back to the lock screen), as it would lock a
     /// wallet.</summary>
@@ -434,6 +438,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private CreateWalletViewModel BuildCreate(bool canGoBack = false)
     {
         var vm = new CreateWalletViewModel { CanGoBack = canGoBack };
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CreateWalletViewModel.Sealing))
+            {
+                OnPropertyChanged(nameof(ShowsSettingsButton));
+            }
+        };
         vm.BackRequested += () =>
         {
             if (ReferenceEquals(Current, vm))
@@ -574,9 +585,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>Discards the input of a screen that is left. A create screen is never shown again (closing Settings
-    /// builds a new one), nor are an unlock screen, the Settings gate or Settings. An add wallet screen returns after
-    /// Settings opened over it (keeping its input until then) and is left for good from anywhere else, as is the secure
-    /// wallet screen (a typed passphrase, its keys while the address is shown).</summary>
+    /// builds a new one), nor are the startup splash, an unlock screen, the Settings gate or Settings. An add wallet
+    /// screen returns after Settings opened over it (keeping its input until then) and is left for good from anywhere
+    /// else, as is the secure wallet screen (a typed passphrase, its keys while the address is shown).</summary>
     partial void OnCurrentChanged(ViewModelBase? oldValue, ViewModelBase newValue)
     {
         if (ReferenceEquals(oldValue, newValue))
@@ -587,6 +598,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         ClearPairAsk();
         switch (oldValue)
         {
+            case StartupViewModel startup:
+                startup.Leave();
+                break;
             case CreateWalletViewModel create:
                 create.Leave();
                 break;
@@ -686,9 +700,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private void OpenSettings()
     {
-        if (SettingsOpen || Destroying)
+        if (!ShowsSettingsButton)
         {
-            return; // a vault being destroyed accepts no password, the gate included
+            return; // a vault being destroyed accepts no password, the gate included, and one being written is waited for
         }
 
         // Locked with a vault on this computer: Settings choose the program that receives the seeds at
@@ -739,12 +753,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             SettingsOpen = false;
             _addWalletUnderSettings = null;
 
-            // With a wallet open, return to it (or to the screen Settings came from). Otherwise rebuild the
+            // With a wallet open, return to it (or to the screen Settings came from). An Add wallet screen that added
+            // its wallet in the meantime is done, and that wallet is the open one. Otherwise rebuild the
             // create or unlock screen so it picks up any node or network default just changed in Settings,
             // which the earlier instance would still hold.
             if (_profile is { Active: { } active })
             {
-                Current = before is AddWalletViewModel ? before : active;
+                Current = before is AddWalletViewModel { Added: false } ? before : active;
+                if (before is AddWalletViewModel { Added: true } done)
+                {
+                    done.Leave();
+                }
             }
             else
             {
@@ -797,7 +816,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     internal PaymentOffer OfferPayment(OutsidePayment payment)
     {
         ArgumentNullException.ThrowIfNull(payment);
-        if (!VaultStore.Exists(AppServices.Instance.VaultPath))
+        if (!VaultStore.IsLockedHere(AppServices.Instance.VaultPath))
         {
             return PaymentOffer.NoVault;
         }
@@ -911,7 +930,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return new CompanionStatus("unlocked", wallet.CompanionNetwork, wallet.IsViewOnly, wallet.IsReady);
         }
 
-        return new CompanionStatus(VaultStore.Exists(AppServices.Instance.VaultPath) ? "locked" : "setup", null, false, false);
+        return new CompanionStatus(VaultStore.IsLockedHere(AppServices.Instance.VaultPath) ? "locked" : "setup", null, false, false);
     }
 
     /// <summary>Creates a new receive address of the wallet on screen. This happens only while the wallet
@@ -922,7 +941,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     {
         if (_profile is not { Active: { } wallet })
         {
-            return new CompanionAddress(null, string.Empty, VaultStore.Exists(AppServices.Instance.VaultPath)
+            return new CompanionAddress(null, string.Empty, VaultStore.IsLockedHere(AppServices.Instance.VaultPath)
                 ? new CompanionError(CompanionErrors.Locked, "Unlock Xrypt to receive an address.")
                 : new CompanionError(CompanionErrors.NoVault, "Xrypt has no wallet yet. Set one up first."));
         }
