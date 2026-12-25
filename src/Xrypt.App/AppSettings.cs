@@ -199,20 +199,23 @@ public sealed class AppSettings
     /// is shown as it was. Not saved.</summary>
     internal bool RouteUnknown { get; set; }
 
-    /// <summary>Gets or sets whether the last load could not read the bridges: the file was missing beside a vault,
-    /// unreadable or damaged, <see cref="TorBridgeMode"/> or <see cref="TorBridges"/> was of the wrong type, the mode was
-    /// not one Xrypt knows, or a pasted line did not pass <see cref="TorBridgeLines"/> (it is dropped). While the
-    /// settings need review the built-in Tor then does not start, since without the bridges it would reach the Tor
-    /// network directly. Not saved.</summary>
-    internal bool BridgesUnknown { get; set; }
+    /// <summary>Gets or sets whether the bridges are unknown: the file was missing beside a vault, unreadable or damaged,
+    /// <see cref="TorBridgeMode"/> or <see cref="TorBridges"/> was of the wrong type, the mode was not one Xrypt knows, or
+    /// a pasted line did not pass <see cref="TorBridgeLines"/> (it is dropped). The built-in Tor does not start
+    /// meanwhile, since without the bridges it would reach the Tor network directly. A review that ends without bridges
+    /// does not end this: it is saved and holds over every restart until the user chooses bridges, or none, in the bridge
+    /// panel. Not written while it is false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BridgesUnknown { get; set; }
 
-    /// <summary>Marks the settings as reviewed: from now on the values belong to the user and are saved.</summary>
+    /// <summary>Marks the settings as reviewed: from now on the values belong to the user and are saved. Bridges that are
+    /// unknown stay so unless a bridge choice is left, because the review screen shows "Not used" for what was lost.</summary>
     public void ConfirmReview()
     {
         NeedsReview = false;
         ReviewPending = null;
         RouteUnknown = false;
-        BridgesUnknown = false;
+        BridgesUnknown &= string.IsNullOrEmpty(TorBridgeMode);
     }
 
     /// <summary>Saves what the user has reviewed. When the file cannot be written, the review goes on and the network stays
@@ -385,15 +388,19 @@ public sealed class AppSettings
 
         settings.RouteUnknown = !root.TryGetProperty(nameof(UseBuiltInTor), out _) || !root.TryGetProperty(nameof(ProxyAddress), out _)
                                 || lost.Contains(nameof(UseBuiltInTor)) || lost.Contains(nameof(ProxyAddress));
-        settings.BridgesUnknown = lost.Contains(nameof(TorBridgeMode)) || lost.Contains(nameof(TorBridges))
-                                  || !TorBridgeConfig.Modes.Contains(settings.TorBridgeMode ?? string.Empty, StringComparer.Ordinal);
+        bool badBridges = lost.Contains(nameof(TorBridgeMode)) || lost.Contains(nameof(TorBridges))
+                          || !TorBridgeConfig.Modes.Contains(settings.TorBridgeMode ?? string.Empty, StringComparer.Ordinal);
         settings.Clamp();
-        bool badBridges = !settings.KeepValidBridges();
-        settings.BridgesUnknown |= badBridges;
+        badBridges |= !settings.KeepValidBridges();
+
+        // A save under review writes no bridges into a file that was lost, so such a file does not say "none" (see
+        // SaveDuringReview). Any value of the marker but false counts, as it is written only to hold Tor back.
+        settings.BridgesUnknown = badBridges
+                                  || (root.TryGetProperty(nameof(BridgesUnknown), out JsonElement unknown) && unknown.ValueKind != JsonValueKind.False)
+                                  || (!string.IsNullOrWhiteSpace(settings.ReviewPending) && !root.TryGetProperty(nameof(TorBridgeMode), out _));
         if (lost.Count > 0)
         {
-            try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
-            settings.RequireReview("These settings were unreadable and went back to their defaults: " + string.Join(", ", lost) + ".");
+            settings.RequireReview("These settings were unreadable and went back to their defaults: " + string.Join(", ", lost) + "." + KeepAsBad(path));
         }
         else if (!settings.UseBuiltInTor && settings.ProxyAddress.Trim() is { Length: > 0 } proxy && !Xrypt.Engine.Rpc.NodeProbe.IsSocksHostPort(proxy))
         {
@@ -401,15 +408,13 @@ public sealed class AppSettings
             // version. It would reach wallet-rpc's config file and the program's own SOCKS connections as written, so
             // nothing leaves until it is corrected in Settings, as for a damaged file. With the built-in Tor the
             // proxy is never used, so it is not looked at.
-            try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
-            settings.RequireReview("The SOCKS proxy in settings.json is not an IP address and port, such as 127.0.0.1:9050.");
+            settings.RequireReview("The SOCKS proxy in settings.json is not an IP address and port, such as 127.0.0.1:9050." + KeepAsBad(path));
         }
-        else if (settings.BridgesUnknown)
+        else if (badBridges)
         {
             // Settings save only bridges that pass the check, so these are a hand edit or come from another version. Tor
             // waits until they are reviewed, as it would reach the network without them.
-            try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
-            settings.RequireReview("The bridges in settings.json are not all bridges Xrypt accepts, so Tor waits until Settings are reviewed and saved.");
+            settings.RequireReview("The bridges in settings.json are not all bridges Xrypt accepts, so Tor waits until Settings are reviewed and saved." + KeepAsBad(path));
         }
         else if (!string.IsNullOrWhiteSpace(settings.ReviewPending))
         {
@@ -423,11 +428,25 @@ public sealed class AppSettings
 
     private static AppSettings DamagedFile(string path, AppSettings defaults, string what)
     {
-        try { File.Copy(path, path + ".bad", overwrite: true); } catch { /* best effort */ }
-        defaults.RequireReview(what);
+        defaults.RequireReview(what + KeepAsBad(path));
         defaults.RouteUnknown = true;
         defaults.BridgesUnknown = true;
         return defaults;
+    }
+
+    /// <summary>Copies the file as it is to *.bad and returns the sentence that says so, or an empty string when there is
+    /// no copy.</summary>
+    private static string KeepAsBad(string path)
+    {
+        try
+        {
+            File.Copy(path, path + ".bad", overwrite: true);
+            return " The file as it was is kept as settings.json.bad.";
+        }
+        catch
+        {
+            return string.Empty; // best effort
+        }
     }
 
     /// <summary>Keeps the pasted bridge lines that pass <see cref="TorBridgeLines"/>, normalized, at most ten, and

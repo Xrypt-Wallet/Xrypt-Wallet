@@ -139,7 +139,9 @@ public sealed partial class SettingsViewModel
             : "You are asked about its extension on its first connection.";
         return check.State switch
         {
-            RegistrationState.Registered => ("Connected", extension, true, false, true),
+            RegistrationState.Registered when watched => ("Connected", extension, true, false, true),
+            // Set up by an earlier Connect that the settings no longer hold: the channel refuses it (CompanionAccess).
+            RegistrationState.Registered => ("Not in use", "Set up earlier, but Xrypt does not answer it. Connect to use it again.", false, false, true),
             RegistrationState.Elsewhere => ("A different program", check.Target is not { } target
                     ? check.Altered
                         ? "Changed by something other than Xrypt: it still points here, but not in the way Xrypt set it up (for example, another extension is allowed). Connect again to restore it."

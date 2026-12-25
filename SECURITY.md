@@ -744,9 +744,9 @@ another computer (the wallets stay waiting; a node on this computer is still rea
 leaves it), and keeps the choices that decide where traffic goes and what runs (Tor, the proxy, the
 node, the programs and their hashes) as the file has them until you open Settings, check the choices and save.
 One value of the wrong type (a quoted `"false"`) loses that value only. The notice and Settings name what was
-lost, and a damaged file is kept next to the original as `settings.json.bad`. Settings then starts from the
-built-in Tor, the choice of a new install, when the file gave no route (missing, unreadable or damaged, or the Tor
-or proxy value absent or of the wrong type), so a plain Save does not make a Tor or proxy user direct; a route the
+lost, and a damaged file is kept next to the original as `settings.json.bad`; they name that copy only when there is
+one. Settings then starts from the built-in Tor, the choice of a new install, when the file gave no route (missing,
+unreadable or damaged, or the Tor or proxy value absent or of the wrong type), so a plain Save does not make a Tor or proxy user direct; a route the
 file stated, Direct included, is shown as it was; that Save keeps the file as it was as `settings.json.bad` when there is none yet, since the
 review screen shows defaults for what could not be read (the program hashes among them). A file that becomes
 damaged while the program runs is kept as `settings.json.bad` before a save replaces it, and is not written over
@@ -760,8 +760,11 @@ Settings say so, and Settings shows the proxy as the file has it.
 
 The bridges are treated the same way, and more strictly: a pasted bridge line in the file that Xrypt would not accept
 (it is dropped), a bridge choice it does not know, a bridge value of the wrong type, or a file it could not read at all
-keeps the built-in Tor from starting until Settings are reviewed and saved, since without the bridges it would reach
-the Tor network directly. Meanwhile a save writes nothing over the file's bridges.
+keeps the built-in Tor from starting, since without the bridges it would reach the Tor network directly. Until the
+review a save writes nothing over the file's bridges. The review alone does not start Tor when no bridge choice is left
+in the settings: a `BridgesUnknown` line in `settings.json` holds it back, over any number of restarts, until you choose
+bridges, or *Not used*, under BRIDGES in the Tor panel. The lines of a damaged file are not read back; copy them from
+`settings.json.bad`.
 
 Meanwhile the program still saves what says nothing about routes or programs: the way back from Enhanced
 Security (`--no-enhanced-security`), the browsers connected to the Browser link and the ones allowed or refused,

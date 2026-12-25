@@ -36,7 +36,7 @@ internal sealed class CompanionRelay : IAsyncDisposable
     private const string Taken = "taken";
 
     /// <summary>The longest line between the two processes: a request or an answer behind its number.</summary>
-    private const int MaxLineBytes = CompanionProtocol.MaxRequestBytes + 32;
+    private const int MaxLineBytes = CompanionProtocol.MaxLocalRequestBytes + 32;
 
     private readonly Process _process;
     private readonly NetworkStream _channel;

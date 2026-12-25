@@ -677,7 +677,8 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
   `Receive` or `Copy`, and `CompanionCaller`), or null and
   a `CompanionError(Code, Message)` (codes in `CompanionErrors`, whose `All` lists every code, `watch-only` among them, though the program never sends it).
   Parsing is strict: one JSON object, `"v": 1`, an id of 1 to 64 letters, digits, `-` or `_`, a known `type`, no field
-  twice, and at most `MaxRequestBytes`. A `pay` needs a `monero:` link that passes `CleanPaymentUri` (at most 4096
+  twice, and at most `MaxRequestBytes` (`MaxLocalRequestBytes` on the local channel, where `Serialize` can take six
+  bytes for a character). A `pay` needs a `monero:` link that passes `CleanPaymentUri` (at most 4096
   characters, nothing hidden in it), `origin` is reduced to `scheme://host[:port]` (an ASCII host, an IPv6 address in
   brackets) by `NormalizeOrigin`, which returns null for a host .NET reads as localhost that was not written that way,
   a `label` is cleaned by `CleanLabel` (at most 40 characters), and a `copy` needs an `address` that passes

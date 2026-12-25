@@ -347,7 +347,7 @@ internal sealed class CompanionServer : IAsyncDisposable
             using (var read = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 read.CancelAfter(ReadTimeout);
-                line = await CompanionWire.ReadLineAsync(pipe, CompanionProtocol.MaxRequestBytes, read.Token).ConfigureAwait(false);
+                line = await CompanionWire.ReadLineAsync(pipe, CompanionProtocol.MaxLocalRequestBytes, read.Token).ConfigureAwait(false);
             }
 
             if (line is null)

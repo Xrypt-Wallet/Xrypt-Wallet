@@ -60,6 +60,29 @@ public sealed class CompanionServerTests : IDisposable
         Assert.Equal(0, handled);
     }
 
+    /// <summary>The longest link of characters that take six bytes each on the channel arrives whole.</summary>
+    [Theory]
+    [InlineData(0x65E5)]
+    [InlineData(0x2B)]
+    public async Task TheLongestLinkArrivesWhole(int codePoint)
+    {
+        const string Head = "monero:44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A?tx_description=";
+        string uri = Head + new string((char)codePoint, CompanionProtocol.MaxUriLength - Head.Length);
+        CompanionEndpoint endpoint = CompanionEndpoint.ForDataDirectory(_data);
+        string? got = null;
+        await using var server = new CompanionServer(endpoint, request =>
+        {
+            got = request.Uri;
+            return Task.FromResult(CompanionProtocol.Ok("q"));
+        });
+        server.Start();
+
+        byte[] line = CompanionProtocol.Serialize(new CompanionRequest("q", CompanionRequestType.Pay, CompanionCaller.Chrome, uri));
+        byte[]? reply = await CompanionClient.SendAsync(endpoint, line, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        Assert.Contains("\"ok\":true", Encoding.UTF8.GetString(reply!), StringComparison.Ordinal);
+        Assert.Equal(uri, got);
+    }
+
     [Fact]
     public async Task ByDefaultThisProgramIsServed()
     {

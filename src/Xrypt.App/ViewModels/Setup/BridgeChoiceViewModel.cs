@@ -27,6 +27,9 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
 {
     internal const string ReviewFirst = "Review and save Settings first.";
 
+    internal const string ChooseFirst =
+        "Xrypt could not read which bridges you use, if any. Pick them, or Not used, and press the button. Tor waits until then.";
+
     /// <summary>The first run shows Download &amp; install only while Tor is not installed, so it names where the button
     /// is for an install made before the transports.</summary>
     internal const string NoTransportsFirstRun =
@@ -86,6 +89,12 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(ApplyText))]
     private bool _bridgesOn;
 
+    /// <summary>Gets whether Tor waits for this choice (<see cref="AppSettings.BridgesUnknown"/>), so the button names Not
+    /// used in words.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ApplyText))]
+    private bool _choicePending;
+
     /// <summary>Gets whether the settings wait for review, during which nothing here is saved.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
@@ -95,7 +104,10 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
 
     public bool HasResult => Result.Length > 0;
 
-    public string ApplyText => ModeIndex == 0 && BridgesOn ? "Stop using bridges" : "Use these bridges";
+    public string ApplyText => ModeIndex != 0 ? "Use these bridges"
+        : BridgesOn ? "Stop using bridges"
+        : ChoicePending ? "Use no bridges"
+        : "Use these bridges";
 
     private bool CanApply => !NeedsReview;
 
@@ -114,6 +126,7 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         AppSettings s = AppServices.Instance.Settings;
         NeedsReview = s.NeedsReview;
         BridgesOn = s.TorBridgeMode.Length > 0;
+        ChoicePending = s.BridgesUnknown;
 
         string binary = Tor.ResolveBinary();
         bool installed = binary.Length > 0 && TorInstaller.IsInstallerManaged(binary);
@@ -135,6 +148,7 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         Result = NeedsReview ? ReviewFirst
             : installed && set is null && !TorInstaller.RecordsTransports(binary) ? (IdPrefix == "FirstRun" ? NoTransportsFirstRun : TorBridgeConfig.NoTransports)
             : binary.Length > 0 && !installed && (builtInChosen || pastedTransports) ? TorBridgeConfig.OwnTorRefused
+            : ChoicePending ? ChooseFirst
             : string.Empty;
     }
 
@@ -178,15 +192,15 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
             return;
         }
 
-        (string modeBefore, List<string> linesBefore) = (s.TorBridgeMode, s.TorBridges);
-        (s.TorBridgeMode, s.TorBridges) = (mode, pasted);
+        (string modeBefore, List<string> linesBefore, bool unknownBefore) = (s.TorBridgeMode, s.TorBridges, s.BridgesUnknown);
+        (s.TorBridgeMode, s.TorBridges, s.BridgesUnknown) = (mode, pasted, false); // the user has chosen, none included
         try
         {
             AppServices.Instance.SaveSettings();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            (s.TorBridgeMode, s.TorBridges) = (modeBefore, linesBefore);
+            (s.TorBridgeMode, s.TorBridges, s.BridgesUnknown) = (modeBefore, linesBefore, unknownBefore);
             Log.Warn("Saving settings failed: " + ex.GetType().Name);
             Result = "settings.json could not be saved, so nothing changed: " + ex.Message;
             return;
@@ -194,6 +208,7 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
 
         Log.Info("Tor bridges were changed in the bridge panel.");
         BridgesOn = mode.Length > 0;
+        ChoicePending = false;
         if (mode == TorBridgeConfig.Custom)
         {
             PastedText = string.Join('\n', pasted); // as saved, normalized

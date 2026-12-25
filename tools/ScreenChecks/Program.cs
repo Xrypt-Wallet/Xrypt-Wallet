@@ -310,6 +310,7 @@ internal static partial class Program
         CheckUpdateButton(outDir);
         CheckOfflineSigning(outDir);
         CheckReview110();
+        CheckLostSettings();
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

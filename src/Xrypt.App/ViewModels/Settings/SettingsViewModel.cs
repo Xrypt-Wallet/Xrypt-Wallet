@@ -174,6 +174,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// <summary>Gets the "Download &amp; install Tor" step.</summary>
     public TorSetupViewModel TorSetup { get; } = new();
 
+    /// <summary>What Save says while the built-in Tor waits for a bridge choice; it goes once the choice is made.</summary>
+    private const string SavedTorWaitsForBridges = "Settings are saved. Tor waits until you choose your bridges, or Not used, under Network & privacy.";
+
     /// <summary>Gets the bridge panel of the Tor panel, which saves and applies its choice on its own.</summary>
     public BridgeChoiceViewModel Bridges { get; } = new("Settings");
 
@@ -370,6 +373,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _torBinaryPath = s.TorBinaryPath;
         InitializeRates();
         RefreshTorHint();
+        Bridges.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(BridgeChoiceViewModel.ChoicePending) && !Bridges.ChoicePending && SavedMessage == SavedTorWaitsForBridges)
+            {
+                SavedMessage = string.Empty; // the choice was made on this screen, and the panel says so
+            }
+        };
         TorSetup.Installed += installed =>
         {
             TorBinaryPath = string.Empty; // the newest install is used when the path is empty
@@ -401,7 +411,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         if (AppSettings.RecoveredFromCorruptFile)
         {
             SavedMessage = AppSettings.RecoveredDescription + " No node is contacted until you review the choices here " +
-                           "(Tor, proxy, programs, Enhanced Security) and save. The damaged file is kept as settings.json.bad.";
+                           "(Tor, proxy, programs, Enhanced Security) and save.";
         }
     }
 
@@ -690,17 +700,20 @@ public sealed partial class SettingsViewModel : ViewModelBase
             AutoLockMinutes = s.AutoLockMinutes;
             RefreshChanges(); // what is on screen is now what is saved
             bool torMissing = NetworkMode == 1 && TorInstalledOrOnPath().Length == 0 && torPath.Length == 0;
+            bool bridgesPending = NetworkMode == 1 && s.BridgesUnknown;
             // Open wallets keep the route they started with (a restart could cut off a payment), in both directions:
             // one opened directly stays direct after Tor is chosen, so the user is told how to move them.
             bool routeChanged = wasOffline != s.StayOffline || torWasOn != (s.UseBuiltInTor && !s.StayOffline) || !string.Equals(proxyBefore, s.ProxyAddress.Trim(), StringComparison.OrdinalIgnoreCase);
             SavedMessage = torMissing
                 ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy."
+                : bridgesPending
+                ? SavedTorWaitsForBridges
                 : routeChanged && s.StayOffline && _profile is not null
                     ? "Settings are saved. Wallets that are open stay connected until you lock. Lock now to cut their connection."
                     : routeChanged && _profile is not null
                     ? "Settings are saved. Wallets that are open keep the connection they started with until you lock. Lock and unlock to move them to the new one."
                     : "Settings are saved.";
-            SavedMessageOk = !torMissing;
+            SavedMessageOk = !torMissing && !bridgesPending;
             Log.Info("Settings saved.");
         }
         catch (Exception ex)

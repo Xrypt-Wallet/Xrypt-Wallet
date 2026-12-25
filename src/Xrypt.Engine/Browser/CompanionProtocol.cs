@@ -59,6 +59,11 @@ public static class CompanionProtocol
     /// <summary>The largest accepted request, in bytes of JSON. A payment link is far below 1 KB.</summary>
     public const int MaxRequestBytes = 16 * 1024;
 
+    /// <summary>The largest request on the local channel, in bytes of JSON. The copy written there
+    /// (<see cref="Serialize"/>) takes up to six bytes for a character, so it can be longer than what the browser
+    /// sent; every request within the limits below fits.</summary>
+    public const int MaxLocalRequestBytes = 32 * 1024;
+
     /// <summary>The largest reply passed back to the browser, in bytes of JSON.</summary>
     public const int MaxReplyBytes = 16 * 1024;
 
@@ -82,7 +87,7 @@ public static class CompanionProtocol
     public static CompanionRequest? Parse(ReadOnlySpan<byte> utf8Json, CompanionCaller? via, out CompanionError? error)
     {
         error = null;
-        if (utf8Json.Length > MaxRequestBytes)
+        if (utf8Json.Length > (via is null ? MaxLocalRequestBytes : MaxRequestBytes))
         {
             error = new CompanionError(CompanionErrors.TooLarge, "The request exceeds the size limit.");
             return null;

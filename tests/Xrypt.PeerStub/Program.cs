@@ -16,6 +16,8 @@ using Xrypt.Engine.Memory;
 //   closed <data folder>   the running app closed the same way, but answering itself, as it must not
 //   reexec                 the app's start with Enhanced Security: starts itself again without the diagnostics port
 //   handoff <data folder>  a second launch: the app's client, which checks the server before it sends
+//   handoff-longest <data folder>
+//                          the same with the longest monero: link, whose characters take six bytes each on the channel
 //   intrude <data folder>  any program of the user: connects without checking anything, after a line on standard input
 //   parent                 the native host's check of the program that started it
 var request = new CompanionRequest("q", CompanionRequestType.Status, CompanionCaller.Chrome);
@@ -97,6 +99,12 @@ switch (mode)
     case "closed":
         ProcessHardening.Enable();
         goto case "serve";
+
+    case "handoff-longest":
+        const string Head = "monero:44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A?tx_description=";
+        line = CompanionProtocol.Serialize(new CompanionRequest("q", CompanionRequestType.Pay, CompanionCaller.Link,
+            Head + new string('+', CompanionProtocol.MaxUriLength - Head.Length)));
+        goto case "handoff";
 
     case "handoff":
         try

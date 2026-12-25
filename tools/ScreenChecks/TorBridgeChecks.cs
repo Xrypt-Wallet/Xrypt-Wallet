@@ -313,6 +313,7 @@ internal static partial class Program
                 app.TorBridgeMode = TorBridgeConfig.Meek;
             }, null, TorBridgeConfig.OwnTorRefused, false, false, true),
             new("review", () => { PlaceSampleTor(true); app.RequireReview("A check made these up."); }, null, BridgeChoiceViewModel.ReviewFirst, false, false, false),
+            new("unknown", () => { PlaceSampleTor(true); app.BridgesUnknown = true; }, null, BridgeChoiceViewModel.ChooseFirst, false, false, true, AllThemes: true),
             new("connecting", () => { PlaceSampleTor(true); app.TorBridgeMode = TorBridgeConfig.Snowflake; tor.ShowForPreview(TorState.Starting, 10, "Connecting to pluggable transport", bridges: true, bridgesSlow: true); },
                 null, "", false, true, true, "Tor is connecting… 10% · Connecting to pluggable transport", AllThemes: true),
             new("connected", () => { PlaceSampleTor(true); app.TorBridgeMode = TorBridgeConfig.Obfs4; tor.ShowForPreview(TorState.Ready, 100, "", "127.0.0.1:61442", bridges: true); },
@@ -363,6 +364,7 @@ internal static partial class Program
                         window.Close();
                         (app.TorBridgeMode, app.TorBridges, app.TorBinaryPath) = (modeWas, linesWas, pathWas);
                         app.ConfirmReview();
+                        app.BridgesUnknown = false;
                         AppSettings.Load(Path.Combine(Path.GetTempPath(), "xrt-no-such-settings-" + Guid.NewGuid().ToString("N") + ".json"));
                         RemoveSampleTor();
                     }

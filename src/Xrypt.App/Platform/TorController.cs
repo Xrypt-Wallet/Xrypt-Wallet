@@ -25,8 +25,8 @@ public class TorNotReadyException(string message, Exception? inner = null) : Exc
 public sealed class NodeNeedsRouteException(string message) : TorNotReadyException(message);
 
 /// <summary>The bridges chosen in the settings: <see cref="TorBridgeConfig.Modes"/>, the pasted lines, and whether
-/// settings that could not be read leave the choice unknown, in which case Tor does not start until they are
-/// reviewed.</summary>
+/// settings that could not be read leave the choice unknown, in which case Tor does not start until the user chooses
+/// bridges or none.</summary>
 public sealed record TorBridgeChoice(string Mode, IReadOnlyList<string> Lines, bool Unknown)
 {
     public static TorBridgeChoice NoBridges { get; } = new(TorBridgeConfig.None, [], false);
@@ -95,7 +95,7 @@ public sealed partial class TorController : ObservableObject
     internal const string BridgeTimeout = "Tor did not connect through the bridges. Try another type, or other bridges.";
 
     internal const string BridgesUnknownText =
-        "The settings file could not be read, so Xrypt does not know whether you use bridges. Tor does not start until you open Settings, review them and save.";
+        "The settings file could not be read, so Xrypt does not know whether you use bridges. Tor does not start until you choose bridges, or no bridges, in Settings, Network & privacy.";
 
     /// <summary>Gets whether the running Tor, or the start under way, goes through bridges.</summary>
     [ObservableProperty]

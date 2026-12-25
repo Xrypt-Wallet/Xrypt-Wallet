@@ -207,6 +207,7 @@ internal static partial class Program
             }
 
             settings.ConfirmReview();
+            settings.BridgesUnknown = false;
             (settings.StayOffline, settings.UseBuiltInTor, settings.ProxyAddress) = before;
             File.Delete(path);
             if (had)

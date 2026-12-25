@@ -1695,7 +1695,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// used.</summary>
     internal void SettingsWereDamaged() =>
         ShowNotice((AppSettings.RecoveredDescription.Length > 0 ? AppSettings.RecoveredDescription : "The Xrypt settings file could not be read.") + " No node is contacted until you open Settings, review them (Tor or proxy, the programs to run, " +
-                   "Enhanced Security) and save. The damaged file is kept next to it with .bad added to its name.", warning: true, offersSettings: true);
+                   "Enhanced Security) and save.", warning: true, offersSettings: true);
 
     // ------------------------------------------------------------------ Enhanced Security
 

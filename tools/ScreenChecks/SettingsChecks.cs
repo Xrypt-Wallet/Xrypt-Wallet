@@ -575,9 +575,17 @@ internal static partial class Program
                 failed.Add($"before connecting: {idle}");
             }
 
-            // A registration written by hand is what the app reads as connected.
+            // A registration is connected while the settings list the browser.
             BrowserRegistration.Register(CompanionBrowser.Firefox, exe, app.BrowserPaths, app.UserRegistry);
+            var unused = SettingsViewModel.DescribeBrowser(CompanionBrowser.Firefox, Key, exe);
+            if (unused.state != "Not in use" || unused.on || unused.elsewhere || !unused.canDisconnect)
+            {
+                failed.Add($"set up earlier and not in the settings: {unused}"); // the program refuses it, so Connect is offered
+            }
+
+            app.Settings.ConnectedBrowsers.Add(Key);
             var connected = SettingsViewModel.DescribeBrowser(CompanionBrowser.Firefox, Key, exe);
+            app.Settings.ConnectedBrowsers.Remove(Key);
             if (connected.state != "Connected" || !connected.on || connected.elsewhere || !connected.canDisconnect
                 || connected.detail.Contains((char)0x00B7) || (connected.detail.Length > 0 && !connected.detail.Contains("its extension", StringComparison.OrdinalIgnoreCase)))
             {

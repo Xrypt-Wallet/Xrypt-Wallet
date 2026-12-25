@@ -158,8 +158,8 @@ without answering when the parent is not a browser it knows. The extension then 
 ## Protocol, version 1
 
 Each request and each reply is one JSON object. The browser frames each with its length (a 32-bit little-endian
-integer, at most 64 KiB accepted), and the local channel uses one line each (at most 16 KiB). The host checks every
-field, and the program checks it again. Unknown fields are ignored. A field given twice, another version, an unknown
+integer, at most 64 KiB accepted), and the local channel uses one line each (at most 32 KiB for a request and
+16 KiB for a reply). The host checks every field, and the program checks it again. Unknown fields are ignored. A field given twice, another version, an unknown
 type or a bad value is refused.
 
 Requests:
@@ -281,7 +281,7 @@ The browser is untrusted. It can ask but never decide, and it holds nothing wort
   raises the window nor restarts the hold on Allow, and the window comes forward at most every two seconds. An
   extension not yet allowed gets one fixed sentence whether a wallet is open or not, so its reply tells nothing about
   the program's state. A message
-  over 64 KiB from the browser, or a request over 16 KiB on the local channel, is refused.
+  over 64 KiB from the browser, a request over 16 KiB, or one over 32 KiB on the local channel, is refused.
 - **Someone at the locked computer.** While Xrypt is locked, its lock screen says only that a payment request is
   waiting, not where it came from. A request waits at most 10 minutes. The pairing question is never shown on the
   lock screen: it needs an open wallet and is cleared at a lock.

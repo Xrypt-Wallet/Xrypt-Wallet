@@ -118,6 +118,24 @@ public class CompanionProtocolTests
         Assert.Equal(CompanionErrors.TooLarge, error!.Code);
     }
 
+    /// <summary>What the browser may send never grows past the limit of the local channel.</summary>
+    [Fact]
+    public void TheCopyForTheLocalChannelFitsItsLimit()
+    {
+        string head = "monero:" + Address + "?tx_description=";
+        var request = new CompanionRequest(new string('a', CompanionProtocol.MaxIdLength), CompanionRequestType.Pay, CompanionCaller.Firefox,
+            head + new string('+', CompanionProtocol.MaxUriLength - head.Length), "https://" + string.Join('.', Enumerable.Repeat(new string('b', 60), 4)) + ":65535");
+        byte[] line = CompanionProtocol.Serialize(request);
+        Assert.InRange(line.Length, CompanionProtocol.MaxRequestBytes + 1, CompanionProtocol.MaxLocalRequestBytes);
+        Assert.Equal(request, CompanionProtocol.Parse(line, via: null, out _));
+
+        // Every field at its longest, six bytes for each character.
+        Assert.True(6 * (CompanionProtocol.MaxUriLength + CompanionProtocol.MaxOriginLength + CompanionProtocol.MaxLabelLength + CompanionProtocol.MaxIdLength + 95) + 200
+                    <= CompanionProtocol.MaxLocalRequestBytes);
+        Assert.Null(CompanionProtocol.Parse(new byte[CompanionProtocol.MaxLocalRequestBytes + 1], via: null, out CompanionError? error));
+        Assert.Equal(CompanionErrors.TooLarge, error!.Code);
+    }
+
     [Fact]
     public void UnknownFieldsOfALaterVersionAreIgnored()
     {

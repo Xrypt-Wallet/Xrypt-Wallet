@@ -172,6 +172,14 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
     }
 
     [LinuxFact]
+    public async Task TheRelayPassesOnTheLongestLink()
+    {
+        string app = Install("app");
+        await ServeClosed(app);
+        Assert.Equal("answered", await Word(Start(app, "handoff-longest", _data)));
+    }
+
+    [LinuxFact]
     public async Task TheRelayEndsWithTheProgramAndTheProgramNoticesWhenItEnds()
     {
         string app = Install("app");
