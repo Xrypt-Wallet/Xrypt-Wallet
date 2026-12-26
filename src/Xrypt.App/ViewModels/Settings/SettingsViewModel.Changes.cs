@@ -49,8 +49,8 @@ public sealed partial class SettingsViewModel
     /// <summary>Gets whether the wallet backend path differs from the saved one.</summary>
     public bool BackendDirty => Typed(WalletRpcBinaryPath) != AppServices.Instance.Settings.WalletRpcBinaryPath;
 
-    /// <summary>Gets whether the default node, its route, the tor program or the price rate choice differs from the
-    /// saved settings.</summary>
+    /// <summary>Gets whether the default node, its route, the tor program, a bridge choice left in the panel or the price rate
+    /// choice differs from the saved settings.</summary>
     public bool NetworkDirty
     {
         get
@@ -62,6 +62,7 @@ public sealed partial class SettingsViewModel
                    || NetworkMode != savedMode
                    || RatesDirty
                    || (NetworkMode == 2 && Typed(ProxyAddress) != s.ProxyAddress)
+                   || (NetworkMode == 1 && Bridges.Differs)
                    || Typed(TorBinaryPath) != s.TorBinaryPath;
         }
     }

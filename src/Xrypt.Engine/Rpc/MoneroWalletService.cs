@@ -101,7 +101,9 @@ public sealed class MoneroWalletService : IAsyncDisposable
         ulong tip = 0;
         try
         {
-            tip = _options.Offline ? 0 : await MoneroDiagnostics.ProbeDaemonAsync(daemonAddress, _options.ProxyAddress, ct).ConfigureAwait(false);
+            // Any certificate will do, as for the helper below: the node is not pinned yet, its answer is capped by the clock
+            // estimate, and a refusal would leave a new wallet to scan the whole chain.
+            tip = _options.Offline ? 0 : await MoneroDiagnostics.ProbeDaemonAsync(daemonAddress, _options.ProxyAddress, NodeTrust.NotChecked, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

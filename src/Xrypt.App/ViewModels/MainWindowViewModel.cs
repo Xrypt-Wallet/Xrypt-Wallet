@@ -356,6 +356,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
         if (closeLockedSettings && SettingsOpen && _profile is null)
         {
+            NextUnlockWaitsFor((Current as SettingsViewModel)?.VaultWork);
             SettingsOpen = false;
             Current = BuildUnlockOrCreate();
         }
@@ -416,9 +417,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// computer that has just locked or gone to sleep. The next lock screen asks for the password again.</summary>
     private void LeaveUnlockUnderWay()
     {
-        if (Current is UnlockViewModel { Busy: true })
+        if (Current is UnlockViewModel { Busy: true } unlock)
         {
+            NextUnlockWaitsFor(unlock.UnderWay);
             Current = BuildUnlock();
+        }
+    }
+
+    /// <summary>Lets the next password check wait for work at the vault whose screen a lock takes away. Both read the whole
+    /// file first and write it back seconds later, so the one that ends last would undo the other. The wait is over before
+    /// the typed password is looked at, so it is the same for every password.</summary>
+    private void NextUnlockWaitsFor(Task? work)
+    {
+        if (work is { IsCompleted: false })
+        {
+            _closing = Task.WhenAll(_closing, EndedAsync(work));
         }
     }
 
@@ -614,7 +627,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 gate.Leave();
                 break;
             case SettingsViewModel settings:
-                settings.ClearTypedPasswords();
+                settings.Leave();
                 break;
         }
 

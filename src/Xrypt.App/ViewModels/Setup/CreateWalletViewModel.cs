@@ -1435,7 +1435,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     /// <summary>Returns the current node tip, or 0 (full scan) when the node is unreachable or still syncing,
     /// because its own height is then not the chain tip and a real restore height above it would be refused as a
     /// typo.</summary>
-    private async Task<(ulong Tip, bool NodeSyncing)> GetTipHeightAsync(string daemonAddress)
+    internal async Task<(ulong Tip, bool NodeSyncing)> GetTipHeightAsync(string daemonAddress)
     {
         if (TipProbeForChecks is { } checkProbe)
         {
@@ -1444,7 +1444,8 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
 
         try
         {
-            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemonAddress, await AppServices.Instance.GetNetworkProxyAsync(daemonAddress));
+            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemonAddress, await AppServices.Instance.GetNetworkProxyAsync(daemonAddress),
+                NodeTrust.NotChecked); // any certificate will do for a height, as when the seed is made
             return probe.StillSyncing ? (0, true) : (probe.Height, false);
         }
         catch

@@ -235,7 +235,7 @@ internal static partial class Program
             $"Signer: addresses saved [{string.Join(", ", counts)}], one memory={same}, next account={next.Result}");
     }
 
-    /// <summary>A download of Tor or of the wallet backend ends when No connection is saved, here while a proxy does not
+    /// <summary>A download of Tor or of the wallet backend ends when No connection is chosen, here while a proxy does not
     /// answer.</summary>
     private static void CheckInstallsEndWithoutAConnection()
     {
@@ -251,7 +251,9 @@ internal static partial class Program
             Task installs = Task.WhenAll(tor.InstallCommand.ExecuteAsync(null), backend.InstallCommand.ExecuteAsync(null));
             Pump(500);
             bool under = tor.Installing && backend.Installing && silent.Pending();
-            AppServices.Instance.EndDownloads();
+            var route = AppServices.Instance.SavedRoute;
+            settings.StayOffline = true;
+            AppServices.Instance.EndTrafficOf(route);
             Pump(500);
             Expect(under && installs.IsCompleted && tor.ResultText == "Canceled. Nothing was installed." && backend.ResultText == tor.ResultText,
                 "Installs ok: both end when No connection is saved.",

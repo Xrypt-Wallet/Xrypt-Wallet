@@ -227,7 +227,9 @@ running program: every later password test, also after a lock, treats the destro
 every later save writes the wipe again, and the program writes it as it closes. A kept copy that another program
 holds open during the wipe (a backup tool reading it) is overwritten once it is free, at the next unlock attempt or
 save, or as the program closes; a copy that a later restore keeps is left alone. A copy still held when the program closes
-stays on the disk with the wiped profile in it, since the next run does not know about it. Nothing about a pending wipe is
+stays on the disk with the wiped profile in it, since the next run does not know about it. *Restore from backup* writes a
+waiting wipe first, because it keeps the vault it replaces, and stops when it cannot; *Export backup* leaves the wiped
+profile out of the file it makes. Nothing about a pending wipe is
 written to disk, since that would show a duress unlock, so a program killed before the wipe is written leaves the
 vault as it was.
 
@@ -757,7 +759,7 @@ Other traces that show the program was used, none of them secret:
 
 ### When settings.json cannot be read
 
-A file that is missing beside a vault, that holds no valid JSON or the literal `null`, or that another program
+A file that is missing beside a vault (or beside the copy of one whose file is missing as well), that holds no valid JSON or the literal `null`, or that another program
 holds open for longer than a few tries, is not read as "no choices", because the program cannot know whether
 Tor or a proxy was chosen. It starts with defaults for what it could not read, sends nothing to a node on
 another computer (the wallets stay waiting; a node on this computer is still reached, since that traffic never
@@ -1049,8 +1051,9 @@ the README.md and SECURITY.md in every archive print the fingerprint, so a copy 
 one. The release workflow never signs. It refuses to draft a release while no key is published, the maintainer signs
 the draft's `SHA256SUMS` and adds the signature before publishing. A manual run of the workflow with `check_draft`
 checks the draft's signature against the pinned key before Publish is pressed and fails when it is missing or wrong
-(the rule is in [RELEASE.md](RELEASE.md#signing-the-checksums)), and the run that publishing starts checks the
-published signature the same way and fails loudly. That last check cannot
+(the rule is in [RELEASE.md](RELEASE.md#signing-the-checksums)). When publishing creates the tag, the run that this
+starts checks the published signature the same way and fails loudly. For a release that was started by pushing its tag
+nothing starts by itself, and the maintainer runs the tag's run again. That last check cannot
 undo a publish. [README.md](README.md#verify-a-download) shows how to check a download yourself.
 
 ## Network and Tor
@@ -1065,7 +1068,11 @@ program, is tied to the program's lifetime (a kill-on-close job object on Window
 `__OwningControllerProcess` everywhere), and stops when the program exits.
 
 A new install (no settings file and no vault) starts with "Built-in Tor" chosen. The first-run screens offer
-Direct as the other choice and save the choice at once. An existing settings file is never changed, and one
+Direct as the other choice and save the choice at once. They also show the bridges until Tor is connected, before the
+install too, so that Tor need not connect without them even once. The exception is a tor that is already on this
+computer (on `PATH`): with Built-in Tor as the choice of a new install it starts with the program, before any bridges can
+be chosen. Where a connection to Tor itself must not be seen, take that tor off `PATH` before the first start, or keep
+the computer offline until the bridges are chosen. An existing settings file is never changed, and one
 that does not state a route reads as Direct. The route is offered only while there is no vault, nor a copy of one
 whose file is missing. After that it changes in Settings, behind the password. On a new install the startup setup
 card and Set up your vault also offer the Tor installer, and say that this one download goes directly to
@@ -1077,7 +1084,10 @@ but not connected, wallets wait ("Tor is connecting"), node checks are skipped, 
 direct connection. monero-wallet-rpc looks up any address it cannot read as a name (OpenAlias), beside the proxy and even
 when it is offline. Xrypt therefore has it check each address first, in a call that looks nothing up, and refuses what is not
 an address of the wallet's network before a payment or a signature check. A wallet started through Tor keeps that route until it is opened again, and if Tor stops,
-its traffic stops with it. The same holds the other way: a wallet started directly stays direct after Tor or a
+its traffic stops with it. What the program itself has under way when another route is saved (the
+monero-wallet-rpc download, *Check for updates*, a price request) ends then, connections still being made included, and
+does not go on by the route it began with; the download of Tor ends only when its own route changes. The same holds the
+other way: a wallet started directly stays direct after Tor or a
 proxy is chosen in Settings, and the program's node checks for it stop rather than go out directly, until it is
 opened again. Saving such a change while wallets are open says so; lock and unlock to move them.
 
@@ -1103,7 +1113,8 @@ line on spaces and has no quoting, so lyrebird is named by a path relative to to
 (`./pluggable_transports/lyrebird`, `pluggable_transports\lyrebird.exe` on Windows) and tor runs in that folder while a
 transport is in use; an absolute path under a profile folder with a space would not start. Through bridges Tor gets 5
 minutes to connect instead of 3. Nothing falls back: bridges that cannot be served (transports missing or changed, a
-type the bundle lacks, a tor of your own with a transport) stop the start with the reason, and a Tor that does not
+type the bundle lacks, a tor of your own with a transport) stop the start with the reason, a choice in the panel that
+is not saved yet holds Tor back while the panel is on screen (*Save changes* takes it along), and a Tor that does not
 connect through them fails as any Tor that does not connect, with wallets waiting. Every line of tor's output the
 program keeps for a message has bridge addresses, fingerprints, URLs and `cert=` and similar values replaced by
 `[bridge]`, because tor's `SafeLogging` leaves the address in some lines; the log records only error types.
@@ -1117,8 +1128,9 @@ With *No connection* chosen in Settings, Xrypt contacts nothing: no node (one on
 price rate, no update check, and Tor is not started. Every wallet backend starts with monero-wallet-rpc's `offline`
 option and no node address. A wallet that is already open keeps its connection until the lock, and saving the choice says
 so. A wallet that is just opening when the choice is saved may still connect, until the lock. An open wallet makes no other
-connection: it moves to no other node, by hand or by itself, and asks no backup node. A download under way ends.
-If the choice cannot be saved, Xrypt goes on as `settings.json` says, and a review of the settings that was open stays open. The choice is the same for every password. If only its value in `settings.json` cannot be read, Xrypt stays offline.
+connection: it moves to no other node, by hand or by itself, and asks no backup node. A download, a check for updates or a
+price request under way ends.
+If a save of Settings fails, Xrypt goes on as `settings.json` says, with every choice and not only this one, and a review of the settings that was open stays open. The choice is the same for every password. If only its value in `settings.json` cannot be read, Xrypt stays offline.
 If the whole file cannot be read, the rules in [When settings.json cannot be read](#when-settingsjson-cannot-be-read)
 apply, and a node on this computer can be reached. *No connection* does not stop other programs from using the network.
 
@@ -1140,7 +1152,7 @@ Two exceptions are deliberate. A node on this computer (`127.0.0.1`, `localhost`
 Tor refuses loopback destinations and that traffic never leaves the computer. The same holds with your own
 SOCKS proxy. The Tor download itself is the other exception, as described above. The node *Test* button in
 Settings takes the route of the choices on screen by the same rule, and tests nothing while your own proxy is
-chosen and none is typed.
+chosen and none is typed. It does not start Tor while the bridge panel holds a choice that is not saved.
 
 ### Each wallet on circuits of its own
 
@@ -1327,7 +1339,9 @@ keys typed for a new wallet open, do not read a certificate first either, so for
 with `--daemon-ssl-allow-any-cert`, like a node you chose not to check. They do reach the node you entered: making a
 seed asks it for the chain height, and a check may start a scan before it reads the address and stops. What they get
 from it stays in a throwaway wallet that is deleted: the seed and the address are made or read on this computer, and
-the restore height of a new seed comes from the program's own reading of the node, not from the helper. So someone who
+the restore height of a new seed comes from the program's own reading of the node, not from the helper. That reading, too,
+takes any certificate of a node not pinned yet: the height is capped by an estimate from the clock, as for an `http://`
+node, and a refusal would have the new wallet scan the whole chain. So someone who
 can intercept that connection learns that a wallet is being made or checked and from which height, which the real
 backend, pinned or read first, tells the node anyway, and can answer the helper wrongly to no effect. A pinned node
 keeps its pin there, and a node you chose not to check stays unchecked; only a node not yet read is reached unchecked
@@ -1338,7 +1352,8 @@ The program's own checks follow the backend: a pinned node, and the wallet's nod
 start, must show that certificate, and a node you chose not to check may show any. *Test* of a node typed in Manage
 that is not pinned yet checks its certificate against the system's certificate authorities and the host name, so it
 refuses a self-signed one. An `.onion` or `.i2p` node is not checked that way: the backend accepts whatever certificate
-it shows, so these checks do too, and its name is what authenticates it. *Switch to this node* and *Add to backups*
+it shows, so these checks do too, and its name is what authenticates it. *Test* in Settings and the startup screen say of
+a node elsewhere with a self-signed certificate that it answers and that no authority confirms its certificate. *Switch to this node* and *Add to backups*
 wait until such a node is pinned or chosen not to be checked; their first press reads its certificate.
 
 Every TLS connection the program makes itself (node checks, *Check certificate*, price rates, *Check for updates*, the downloads of

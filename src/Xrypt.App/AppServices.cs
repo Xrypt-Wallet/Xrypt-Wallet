@@ -20,10 +20,14 @@ public sealed class AppServices
         VaultPath = Path.Combine(DataDirectory, "wallets.dat");
         PrepareDataFolder(DataDirectory, VaultPath);
         SettingsPath = Path.Combine(DataDirectory, "settings.json");
+        // A request that is canceled takes a connection still being made with it, at once and not after .NET's five seconds:
+        // it could otherwise reach the network after the route was changed or the vault locked.
+        AppContext.SetData("System.Net.SocketsHttpHandler.PendingConnectionTimeoutOnRequestCompletion", 0);
+
         // A vault without settings (deleted, or a profile restored without them) leaves Tor and its proxy unknown,
         // so no node is contacted until Settings are reviewed. Neither file present means a new install, which
         // starts on Tor.
-        Settings = AppSettings.LoadForStart(SettingsPath, File.Exists(VaultPath));
+        Settings = LoadSettings(SettingsPath, VaultPath);
         AttemptLimiter = new AttemptLimiter(Path.Combine(DataDirectory, "attempts.json"));
 
         // Programs the installer did not place there run only as the user chose them (see
@@ -38,7 +42,8 @@ public sealed class AppServices
         Xrypt.Engine.Provisioning.TorInstaller.RegisterManagedRoot(TorInstallRoot);
         TorDataDirectory = Path.Combine(LocalDataRoot() ?? DataDirectory, "Xrypt", "tor-data");
         Tor = new TorController(() => TorInstallRoot, () => TorDataDirectory, () => Settings.TorBinaryPath, () => Settings.UseBuiltInTor && !Settings.StayOffline,
-            () => new TorBridgeChoice(Settings.TorBridgeMode, [.. Settings.TorBridges], Settings.BridgesUnknown), () => Settings.StayOffline);
+            () => BridgePanelHoldsTor?.Invoke() is { } reason ? throw new TorNotReadyException(reason)
+                : new TorBridgeChoice(Settings.TorBridgeMode, [.. Settings.TorBridges], Settings.BridgesUnknown), () => Settings.StayOffline);
         Rates = new RateFeed(() => Settings.FiatRatesEnabled, () => Settings.FiatProvider, () => Settings.FiatCurrency,
             GetRateProxyAsync, new RateFetcher());
         CompanionEndpoint = CompanionEndpoint.ForDataDirectory(DataDirectory);
@@ -47,6 +52,11 @@ public sealed class AppServices
             : BrowserPaths.ForCurrentUser(Path.Combine(LocalDataRoot() ?? DataDirectory, "Xrypt"));
         UserRegistry = !OperatingSystem.IsWindows() ? null : TestProfile.Root is not null ? new MemoryRegistry() : new WindowsUserRegistry();
     }
+
+    /// <summary>Reads the settings a start goes by. The copy of a missing vault counts as a vault, as it does for the lock
+    /// screen: this computer has wallets then, and lost settings said how they connect.</summary>
+    internal static AppSettings LoadSettings(string settingsPath, string vaultPath) =>
+        AppSettings.LoadForStart(settingsPath, VaultStore.IsLockedHere(vaultPath));
 
     /// <summary>Makes the data folder ready at a start: folder mode 0700 and file mode 0600, also tightening anything created
     /// earlier under a looser umask, and a vault that a swap cut short left without its name is put back. Not while another
@@ -101,6 +111,10 @@ public sealed class AppServices
     /// <summary>Gets the Tor instance of the app.</summary>
     public TorController Tor { get; }
 
+    /// <summary>Gets or sets what returns why Tor may not start now, or null: the bridge panel on screen holds a choice that is
+    /// not saved, and Tor would connect without it. The screen with the panel sets it and takes it back.</summary>
+    internal Func<string?>? BridgePanelHoldsTor { get; set; }
+
     /// <summary>Gets the XMR price feed for the currency view in the header. It is queried only while that
     /// view is on, through the wallet route (see <see cref="RateFeed"/>). A check can replace it.</summary>
     public RateFeed Rates { get; internal set; }
@@ -109,17 +123,47 @@ public sealed class AppServices
     internal const string StaysOfflineText = "No connection is selected in Settings, so Xrypt contacts nothing.";
 
     private CancellationTokenSource _online = new();
+    private CancellationTokenSource _torDownload = new();
 
-    /// <summary>Gets a token for a download, canceled when No connection is saved while the download runs.</summary>
+    /// <summary>Gets a token for a download or a question of the program's own, canceled when another route is saved while it
+    /// is under way (<see cref="EndTrafficOf"/>).</summary>
     internal CancellationToken WhileOnline => _online.Token;
 
-    /// <summary>Ends the downloads under way, because No connection was saved.</summary>
-    internal void EndDownloads()
+    /// <summary>Gets the token for the download of Tor, which cannot go through Tor: it is canceled when No connection, or
+    /// another way to torproject.org, is saved meanwhile.</summary>
+    internal CancellationToken WhileTorDownload => _torDownload.Token;
+
+    /// <summary>Gets the saved route, with the proxy only while it is in use.</summary>
+    internal (bool Offline, bool Tor, string Proxy) SavedRoute =>
+        Settings.StayOffline ? (true, false, string.Empty)
+        : Settings.UseBuiltInTor ? (false, true, string.Empty)
+        : (false, false, Settings.ProxyAddress.Trim());
+
+    /// <summary>Ends what the program itself has under way over <paramref name="before"/>, the route that was saved until now:
+    /// downloads, the check for updates and the price request. Each took its route as it began and would go on by it, with
+    /// new connections among them. Nothing ends when the route is the same. Open wallets keep theirs until the lock.</summary>
+    internal void EndTrafficOf((bool Offline, bool Tor, string Proxy) before)
     {
-        CancellationTokenSource ended = _online;
-        _online = new CancellationTokenSource();
-        ended.Cancel();
-        ended.Dispose();
+        (bool Offline, bool Tor, string Proxy) now = SavedRoute;
+        if (now == before)
+        {
+            return;
+        }
+
+        End(ref _online);
+        Rates.Reset();
+        if (now.Offline || (!now.Tor && now.Proxy != before.Proxy))
+        {
+            End(ref _torDownload);
+        }
+
+        static void End(ref CancellationTokenSource source)
+        {
+            CancellationTokenSource ended = source;
+            source = new CancellationTokenSource();
+            ended.Cancel();
+            ended.Dispose();
+        }
     }
 
     /// <summary>Returns the SOCKS proxy for traffic to <paramref name="destination"/> (a node URL, or null for general
@@ -460,10 +504,13 @@ public sealed class AppServices
 
     /// <summary>Creates a backend that makes or checks a wallet whose node is <paramref name="daemon"/>, over the route to
     /// it, or without a node while <see cref="AppSettings.StayOffline"/> is on. The setting is read once, so a change
-    /// meanwhile never leads to a connection without the route.</summary>
+    /// meanwhile never leads to a connection without the route. It also runs without a node when lost settings hold the node
+    /// back and the vault is missing as well: Settings then ask for the password of that vault, which someone who sets up a
+    /// new one in its place may not have.</summary>
     public async Task<MoneroWalletService> CreateHelperServiceAsync(string daemon, CancellationToken ct)
     {
-        bool offline = Settings.StayOffline;
+        bool offline = Settings.StayOffline
+                       || (Settings.NeedsReview && !DaemonAddress.IsLoopback(daemon) && VaultStore.IsMissingWithRecovery(VaultPath));
         return CreateWalletService(offline ? null : await GetNetworkProxyAsync(daemon, ct), offline);
     }
 

@@ -124,8 +124,8 @@ public static class MoneroDiagnostics
 
     /// <summary>Returns whether <paramref name="ex"/>, from <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/>,
     /// means a node checked without a pin answered over TLS with a certificate this check does not accept (self-signed,
-    /// or not for that name). That happens to a node not pinned yet, which only the typed-node Test asks this way. A
-    /// wallet that meets it anyway takes it for no sign that the node is silent. A pinned node that shows another certificate is refused by the backend too, so that case
+    /// or not for that name). That happens to a node not pinned yet, which only the two Test buttons and the startup screen
+    /// ask this way. A wallet that meets it anyway takes it for no sign that the node is silent. A pinned node that shows another certificate is refused by the backend too, so that case
     /// (<see cref="NodeCertificateChangedException"/>) never counts here.</summary>
     public static bool IsUnverifiedTls(Exception ex)
     {
@@ -156,9 +156,10 @@ public static class MoneroDiagnostics
     /// every probe while the wallet itself syncs over Tor. With <paramref name="pin"/> (see <see cref="NodePin"/>) the
     /// node is accepted only when its leaf certificate is the pinned one, whatever the chain or the name, which is the
     /// rule wallet-rpc applies to a pinned node, and any other certificate raises
-    /// <see cref="NodeCertificateChangedException"/>.</summary>
+    /// <see cref="NodeCertificateChangedException"/>. Without one the address decides (<see cref="NodeTrust.For"/>): an
+    /// .onion or .i2p node and a node on this computer may show any certificate, as the backend takes it.</summary>
     public static async Task<DaemonProbe> ProbeDaemonInfoAsync(string daemonAddress, string? proxyAddress, string? pin, CancellationToken ct = default) =>
-        await ProbeDaemonInfoAsync(daemonAddress, proxyAddress, pin is null ? NodeTrust.ReadFirst : NodeTrust.Pinned(pin), ct).ConfigureAwait(false);
+        await ProbeDaemonInfoAsync(daemonAddress, proxyAddress, NodeTrust.For(daemonAddress, pin, skipped: false), ct).ConfigureAwait(false);
 
     /// <summary>Works like <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/> under
     /// <paramref name="trust"/>, the way the wallet backend treats the node. <see cref="NodeTrustKind.Pinned"/> accepts
@@ -197,7 +198,8 @@ public static class MoneroDiagnostics
         }
         catch (HttpRequestException ex)
         {
-            throw new InvalidOperationException($"The daemon at {baseUri} could not be reached. Check that it is running. ({ex.Message})", ex);
+            // .NET quotes the answer in some of its messages (a status line or a header it cannot read).
+            throw new InvalidOperationException($"The daemon at {baseUri} could not be reached. Check that it is running. ({ForeignText.Clean(ex.Message, 200)})", ex);
         }
 
         using (response)
@@ -405,6 +407,7 @@ public static class MoneroDiagnostics
     {
         var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false };
         KeepTlsOnRoute(handler);
+        ConnectOnlyWhileWanted(handler);
         if (!string.IsNullOrWhiteSpace(proxyAddress))
         {
             // SOCKS4a, the only SOCKS version wallet-rpc speaks, so a proxy that passes the program's checks also
@@ -433,6 +436,31 @@ public static class MoneroDiagnostics
             RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
         };
         handler.SslOptions.AllowTlsResume = false;
+    }
+
+    /// <summary>Makes the connections of <paramref name="handler"/> as .NET does, except that a request canceled while a name is
+    /// looked up connects to nothing. The lookup itself cannot be canceled on Linux, and .NET would still send the first
+    /// packet to the address it gets, after the user chose another route or none.</summary>
+    internal static void ConnectOnlyWhileWanted(SocketsHttpHandler handler) => handler.ConnectCallback = async (context, ct) =>
+        new System.Net.Sockets.NetworkStream(await ConnectAsync(context.DnsEndPoint, System.Net.Dns.GetHostAddressesAsync, ct).ConfigureAwait(false), ownsSocket: true);
+
+    /// <summary>Looks the host up with <paramref name="lookUp"/> and connects to it, unless <paramref name="ct"/> was canceled
+    /// by then.</summary>
+    internal static async Task<System.Net.Sockets.Socket> ConnectAsync(System.Net.DnsEndPoint host,
+        Func<string, CancellationToken, Task<System.Net.IPAddress[]>> lookUp, CancellationToken ct)
+    {
+        System.Net.IPAddress[] addresses = await lookUp(host.Host, ct).ConfigureAwait(false);
+        var socket = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(addresses, host.Port, ct).ConfigureAwait(false);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
@@ -506,7 +534,7 @@ public static class MoneroDiagnostics
         }
         catch (HttpRequestException ex)
         {
-            throw new InvalidOperationException($"The node at {baseUri} could not be reached. Check that it is running. ({ex.Message})", ex);
+            throw new InvalidOperationException($"The node at {baseUri} could not be reached. Check that it is running. ({ForeignText.Clean(ex.Message, 200)})", ex);
         }
 
         return shown ?? throw new InvalidOperationException($"The node at {baseUri} showed no certificate.");

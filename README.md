@@ -611,8 +611,10 @@ your own Tor (Tor Browser listens on `127.0.0.1:9150`), choose A SOCKS proxy of 
 not hide is in [SECURITY.md](SECURITY.md#network-and-tor).
 
 A network that blocks Tor needs bridges. In the Tor panel, under BRIDGES, pick a type and press *Use these bridges*:
-the choice is saved at once and Tor restarts through it. The first-run setup card shows the same panel while Tor has
-not connected.
+the choice is saved at once and Tor restarts through it. *Save changes* takes a choice left in the panel along, before Tor
+starts. The first-run setup card shows the same panel until Tor is connected: press the button before *Download & install*
+finishes, and Tor connects through the bridges from its first start. (A tor that is already on `PATH` starts with the
+program on a first run, before you can choose; see [SECURITY.md](SECURITY.md#built-in-tor).)
 
 - *obfs4*, *Snowflake* and *meek (built in)* use the bridges Tor Project ships in the Tor Expert Bundle, read from the
   installed copy at every start, so they follow Tor Project's list when Tor is installed again. They are public, and

@@ -77,6 +77,10 @@ which slot opened.
   since that name is a backup of the user's) and touches neither the vault nor its recovery copy. It deletes nothing
   and throws when the vault cannot be read (`IOException`) or is damaged (`InvalidDataException`), and throws
   `IOException` when a copy is still there because another program holds it. Call it only when the user asked for it.
+- `ReadForBackup(vaultPath)` returns the bytes to export as a backup: the file as it is, with a duress wipe that could not
+  be written yet applied to the copy. It writes nothing, and throws `InvalidDataException` for a damaged vault. Before a
+  restore replaces a vault that it keeps, call `FinishPendingDuressWorkBeforeRestore(vaultPath)` with no session open. It
+  writes such a wipe into the vault, and throws `IOException` while that is not possible.
 - `OpenVault.IsRestoredFromCopy` is true for a session that `RecoverSession` opened, whichever password it was.
 
 Wipe-on-duress fires on `Unlock`, `OpenSession` and `ChangePassword` (never on `CheckPassword`, which only checks)
@@ -535,7 +539,7 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
   `ProbeDaemonAsync(daemonUrl, proxy)` returns the node's own height from GET `/get_info` over the same route as
   wallet-rpc. `ProbeDaemonInfoAsync(daemonUrl, proxy)` returns a `DaemonProbe` (`Height`, `TargetHeight`,
   `Synchronized`, `SynchronizedKnown`, `NetType`, and `StillSyncing` when the node says it has not caught up, in which
-  case its height is not the chain's tip). `IsLocalTestChainAsync(daemonUrl, proxy)` is true only for a loopback node
+  case its height is not the chain's tip). Without a pin or a `NodeTrust` they go by `NodeTrust.For(daemonUrl, null, false)`. `IsLocalTestChainAsync(daemonUrl, proxy)` is true only for a loopback node
   whose `/get_info` reports `nettype: "fakechain"` (what `monerod --regtest` runs) and whose port only programs of the
   program's own account listen on (never on macOS, where that cannot be read). A remote node is never asked, and any
   failure is `false`, with a 5 s timeout. `ProbeLocalTestChainAsync(daemonUrl, proxy)` returns a `LocalTestChain`

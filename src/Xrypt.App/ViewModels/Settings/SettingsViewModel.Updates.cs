@@ -39,9 +39,13 @@ public sealed partial class SettingsViewModel
         UpdateText = "Asking GitHub for the latest release...";
         try
         {
-            UpdateResult result = await CheckUpdates(AppVersion, CancellationToken.None);
+            UpdateResult result = await CheckUpdates(AppVersion, AppServices.Instance.WhileOnline);
             UpdateText = result.Message;
             UpdateAvailable = result.Status == UpdateStatus.Newer;
+        }
+        catch (OperationCanceledException)
+        {
+            UpdateText = "The check was canceled, because another way to connect was saved.";
         }
         catch (Exception ex)
         {

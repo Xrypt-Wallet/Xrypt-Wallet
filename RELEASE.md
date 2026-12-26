@@ -254,7 +254,8 @@ Browser link is packaged for Chrome and Firefox (`Xrypt-<tag>-browser-chrome.zip
 `extension/`). Everything is attached, with a `SHA256SUMS` file, to a draft release for review and publishing. There
 are two ways to start the workflow.
 
-- Push a tag such as `v1.0.0`.
+- Push a tag such as `v1.0.0`. The tag is then there before the draft, so Publish creates none and starts no run: after
+  Publish, re-run all jobs of the tag's run (Actions, Release), which finds the release and checks its signature.
 - Run it by hand (no git needed) from GitHub, Actions, Release, Run workflow, with `version` set to `v1.0.0`. The draft
   targets the commit the run started from (normally `main`). GitHub creates the tag only when Publish is pressed on
   the draft, and the workflow never creates or moves a tag. A run without a version only builds (a dry run) and
@@ -318,7 +319,8 @@ it trusts that commit's `release-key/` and verify script. It is the last check b
 checksums](#signing-the-checksums), step 6). `check_draft` without a `version` is an error, and so is a manual run
 from a tag whose `version` names another tag.
 
-Publishing a draft creates its tag, which starts the workflow again. That run finds the existing release and builds
+Publishing a draft creates its tag, which starts the workflow again (unless the release was started by pushing the tag:
+then re-run the tag's run by hand). That run finds the existing release and builds
 nothing. Its `signature` job (read-only) downloads `SHA256SUMS` and `SHA256SUMS.asc` from the published release,
 three tries 20 seconds apart, and runs `tools/verify-release-signature.sh` on them. It cannot undo a publish, but it
 turns red when the signature is missing, bad or not made by the pinned key; say so on the release page if it does.

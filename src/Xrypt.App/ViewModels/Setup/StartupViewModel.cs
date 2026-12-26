@@ -123,21 +123,9 @@ public sealed partial class StartupViewModel : ViewModelBase
                 (string? proxy, bool routed) = await RouteToNodeAsync(daemon);
 
                 Status = "Reaching your node…";
-                for (int attempt = 0; routed && attempt < 5 && !_cts.IsCancellationRequested; attempt++)
+                if (routed)
                 {
-                    try
-                    {
-                        ulong height = await MoneroDiagnostics.ProbeDaemonAsync(daemon, proxy, _cts.Token);
-                        Detail = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Node answered · block {height:N0}");
-                        Log.Info($"Startup: node OK at height {height}");
-                        break;
-                    }
-                    catch
-                    {
-                        Detail = $"Waiting for the node at {daemon}… (try {attempt + 1} of 5)";
-                        CanContinue = true; // do not make the user wait through every retry
-                        await Task.Delay(1500, _cts.Token);
-                    }
+                    await ReachNodeAsync(daemon, proxy);
                 }
             }
 
@@ -153,6 +141,34 @@ public sealed partial class StartupViewModel : ViewModelBase
         {
             Log.Error("Startup sequence error", ex);
             Finish();
+        }
+    }
+
+    /// <summary>Asks the node for its height, up to five times, and says in Detail what came of it. A node with a certificate of
+    /// its own is there, so it is not waited for.</summary>
+    internal async Task ReachNodeAsync(string daemon, string? proxy)
+    {
+        for (int attempt = 0; attempt < 5 && !_cts.IsCancellationRequested; attempt++)
+        {
+            try
+            {
+                ulong height = await MoneroDiagnostics.ProbeDaemonAsync(daemon, proxy, _cts.Token);
+                Detail = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Node answered · block {height:N0}");
+                Log.Info($"Startup: node OK at height {height}");
+                return;
+            }
+            catch (Exception ex) when (MoneroDiagnostics.IsUnverifiedTls(ex))
+            {
+                Detail = $"The node at {daemon} answers with a certificate that no authority confirms.";
+                Log.Info("Startup: the node answers with a certificate that no authority confirms.");
+                return;
+            }
+            catch
+            {
+                Detail = $"Waiting for the node at {daemon}… (try {attempt + 1} of 5)";
+                CanContinue = true; // do not make the user wait through every retry
+                await Task.Delay(1500, _cts.Token);
+            }
         }
     }
 

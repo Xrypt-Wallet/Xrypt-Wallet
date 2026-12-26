@@ -160,7 +160,7 @@ public sealed partial class SettingsViewModel
 
         char[] password = ConfirmPassword.ToPinnedArray(); // pinned, because it waits for the save of the last lock
         ConfirmPassword.Clear(); // once emptied its field is masked again, so the next input is not revealed
-        Busy = true;
+        BeginVaultWork();
         try
         {
             await _closing; // the save of the last lock may still be writing the vault
@@ -188,7 +188,7 @@ public sealed partial class SettingsViewModel
         finally
         {
             Array.Clear(password);
-            Busy = false;
+            EndVaultWork();
         }
     }
 }

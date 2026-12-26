@@ -238,6 +238,9 @@ public sealed partial class UnlockViewModel : ViewModelBase
             || ex.Message.StartsWith("The vault header is damaged", StringComparison.Ordinal)
             || ex.Message.StartsWith("This is not a Xrypt file", StringComparison.Ordinal));
 
+    /// <summary>Gets the password check under way, or a completed task.</summary>
+    internal Task UnderWay => Task.WhenAll(UnlockCommand.ExecutionTask ?? Task.CompletedTask, RecoverCommand.ExecutionTask ?? Task.CompletedTask);
+
     private bool _left;
 
     /// <summary>Discards the input and stops the countdown when the screen is left (it is never shown

@@ -156,6 +156,51 @@ public class C2PendingWipeTests : IDisposable
         Assert.Equal("saved since", Assert.Single(VaultStore.Load(VaultPath).Unlock(duress)!.Profile.Contacts).Name);
     }
 
+    /// <summary>A backup exported while the wipe waits holds neither the wiped profile nor the flag that caused the wipe, and an
+    /// open session can still save after it, which then writes the wipe.</summary>
+    [Fact]
+    public void ABackupMadeWhileTheWipeWaitsDoesNotHoldTheWipedProfile()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        byte[] before = VaultStore.ReadForBackup(VaultPath);
+        Assert.Equal(File.ReadAllBytes(VaultPath), before); // the file itself while nothing waits
+        Directory.CreateDirectory(Blocker);
+        using PinnedSecret duress = PendingDuressWork.Pw(PendingDuressWork.Duress);
+        using OpenVault session = VaultStore.Load(VaultPath).OpenSession(duress)!;
+        Assert.True(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+
+        string backup = Path.Combine(_dir, "exported.dat");
+        File.WriteAllBytes(backup, VaultStore.ReadForBackup(VaultPath));
+        Assert.Equal(before, File.ReadAllBytes(VaultPath)); // reading it wrote nothing
+        Assert.False(PendingDuressWork.HoldsWipeFlag(backup));
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(backup), PendingDuressWork.Real));
+
+        Directory.Delete(Blocker);
+        session.Profile.Wallets[0].Name = "Renamed";
+        session.Save();
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+    }
+
+    /// <summary>A restore keeps the vault it replaces, so a wipe that waits is written into that one first, and the restore does
+    /// not go on while it cannot be.</summary>
+    [Fact]
+    public void TheWipeIsWrittenBeforeARestoreKeepsTheVault()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        VaultStore.FinishPendingDuressWorkBeforeRestore(VaultPath); // nothing waits
+        Directory.CreateDirectory(Blocker);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+
+        Assert.Throws<IOException>(() => VaultStore.FinishPendingDuressWorkBeforeRestore(VaultPath));
+        Assert.True(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+
+        Directory.Delete(Blocker);
+        VaultStore.FinishPendingDuressWorkBeforeRestore(VaultPath);
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        Assert.False(PendingDuressWork.HoldsWipeFlag(VaultPath));
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+    }
+
     [Fact]
     public void AnotherVaultRestoredUnderTheNameIsLeftAlone()
     {

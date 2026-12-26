@@ -132,18 +132,18 @@ public sealed partial class SettingsViewModel
     internal const string LockoutNotSaved = "Everything was saved except Wrong passwords, because attempts.json is not writable. Press Save changes again to retry.";
 
     /// <summary>Part of Save. Passes the card choices to the guard, which delays any step down by 24 hours.</summary>
-    private void SaveLockout()
+    private void SaveLockout(int chosenSlowdown, int destroyAfter)
     {
-        if (!LockoutDirty)
+        AttemptLimiter guard = AppServices.Instance.AttemptLimiter;
+        if (chosenSlowdown == (int)ChosenSlowdown(guard) && destroyAfter == ChosenDestroyAfter(guard))
         {
             return;
         }
 
-        AttemptLimiter guard = AppServices.Instance.AttemptLimiter;
-        Slowdown slowdown = Enum.IsDefined((Slowdown)LockoutSlowdown) ? (Slowdown)LockoutSlowdown : Slowdown.Standard;
+        Slowdown slowdown = Enum.IsDefined((Slowdown)chosenSlowdown) ? (Slowdown)chosenSlowdown : Slowdown.Standard;
         try
         {
-            guard.Configure(slowdown, LockoutDestroyAfter);
+            guard.Configure(slowdown, destroyAfter);
         }
         finally
         {

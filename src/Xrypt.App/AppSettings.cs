@@ -235,6 +235,43 @@ public sealed class AppSettings
         }
     }
 
+    /// <summary>Returns what puts every value back as it is now, for a save that fails, so that this run does not go by
+    /// choices the file does not hold. Of <see cref="PinnedPrograms"/> only <paramref name="programs"/> go back, since a
+    /// backend starting on another thread can record a hash meanwhile.</summary>
+    internal Action Remember(params string[] programs)
+    {
+        (PropertyInfo Property, object? Value)[] values = [.. typeof(AppSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite && p.Name != nameof(PinnedPrograms)).Select(p => (p, p.GetValue(this)))];
+        (string Path, string? Hash)[] pins;
+        lock (PinGate)
+        {
+            pins = [.. programs.Select(p => (p, PinnedPrograms.GetValueOrDefault(p)))];
+        }
+
+        return () =>
+        {
+            foreach ((PropertyInfo property, object? value) in values)
+            {
+                property.SetValue(this, value);
+            }
+
+            lock (PinGate)
+            {
+                foreach ((string path, string? hash) in pins)
+                {
+                    if (hash is null)
+                    {
+                        PinnedPrograms.Remove(path);
+                    }
+                    else
+                    {
+                        PinnedPrograms[path] = hash;
+                    }
+                }
+            }
+        };
+    }
+
     /// <summary>The properties a save may write while <see cref="NeedsReview"/> holds: choices that say
     /// nothing about nodes, routes (Tor, proxy) or programs to run. Everything else, including any property
     /// added later, stays as the file has it until the user reviews Settings.</summary>

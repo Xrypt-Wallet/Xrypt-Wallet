@@ -19,9 +19,9 @@ public sealed partial class BridgeChoice(string label) : ObservableObject
 /// <summary>
 /// The bridges of the built-in Tor, for a network that blocks Tor: none, the obfs4, Snowflake or meek bridges built into
 /// the installed Tor, or lines the user pastes. The same panel serves Settings (Network &amp; privacy) and the first-run
-/// Tor setup. <see cref="ApplyCommand"/> checks the choice, saves it to settings.json on its own, outside the Save flow
-/// of Settings, and restarts Tor with it. Nothing is saved when the check fails, and nothing falls back to Tor without
-/// bridges.
+/// Tor setup. <see cref="ApplyCommand"/> checks the choice, saves it to settings.json on its own and restarts Tor with it;
+/// Save changes in Settings takes a choice left in the panel along. Nothing is saved when the check fails, and nothing falls
+/// back to Tor without bridges.
 /// </summary>
 public sealed partial class BridgeChoiceViewModel : ViewModelBase
 {
@@ -111,12 +111,102 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
 
     private bool CanApply => !NeedsReview;
 
+    /// <summary>Raised when the choice on screen, or the saved one, changes.</summary>
+    internal event Action? Changed;
+
     partial void OnModeIndexChanged(int value)
     {
         if (value < 0)
         {
             ModeIndex = 0; // a list that was rebuilt clears the selection
+            return;
         }
+
+        Changed?.Invoke();
+    }
+
+    partial void OnPastedTextChanged(string value) => Changed?.Invoke();
+
+    private string Mode => TorBridgeConfig.Modes[Math.Clamp(ModeIndex, 0, TorBridgeConfig.Modes.Count - 1)];
+
+    /// <summary>Gets whether the panel holds a choice that is not the saved one. Pasted text counts only while pasted bridges
+    /// are chosen.</summary>
+    internal bool Differs
+    {
+        get
+        {
+            AppSettings s = AppServices.Instance.Settings;
+            return Mode != s.TorBridgeMode
+                   || (Pasting && !(TorBridgeLines.Parse(PastedText) is { Ok: true } typed && typed.Lines.Select(l => l.Line).SequenceEqual(s.TorBridges, StringComparer.Ordinal)));
+        }
+    }
+
+    /// <summary>Returns whether Tor may not be started now, because the panel holds a choice that Tor would not use, and says
+    /// so on the result line. While the saved choice is unknown Tor does not start anyway, and says why.</summary>
+    internal bool HoldsTor()
+    {
+        if (!Differs || AppServices.Instance.Settings.BridgesUnknown)
+        {
+            return false;
+        }
+
+        ResultOk = false;
+        Result = string.Empty; // a message the user closed returns
+        Result = $"The bridge choice on this screen is not in use yet, so Tor was not started. Press {ApplyText}{(IdPrefix == "Settings" ? " or Save changes" : string.Empty)} first.";
+        return true;
+    }
+
+    /// <summary>A choice that passed the check. <paramref name="Typed"/> is the text of the box it was read from.</summary>
+    internal sealed record CheckedChoice(string Mode, List<string> Lines, int? Count, string Typed);
+
+    /// <summary>Checks the choice on screen for <paramref name="binary"/>, the tor that is to run it. Returns null, with the
+    /// reason on the result line, when it cannot be used. Without a tor (empty) only pasted lines are checked, and the start
+    /// of the one installed later refuses what that one cannot serve.</summary>
+    internal CheckedChoice? Check(string binary)
+    {
+        ResultOk = false;
+        Result = string.Empty; // a message the user closed returns when the same text is shown again
+        string mode = Mode;
+        List<string> pasted = AppServices.Instance.Settings.TorBridges;
+        if (mode == TorBridgeConfig.Custom)
+        {
+            TorBridgeLinesResult parsed = TorBridgeLines.Parse(PastedText);
+            if (!parsed.Ok)
+            {
+                Result = string.Join('\n', parsed.Errors);
+                return null;
+            }
+
+            pasted = parsed.Lines.Select(l => l.Line).ToList();
+        }
+
+        try
+        {
+            int? count = binary.Length == 0 ? null : TorBridgeConfig.Resolve(mode, pasted, binary)?.Bridges.Count;
+            return new CheckedChoice(mode, pasted, count, PastedText);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Result = ex.Message;
+            return null;
+        }
+    }
+
+    /// <summary>Puts a checked choice into <paramref name="s"/>, which the caller saves. The user has chosen, none
+    /// included.</summary>
+    internal static void Put(CheckedChoice choice, AppSettings s) => (s.TorBridgeMode, s.TorBridges, s.BridgesUnknown) = (choice.Mode, choice.Lines, false);
+
+    /// <summary>Shows a choice that was saved, normalized, unless other text was typed since.</summary>
+    internal void ShowSaved(CheckedChoice choice)
+    {
+        BridgesOn = choice.Mode.Length > 0;
+        ChoicePending = false;
+        if (choice.Mode == TorBridgeConfig.Custom && PastedText == choice.Typed)
+        {
+            PastedText = string.Join('\n', choice.Lines);
+        }
+
+        Changed?.Invoke();
     }
 
     /// <summary>Looks at the installed Tor again (after an install, or a save of Settings): which built-in types it
@@ -136,9 +226,10 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         for (int i = 1; i <= 3; i++)
         {
             string mode = TorBridgeConfig.Modes[i];
-            Choices[i].Available = set is not null && set.Available.Contains(TorTransports.TransportOf(mode))
-                                   && set.BuiltIn.TryGetValue(mode, out IReadOnlyList<string>? lines)
-                                   && lines.Any(l => TorBridgeLines.ParseLine(l, out _) is { } b && b.Transport == TorTransports.TransportOf(mode));
+            Choices[i].Available = binary.Length == 0 // the Tor to be installed brings them
+                                   || (set is not null && set.Available.Contains(TorTransports.TransportOf(mode))
+                                       && set.BuiltIn.TryGetValue(mode, out IReadOnlyList<string>? lines)
+                                       && lines.Any(l => TorBridgeLines.ParseLine(l, out _) is { } b && b.Transport == TorTransports.TransportOf(mode)));
         }
 
         bool builtInChosen = s.TorBridgeMode is TorBridgeConfig.Obfs4 or TorBridgeConfig.Snowflake or TorBridgeConfig.Meek;
@@ -167,33 +258,14 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
             return;
         }
 
-        string mode = TorBridgeConfig.Modes[Math.Clamp(ModeIndex, 0, TorBridgeConfig.Modes.Count - 1)];
-        List<string> pasted = s.TorBridges;
-        if (mode == TorBridgeConfig.Custom)
+        string binary = Tor.ResolveBinary();
+        if (Check(binary) is not { } choice)
         {
-            TorBridgeLinesResult parsed = TorBridgeLines.Parse(PastedText);
-            if (!parsed.Ok)
-            {
-                Result = string.Join('\n', parsed.Errors);
-                return;
-            }
-
-            pasted = parsed.Lines.Select(l => l.Line).ToList();
-        }
-
-        TorBridgeConfig? config;
-        try
-        {
-            config = TorBridgeConfig.Resolve(mode, pasted, Tor.ResolveBinary());
-        }
-        catch (InvalidOperationException ex)
-        {
-            Result = ex.Message;
             return;
         }
 
         (string modeBefore, List<string> linesBefore, bool unknownBefore) = (s.TorBridgeMode, s.TorBridges, s.BridgesUnknown);
-        (s.TorBridgeMode, s.TorBridges, s.BridgesUnknown) = (mode, pasted, false); // the user has chosen, none included
+        Put(choice, s);
         try
         {
             AppServices.Instance.SaveSettings();
@@ -207,18 +279,18 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         }
 
         Log.Info("Tor bridges were changed in the bridge panel.");
-        BridgesOn = mode.Length > 0;
-        ChoicePending = false;
-        if (mode == TorBridgeConfig.Custom)
+        ShowSaved(choice);
+        ResultOk = true;
+        if (binary.Length == 0)
         {
-            PastedText = string.Join('\n', pasted); // as saved, normalized
+            Result = choice.Mode.Length > 0 ? "Saved. Tor starts through these bridges once it is installed." : "Saved. Tor starts without bridges.";
+            return;
         }
 
         bool restart = s.UseBuiltInTor;
-        string count = config is null ? string.Empty
-            : config.Bridges.Count.ToString(CultureInfo.InvariantCulture) + (config.Bridges.Count == 1 ? " bridge" : " bridges");
-        ResultOk = true;
-        Result = (config is null, restart) switch
+        string count = choice.Count is not { } bridges ? string.Empty
+            : bridges.ToString(CultureInfo.InvariantCulture) + (bridges == 1 ? " bridge" : " bridges");
+        Result = (choice.Count is null, restart) switch
         {
             (false, true) => $"Saved. Tor restarts through {count}.",
             (false, false) => $"Saved. Tor starts through {count} once Built-in Tor is saved.",

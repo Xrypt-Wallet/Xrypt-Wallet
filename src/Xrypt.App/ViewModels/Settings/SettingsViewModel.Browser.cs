@@ -313,10 +313,10 @@ public sealed partial class SettingsViewModel
 
     /// <summary>Part of Save: Enhanced Security is stored like any setting, then the shell applies it. When switched
     /// on it starts unconfirmed, and starts with the app only after the user pressed Leave it on.</summary>
-    private void SaveEnhancedSecurity(AppSettings s, out bool changed)
+    private void SaveEnhancedSecurity(AppSettings s, bool wanted, out bool changed)
     {
         bool before = s.EnhancedSecurity;
-        s.EnhancedSecurity = EnhancedSecurity && EnhancedSecuritySupported;
+        s.EnhancedSecurity = wanted && EnhancedSecuritySupported;
         changed = before != s.EnhancedSecurity;
         if (changed)
         {

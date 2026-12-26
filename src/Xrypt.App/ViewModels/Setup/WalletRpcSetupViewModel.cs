@@ -60,7 +60,7 @@ public sealed partial class WalletRpcSetupViewModel : ViewModelBase
     }
 
     /// <summary>Updates the route note after the route changes (the first-run choice next to this
-    /// card).</summary>
+    /// card, or a save of Settings).</summary>
     internal void RouteChanged() => OnPropertyChanged(nameof(RouteNote));
 
     [RelayCommand(CanExecute = nameof(CanInstall))]

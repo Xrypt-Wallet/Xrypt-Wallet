@@ -177,7 +177,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// <summary>What Save says while the built-in Tor waits for a bridge choice; it goes once the choice is made.</summary>
     private const string SavedTorWaitsForBridges = "Settings are saved. Tor waits until you choose your bridges, or Not used, under Network & privacy.";
 
-    /// <summary>Gets the bridge panel of the Tor panel, which saves and applies its choice on its own.</summary>
+    /// <summary>Gets the bridge panel of the Tor panel, which saves and applies its choice on its own; Save changes takes a
+    /// choice left there along.</summary>
     public BridgeChoiceViewModel Bridges { get; } = new("Settings");
 
     /// <summary>Gets or sets an explicit tor binary (empty means the installed one, otherwise tor
@@ -255,6 +256,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private async Task RestartTorAsync()
     {
+        if (_holdsTor() is not null)
+        {
+            return; // the panel says to press its button first; a Tor that runs goes on
+        }
+
         try
         {
             await Tor.RestartAsync();
@@ -373,6 +379,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _torBinaryPath = s.TorBinaryPath;
         InitializeRates();
         RefreshTorHint();
+        _holdsTor = () => NetworkMode == 1 && Bridges.HoldsTor() ? Bridges.Result : null;
+        AppServices.Instance.BridgePanelHoldsTor = _holdsTor;
+        Bridges.Changed += RefreshChanges;
         Bridges.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(BridgeChoiceViewModel.ChoicePending) && !Bridges.ChoicePending && SavedMessage == SavedTorWaitsForBridges)
@@ -387,7 +396,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             TorTestOk = true;
             TorTestResult = $"OK: {installed.VersionLine.TrimEnd('.')} ({installed.Path})";
             Bridges.Refresh(); // the new install carries the transports
-            if (AppServices.Instance.Settings.UseBuiltInTor && string.IsNullOrWhiteSpace(AppServices.Instance.Settings.TorBinaryPath))
+            if (AppServices.Instance.Settings.UseBuiltInTor && string.IsNullOrWhiteSpace(AppServices.Instance.Settings.TorBinaryPath) && _holdsTor() is null)
             {
                 _ = RestartTorCommand.ExecuteAsync(null); // switch to the new tor
             }
@@ -511,10 +520,22 @@ public sealed partial class SettingsViewModel : ViewModelBase
             // directly, any other only through the chosen route, and not at all while the chosen
             // proxy is missing.
             NodeProbe route = NodeProbe.ForUnsavedSettings(NetworkMode, ProxyAddress, DefaultDaemonAddress);
+            if (route.StartBuiltInTor && _holdsTor() is { } waits)
+            {
+                DaemonTestResult = waits; // the test would start Tor without the bridges on screen
+                return;
+            }
+
             string? proxy = route.StartBuiltInTor ? await Tor.EnsureStartedAsync() : route.Proxy;
             ulong height = await MoneroDiagnostics.ProbeDaemonAsync(DefaultDaemonAddress, proxy);
             DaemonTestOk = true;
             DaemonTestResult = $"OK: the node is at height {height}.";
+        }
+        catch (Exception ex) when (MoneroDiagnostics.IsUnverifiedTls(ex))
+        {
+            DaemonTestOk = false;
+            DaemonTestResult = "The node answers with a certificate that no authority confirms, so nothing proves who is answering. " +
+                               "Wallets can still use it. Pin the certificate once a wallet is open, in Manage wallet, Name & node.";
         }
         catch (Exception ex)
         {
@@ -545,23 +566,27 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
 
+        // The form stays live while a question is answered and the password checked below, so everything from here on goes
+        // by this copy: what is checked is what is saved. A later change stays on screen as unsaved.
+        FormChoices form = ReadForm();
+
         // Validated before saving, because a saved bad value would later surface as a generic
         // waiting-for-node state with no hint that Settings are the cause.
-        string daemon = (DefaultDaemonAddress ?? string.Empty).Trim();
+        string daemon = form.Daemon;
         if (daemon.Length > 0 && !DaemonAddress.IsValid(daemon))
         {
             SavedMessage = "The default node needs a valid http(s) URL, for example http://127.0.0.1:18081. Not saved.";
             return;
         }
 
-        string proxy = (ProxyAddress ?? string.Empty).Trim();
-        if (NetworkMode == 2 && proxy.Length == 0)
+        string proxy = form.Proxy;
+        if (form.Route == 2 && proxy.Length == 0)
         {
             SavedMessage = "Type your SOCKS proxy as IP address:port (for example 127.0.0.1:9050), or pick another option. Not saved.";
             return;
         }
 
-        if (NetworkMode == 2 && !IsValidProxy(proxy))
+        if (form.Route == 2 && !IsValidProxy(proxy))
         {
             SavedMessage = "A proxy is written IP address:port (127.0.0.1:9050 for Tor, for example). Not saved.";
             return;
@@ -573,10 +598,10 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
 
-        string torPath = (TorBinaryPath ?? string.Empty).Trim();
+        string torPath = form.TorProgram;
 
         // A program that other accounts could replace is not saved as the program to run.
-        string rpcPath = ExecutableLocator.ResolveConfigured(WalletRpcBinaryPath, Environment.GetEnvironmentVariable("PATH"));
+        string rpcPath = ExecutableLocator.ResolveConfigured(form.WalletRpc, Environment.GetEnvironmentVariable("PATH"));
         string torResolved = ExecutableLocator.ResolveConfigured(torPath, Environment.GetEnvironmentVariable("PATH"));
         bool rpcChosen = WalletRpcChanged;
         bool torChosen = TorChanged;
@@ -592,6 +617,20 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
 
+        // Bridges left in the panel are saved with the route, before Tor starts: it would connect without them otherwise.
+        BridgeChoiceViewModel.CheckedChoice? bridges = null;
+        if (form.Route == 1 && Bridges.Differs)
+        {
+            bridges = Bridges.Check(torPath.Length > 0 ? torResolved : TorInstalledOrOnPath());
+            if (bridges is null)
+            {
+                SavedMessage = Bridges.Result.Split('\n')[0] + " Not saved.";
+                return;
+            }
+        }
+
+        bool needsPassword = SaveNeedsPassword;
+
         // Automatic destroy is switched on with the count the user agreed to, not a count changed after
         // the question.
         if (LockoutDirty && !await ConfirmFinalDestroyCountAsync())
@@ -603,43 +642,44 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
         // Switching Enhanced Security off, or switching to another monero-wallet-rpc or tor, needs the
         // password; without it nothing is saved.
-        if (SaveNeedsPassword && await CheckConfirmPasswordAsync() is { } refused)
+        if (needsPassword && await CheckConfirmPasswordAsync() is { } refused)
         {
             SavedMessage = refused;
             ConfirmRefused?.Invoke();
             return;
         }
 
-        // Enhanced Security is applied only after a successful save. A failed save leaves it unchanged, so
-        // a retry still sees the change and applies it.
-        // The route is put back too, or this run would connect in a way that settings.json does not say.
-        (bool enhancedBefore, bool confirmedBefore) = (AppServices.Instance.Settings.EnhancedSecurity, AppServices.Instance.Settings.EnhancedSecurityConfirmed);
-        (bool Offline, bool Tor, string Proxy) routeBefore = (AppServices.Instance.Settings.StayOffline, AppServices.Instance.Settings.UseBuiltInTor, AppServices.Instance.Settings.ProxyAddress);
+        // A failed save puts every value back: this run would otherwise connect, lock and start programs in ways that
+        // settings.json does not say, and the next save of anything else would write them. A retry still sees the changes.
+        (bool Offline, bool Tor, string Proxy) routeBefore = AppServices.Instance.SavedRoute;
+        Action putBack = AppServices.Instance.Settings.Remember(rpcPath, torResolved);
         bool saved = false;
         try
         {
             AppSettings s = AppServices.Instance.Settings;
-            s.WalletRpcBinaryPath = (WalletRpcBinaryPath ?? string.Empty).Trim();
-            s.DefaultDaemonAddress = (DefaultDaemonAddress ?? string.Empty).Trim();
-            s.DefaultNetworkIndex = NetworkIndex;
-            s.AutoRefreshSeconds = AutoRefreshSeconds;
-            s.AutoLockMinutes = AutoLockMinutes;
-            string proxyBefore = s.ProxyAddress.Trim();
-            bool torWasOn = s.UseBuiltInTor && !s.StayOffline;
-            bool wasOffline = s.StayOffline;
+            s.WalletRpcBinaryPath = form.WalletRpc;
+            s.DefaultDaemonAddress = form.Daemon;
+            s.DefaultNetworkIndex = form.Network;
+            s.AutoRefreshSeconds = form.RefreshSeconds;
+            s.AutoLockMinutes = form.LockMinutes;
             string torPathBefore = s.TorBinaryPath;
-            s.StayOffline = NetworkMode == 3;
+            s.StayOffline = form.Route == 3;
             if (!s.StayOffline)
             {
                 // No connection leaves the route of before in the file, for when a connection is wanted again.
-                s.ProxyAddress = NetworkMode == 2 || (NetworkMode == 1 && IsValidProxy(proxy)) ? proxy : string.Empty; // an unused one that is not valid is not kept
-                s.UseBuiltInTor = NetworkMode == 1;
+                s.ProxyAddress = form.Route == 2 || (form.Route == 1 && IsValidProxy(proxy)) ? proxy : string.Empty; // an unused one that is not valid is not kept
+                s.UseBuiltInTor = form.Route == 1;
+            }
+
+            if (bridges is not null)
+            {
+                BridgeChoiceViewModel.Put(bridges, s);
             }
 
             s.TorBinaryPath = torPath;
-            s.FiatRatesEnabled = FiatRatesEnabled;
-            s.FiatProvider = ChosenFiatProvider?.Id ?? string.Empty;
-            s.FiatCurrency = ChosenFiatCurrency;
+            s.FiatRatesEnabled = form.Rates;
+            s.FiatProvider = form.RateProvider;
+            s.FiatCurrency = form.RateCurrency;
 
             // The chosen files are recorded as they are now and later run only while they still match
             // (ReleaseVerifier).
@@ -654,15 +694,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
             }
 
             _pinnedFileChanged.Clear();
-            s.CompanionSavesSiteNames = CompanionSavesSiteNames;
+            s.CompanionSavesSiteNames = form.SiteNames;
             bool syncWasKept = s.KeepSyncProgress;
-            s.KeepSyncProgress = KeepSyncProgress;
-            s.LockWhenSystemLocks = LockWhenSystemLocks;
-            bool themeChanged = AppTheme.Normalize(s.Theme) != ThemeChoice;
-            s.Theme = ThemeChoice;
-            bool layoutChanged = s.HistoryDetailed != HistoryDetailed;
-            s.HistoryDetailed = HistoryDetailed;
-            SaveEnhancedSecurity(s, out bool enhancedChanged);
+            s.KeepSyncProgress = form.KeepSync;
+            s.LockWhenSystemLocks = form.LockWithSystem;
+            bool themeChanged = AppTheme.Normalize(s.Theme) != form.Theme;
+            s.Theme = form.Theme;
+            bool layoutChanged = s.HistoryDetailed != form.HistoryDetailed;
+            s.HistoryDetailed = form.HistoryDetailed;
+            SaveEnhancedSecurity(s, form.Enhanced, out bool enhancedChanged);
             AppServices.Instance.SaveSettingsConfirmed(); // badly read settings now belong to the user
             saved = true;
             AppServices.Instance.Rates.Refresh(); // the header reads the price choice again
@@ -679,15 +719,18 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 OnPropertyChanged(string.Empty);
             }
 
-            if (s.StayOffline)
+            AppServices.Instance.EndTrafficOf(routeBefore);
+            Setup.RouteChanged();
+            TorSetup.RouteChanged();
+            if (bridges is not null)
             {
-                AppServices.Instance.EndDownloads();
+                Bridges.ShowSaved(bridges);
             }
 
-            ApplyTorSetting(torWasOn, torPathBefore != torPath);
+            ApplyTorSetting(form.Route == 1, routeBefore.Tor, torPathBefore != torPath || bridges is not null);
             Bridges.Refresh(); // the review is over, and the tor in use may be another
             AfterSave(enhancedChanged);
-            if (syncWasKept && !KeepSyncProgress)
+            if (syncWasKept && !form.KeepSync)
             {
                 // Switched off, so the kept progress is removed now (overwritten, then deleted) off the
                 // UI thread.
@@ -695,15 +738,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 _ = Task.Run(() => ScanCache.Delete(vault));
             }
 
-            // Any clamped value is written back to the fields.
-            AutoRefreshSeconds = s.AutoRefreshSeconds;
-            AutoLockMinutes = s.AutoLockMinutes;
+            // Any clamped value is written back to the fields, unless one was changed since.
+            AutoRefreshSeconds = AutoRefreshSeconds == form.RefreshSeconds ? s.AutoRefreshSeconds : AutoRefreshSeconds;
+            AutoLockMinutes = AutoLockMinutes == form.LockMinutes ? s.AutoLockMinutes : AutoLockMinutes;
             RefreshChanges(); // what is on screen is now what is saved
-            bool torMissing = NetworkMode == 1 && TorInstalledOrOnPath().Length == 0 && torPath.Length == 0;
-            bool bridgesPending = NetworkMode == 1 && s.BridgesUnknown;
+            bool torMissing = form.Route == 1 && TorInstalledOrOnPath().Length == 0 && torPath.Length == 0;
+            bool bridgesPending = form.Route == 1 && s.BridgesUnknown;
             // Open wallets keep the route they started with (a restart could cut off a payment), in both directions:
             // one opened directly stays direct after Tor is chosen, so the user is told how to move them.
-            bool routeChanged = wasOffline != s.StayOffline || torWasOn != (s.UseBuiltInTor && !s.StayOffline) || !string.Equals(proxyBefore, s.ProxyAddress.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool routeChanged = routeBefore != AppServices.Instance.SavedRoute;
             SavedMessage = torMissing
                 ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy."
                 : bridgesPending
@@ -720,8 +763,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         {
             if (!saved)
             {
-                (AppServices.Instance.Settings.EnhancedSecurity, AppServices.Instance.Settings.EnhancedSecurityConfirmed) = (enhancedBefore, confirmedBefore);
-                (AppServices.Instance.Settings.StayOffline, AppServices.Instance.Settings.UseBuiltInTor, AppServices.Instance.Settings.ProxyAddress) = routeBefore;
+                putBack();
             }
 
             SavedMessage = "Settings could not be saved: " + ex.Message;
@@ -737,7 +779,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         // (Save tries again) and says so, while the rest stays saved and applied.
         try
         {
-            SaveLockout();
+            SaveLockout(form.Slowdown, form.DestroyAfter);
             RefreshPasswordAsk(); // a destroy change that is now saved no longer asks for the password
             RefreshChanges();
         }
@@ -748,6 +790,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
             SavedMessageOk = false;
         }
     }
+
+    /// <summary>Every choice that waits for Save changes, as it was when Save was pressed (the bridges apart).</summary>
+    private sealed record FormChoices(string WalletRpc, string Daemon, int Network, int RefreshSeconds, int LockMinutes, int Route, string Proxy,
+        string TorProgram, bool Rates, string RateProvider, string RateCurrency, bool SiteNames, bool KeepSync, bool LockWithSystem, string Theme,
+        bool HistoryDetailed, bool Enhanced, int Slowdown, int DestroyAfter);
+
+    private FormChoices ReadForm() => new(Typed(WalletRpcBinaryPath), Typed(DefaultDaemonAddress), NetworkIndex, AutoRefreshSeconds, AutoLockMinutes, NetworkMode,
+        Typed(ProxyAddress), Typed(TorBinaryPath), FiatRatesEnabled, ChosenFiatProvider?.Id ?? string.Empty, ChosenFiatCurrency, CompanionSavesSiteNames,
+        KeepSyncProgress, LockWhenSystemLocks, ThemeChoice, HistoryDetailed, EnhancedSecurity, LockoutSlowdown, LockoutDestroyAfter);
 
     [RelayCommand]
     private async Task ChangePasswordAsync()
@@ -791,7 +842,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
 
-        Busy = true;
+        BeginVaultWork();
         char[]? heldCurrent = null, heldNext = null; // zeroed in the finally, also when a failure comes before the change takes them
         try
         {
@@ -874,7 +925,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 Array.Clear(heldNext);
             }
 
-            Busy = false;
+            EndVaultWork();
         }
     }
 
@@ -898,14 +949,18 @@ public sealed partial class SettingsViewModel : ViewModelBase
         try
         {
             string? dest = await ExportPickHandler($"xrypt-backup-{DateTime.Now:yyyyMMdd}.dat");
-            if (string.IsNullOrWhiteSpace(dest))
+            if (string.IsNullOrWhiteSpace(dest) || _left)
             {
-                return; // canceled
+                return; // canceled, or these Settings are gone
             }
 
             await _closing; // the last save of a lock belongs in the backup
-            byte[] bytes = VaultImage.ReadFile(AppServices.Instance.VaultPath);
-            VaultImage.Deserialize(bytes); // a damaged vault is never exported as a backup
+            if (_left)
+            {
+                return;
+            }
+
+            byte[] bytes = VaultStore.ReadForBackup(AppServices.Instance.VaultPath); // a damaged vault is never exported as a backup
 
             // Mode 0600 like the vault itself, written whole before it takes the name, and never over the vault.
             VaultExport.Write(bytes, AppServices.Instance.VaultPath, dest);
@@ -944,15 +999,20 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return;
         }
 
-        if (!await DestroyConfirm.AskKeptCopiesAsync(count) || Busy)
+        if (!await DestroyConfirm.AskKeptCopiesAsync(count) || Busy || _left)
         {
             return;
         }
 
-        Busy = true;
+        BeginVaultWork();
         try
         {
             await _closing; // the last save of a lock may still be writing the vault
+            if (_left)
+            {
+                return; // these Settings are gone, and nobody would read the result
+            }
+
             await Task.Run(() => VaultStore.DeleteKeptCopies(vaultPath));
             BackupOk = true;
             BackupResult = "The kept copies are deleted.";
@@ -964,7 +1024,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         finally
         {
             RefreshKeptCopies(passwordOfThisVault: true);
-            Busy = false;
+            EndVaultWork();
         }
     }
 
@@ -994,7 +1054,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
         finally
         {
-            Busy = false;
+            EndVaultWork();
         }
     }
 
@@ -1013,20 +1073,26 @@ public sealed partial class SettingsViewModel : ViewModelBase
         try
         {
             string? source = RestorePickHandler is { } pick ? await pick() : null;
-            if (string.IsNullOrWhiteSpace(source))
+            if (string.IsNullOrWhiteSpace(source) || _left)
             {
-                return; // canceled, or no picker supplied
+                return; // canceled, no picker supplied, or these Settings are gone and a wallet may be open by now
             }
 
+            BeginVaultWork(); // not while the dialog is open: Settings can be left then
             byte[] bytes = VaultImage.ReadFile(source);
             VaultImage.Deserialize(bytes); // validated before the live vault is touched
             await _closing; // the last save of a lock must not land on the restored file
+            if (_left)
+            {
+                return;
+            }
 
             // The replacement is written durably first (flushed to disk), followed by a single
             // atomic swap, as VaultStore.Persist does. The live vault path holds either the old or
             // the new vault, even across a crash or power loss; a stop between the two renames of
             // ReplaceFile leaves it empty, and the next start puts the new vault back from .tmp.
             VaultStore.RecoverInterruptedSwap(vaultPath); // a vault that lost its name is put back, and then kept below
+            VaultStore.FinishPendingDuressWorkBeforeRestore(vaultPath); // the vault kept below must not hold what a duress unlock wiped
             VaultStore.DiscardTemporary(vaultPath); // a vault a write cut short left there is overwritten, not truncated
             keptCopy = VaultStore.KeepRecoveryOfMissingVault(vaultPath); // the copy may be newer than the backup
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp))
@@ -1155,11 +1221,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>Starts, restarts or stops the built-in Tor to match the settings just
     /// saved.</summary>
-    private void ApplyTorSetting(bool wasOn, bool binaryChanged)
+    private void ApplyTorSetting(bool on, bool wasOn, bool changed)
     {
-        if (NetworkMode == 1)
+        if (on)
         {
-            if (!wasOn || binaryChanged || Tor.State is TorState.Off or TorState.Failed)
+            if (!wasOn || changed || Tor.State is TorState.Off or TorState.Failed)
             {
                 _ = RestartTorCommand.ExecuteAsync(null);
             }
@@ -1193,6 +1259,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private void Close()
     {
+        if (!VaultWork.IsCompleted)
+        {
+            SavedMessage = string.Empty; // so a message the user closed returns
+            SavedMessage = WaitToClose;
+            return;
+        }
+
         if (!CloseWarned && HasUnsavedChanges())
         {
             CloseWarned = true;

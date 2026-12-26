@@ -1033,11 +1033,12 @@ public sealed partial class AddWalletViewModel : ViewModelBase
     /// <summary>Returns the node height, or 0 when the node is unreachable or too slow (a full scan is
     /// never wrong), still syncing (its own height is then not the chain tip), or when <paramref
     /// name="ct"/> ends the wait, which the caller checks.</summary>
-    private static async Task<(ulong Tip, bool NodeSyncing)> GetTipHeightAsync(string daemon, CancellationToken ct)
+    internal static async Task<(ulong Tip, bool NodeSyncing)> GetTipHeightAsync(string daemon, CancellationToken ct)
     {
         try
         {
-            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemon, await AppServices.Instance.GetNetworkProxyAsync(daemon, ct), ct);
+            DaemonProbe probe = await MoneroDiagnostics.ProbeDaemonInfoAsync(daemon, await AppServices.Instance.GetNetworkProxyAsync(daemon, ct),
+                NodeTrust.NotChecked, ct); // any certificate will do for a height, as when the seed is made
             return probe.StillSyncing ? (0, true) : (probe.Height, false);
         }
         catch

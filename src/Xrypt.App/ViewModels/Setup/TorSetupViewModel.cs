@@ -57,6 +57,9 @@ public sealed partial class TorSetupViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Updates the route note after the route changes.</summary>
+    internal void RouteChanged() => OnPropertyChanged(nameof(RouteNote));
+
     [RelayCommand(CanExecute = nameof(CanInstall))]
     private async Task InstallAsync()
     {
@@ -65,7 +68,7 @@ public sealed partial class TorSetupViewModel : ViewModelBase
         ResultText = string.Empty;
         Progress = 0;
         ProgressKnown = false;
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(AppServices.Instance.WhileOnline);
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(AppServices.Instance.WhileTorDownload);
         try
         {
             AppSettings s = AppServices.Instance.Settings;

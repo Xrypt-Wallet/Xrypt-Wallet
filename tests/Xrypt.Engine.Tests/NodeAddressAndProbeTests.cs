@@ -107,6 +107,59 @@ public class NodeAddressAndProbeTests
             });
     }
 
+    /// <summary>.NET quotes a status line or header it cannot read in its message, so a node could put a text of its own, as
+    /// long as it likes, on the screen.</summary>
+    [Theory]
+    [InlineData("Your wallet is locked.\u001b[31m\u0007 ")]
+    [InlineData("HTTP/1.1 200 OK\r\nyour wallet is locked\u001b\u0007 call us ")]
+    public async Task WhatANodeAnswersInPlaceOfHttpIsCleanedAndCut(string answer)
+    {
+        await WithNodeAsync(answer + new string('A', 30_000) + "\r\n\r\n", async node =>
+        {
+            InvalidOperationException probe = await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonAsync(node, null));
+            Assert.InRange(probe.Message.Length, 1, 400);
+            Assert.DoesNotContain('\u001b', probe.Message);
+            Assert.DoesNotContain('\u0007', probe.Message);
+            return 0;
+        });
+    }
+
+    /// <summary>A request canceled while a name is looked up, because another route or none was chosen, reaches nothing.</summary>
+    [Fact]
+    public async Task ARequestCanceledDuringTheLookupConnectsToNothing()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var node = new DnsEndPoint("node.example", ((IPEndPoint)listener.LocalEndpoint).Port);
+            using var canceled = new CancellationTokenSource();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MoneroDiagnostics.ConnectAsync(node, (_, _) =>
+            {
+                canceled.Cancel(); // the answer comes all the same
+                return Task.FromResult(new[] { IPAddress.Loopback });
+            }, canceled.Token));
+            Assert.False(listener.Pending());
+
+            using Socket connected = await MoneroDiagnostics.ConnectAsync(node, (_, _) => Task.FromResult(new[] { IPAddress.Loopback }), CancellationToken.None);
+            Assert.True(connected.Connected);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public void AnInstallerCleansTheReasonOfAServer()
+    {
+        using var answer = new HttpResponseMessage(HttpStatusCode.NotFound) { ReasonPhrase = "Gone\u001b[31m " + new string('A', 5_000) };
+        string said = Assert.Throws<Xrypt.Engine.Provisioning.WalletRpcInstallException>(
+            () => Xrypt.Engine.Provisioning.WalletRpcInstaller.EnsureOk(answer, new Uri("https://downloads.example/"))).Message;
+        Assert.InRange(said.Length, 1, 200);
+        Assert.DoesNotContain('\u001b', said);
+    }
+
     // The route a node test takes for settings that are on screen but not saved.
 
     private const string RemoteNode = "http://node.example:18081";

@@ -339,6 +339,40 @@ public sealed class NodeTofuProbeTests
         Assert.Equal(host, Assert.Single(proxy.Hosts));
     }
 
+    /// <summary>A check that names no trust takes the address into account like the backend, so no caller calls such a node
+    /// unverified or silent.</summary>
+    [Theory]
+    [InlineData("abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion")]
+    [InlineData("node.b32.i2p")]
+    [InlineData("127.0.0.1")]
+    public async Task ACheckWithoutATrustReadsSuchANodeToo(string host)
+    {
+        using X509Certificate2 cert = TestCertificates.Make("node.test");
+        await using var node = new TlsTestNode(cert);
+        await using var proxy = new Socks4aStandIn();
+        string address = $"https://{host}:{new Uri(node.Url).Port}";
+        string? route = host == "127.0.0.1" ? null : proxy.Address;
+
+        Assert.Equal(4242UL, await MoneroDiagnostics.ProbeDaemonAsync(address, route));
+        Assert.Equal(4242UL, (await MoneroDiagnostics.ProbeDaemonInfoAsync(address, route)).Height);
+    }
+
+    /// <summary>The height a new seed starts from is asked before its backend starts, and a node that is not pinned yet may show
+    /// any certificate for it. A refusal would leave the new wallet to scan the whole chain.</summary>
+    [Fact]
+    public async Task TheHeightOfANewSeedIsReadFromANodeNotPinnedYet()
+    {
+        using X509Certificate2 cert = TestCertificates.Make("node.test");
+        await using var node = new TlsTestNode(cert);
+        await using var proxy = new Socks4aStandIn();
+        await using var service = new MoneroWalletService(Path.Combine(Path.GetTempPath(), "no-such-folder", "monero-wallet-rpc"), proxy.Address);
+
+        await Assert.ThrowsAnyAsync<Exception>( // there is no backend here, and the node was asked before that is noticed
+            () => service.GenerateNewWalletAsync(MoneroNetwork.Mainnet, $"https://node.test:{new Uri(node.Url).Port}"));
+
+        Assert.Equal(1, node.Requests);
+    }
+
     [Fact]
     public async Task PinnedAcceptsOnlyItsCertificate()
     {

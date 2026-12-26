@@ -295,12 +295,14 @@ public sealed class NodePinProbeTests
     }
 
     [Fact]
-    public async Task WithoutAPinASelfSignedNodeIsStillRefused()
+    public async Task WithoutAPinASelfSignedNodeOnAnotherComputerIsStillRefused()
     {
         using X509Certificate2 cert = TestCertificates.Make("node.test");
         await using var node = new TlsTestNode(cert);
+        await using var proxy = new Socks4aStandIn();
 
-        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonInfoAsync(node.Url, null));
+        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MoneroDiagnostics.ProbeDaemonInfoAsync($"https://node.test:{new Uri(node.Url).Port}", proxy.Address));
 
         Assert.IsNotType<NodeCertificateChangedException>(ex);
         Assert.True(MoneroDiagnostics.IsUnverifiedTls(ex));

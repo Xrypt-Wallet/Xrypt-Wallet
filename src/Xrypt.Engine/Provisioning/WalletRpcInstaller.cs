@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Xrypt.Engine.Files;
+using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
 
 namespace Xrypt.Engine.Provisioning;
@@ -561,6 +562,7 @@ public sealed class WalletRpcInstaller
             AutomaticDecompression = DecompressionMethods.None,
         };
         MoneroDiagnostics.KeepTlsOnRoute(handler);
+        MoneroDiagnostics.ConnectOnlyWhileWanted(handler);
         if (proxy is not null)
         {
             handler.Proxy = new WebProxy("socks5://" + proxy);
@@ -689,7 +691,7 @@ public sealed class WalletRpcInstaller
         if (!resp.IsSuccessStatusCode)
         {
             throw new WalletRpcInstallException(
-                $"{url.Host} answered HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}). Nothing was installed.");
+                $"{url.Host} answered HTTP {(int)resp.StatusCode} ({ForeignText.Clean(resp.ReasonPhrase, 80)}). Nothing was installed.");
         }
     }
 

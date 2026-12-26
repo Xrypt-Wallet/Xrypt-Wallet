@@ -23,6 +23,11 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
         _routeMode = s.UseBuiltInTor ? 1 : s.ProxyAddress.Trim().Length > 0 ? 2 : 0;
         _torInstalled = offered && Tor.ResolveBinary().Length > 0;
         Bridges = new BridgeChoiceViewModel("FirstRun", inspect: offered && !s.NeedsReview);
+        if (CanChoose)
+        {
+            AppServices.Instance.BridgePanelHoldsTor = () => ShowBridges && Bridges.HoldsTor() ? Bridges.Result : null;
+        }
+
         TorSetup.Installed += installed =>
         {
             TorInstalled = true;
@@ -45,8 +50,8 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
     /// torproject.org.</summary>
     public TorSetupViewModel TorSetup { get; } = new();
 
-    /// <summary>Gets the bridge panel, shown while Tor is chosen, present and not connected, so a user whose network
-    /// blocks Tor finds it where Tor waits.</summary>
+    /// <summary>Gets the bridge panel, shown while Tor is chosen and not connected: before Tor is installed, so that it need
+    /// not connect without bridges even once, and where it waits on a network that blocks it.</summary>
     public BridgeChoiceViewModel Bridges { get; }
 
     /// <summary>Gets whether the settings could not be read, in which case Settings decide the
@@ -61,6 +66,7 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(OwnProxyChosen))]
     [NotifyPropertyChangedFor(nameof(NeedsTorInstall))]
     [NotifyPropertyChangedFor(nameof(ShowTorStatus))]
+    [NotifyPropertyChangedFor(nameof(ShowBridges))]
     private int _routeMode;
 
     public bool OwnProxyChosen => RouteMode == 2;
@@ -78,6 +84,9 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
     /// <summary>Gets whether Tor is selected and a tor is present, so its progress is
     /// shown.</summary>
     public bool ShowTorStatus => CanChoose && RouteMode == 1 && TorInstalled;
+
+    /// <summary>Gets whether Tor is selected, so its bridges can be chosen here until it is connected.</summary>
+    public bool ShowBridges => CanChoose && RouteMode == 1;
 
     /// <summary>Gets the save error when the choice could not be saved.</summary>
     [ObservableProperty] private string _saveProblem = string.Empty;
@@ -99,6 +108,7 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
             return; // nothing is offered, Settings decide
         }
 
+        (bool Offline, bool Tor, string Proxy) before = AppServices.Instance.SavedRoute;
         bool tor = newValue == 1;
         s.UseBuiltInTor = tor;
         if (!tor)
@@ -118,6 +128,7 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
             SaveProblem = "The choice is in use now, but it could not be saved for the next start: " + ex.Message;
         }
 
+        AppServices.Instance.EndTrafficOf(before); // a download goes on by the route it began with, whatever the note says
         Changed?.Invoke();
         if (tor && TorInstalled)
         {
@@ -135,6 +146,7 @@ public sealed partial class RouteChoiceViewModel : ViewModelBase
     /// return closed and on a different route than the one shown.</summary>
     internal void SaveWithTheVault()
     {
+        AppServices.Instance.BridgePanelHoldsTor = null; // the panel of this screen goes with it
         if (AppServices.Instance.Settings.NeedsReview)
         {
             return; // unreadable settings are decided and saved in Settings

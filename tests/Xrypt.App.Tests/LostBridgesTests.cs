@@ -1,3 +1,5 @@
+using Xrypt.Engine.Memory;
+using Xrypt.Engine.Vault;
 using Xunit;
 
 namespace Xrypt.App.Tests;
@@ -92,6 +94,41 @@ public sealed class LostBridgesTests : IDisposable
         Assert.True(settings is { NeedsReview: true, BridgesUnknown: true });
         settings.SaveReviewed(SettingsFile);
         Assert.True(Start() is { NeedsReview: false, BridgesUnknown: false, TorBridgeMode: "custom", TorBridges.Count: 1 });
+    }
+
+    /// <summary>A review whose save fails has decided nothing, also about bridges the file held but Xrypt did not accept.</summary>
+    [Fact]
+    public void AFailedSaveOfTheReviewKeepsThemUnknown()
+    {
+        AppSettings settings = Start("""{ "UseBuiltInTor": true, "ProxyAddress": "", "TorBridgeMode": "custom", "TorBridges": ["192.0.2.30:9001", "obfs4 192.0.2.10:443"] }""");
+        Directory.CreateDirectory(SettingsFile + ".tmp"); // no file can take this place
+        Assert.ThrowsAny<Exception>(() => settings.SaveReviewed(SettingsFile));
+        Assert.True(settings is { NeedsReview: true, BridgesUnknown: true, TorBridgeMode: "custom" });
+    }
+
+    /// <summary>A vault whose file is gone still counts through its copy, which the lock screen offers: lost settings then wait
+    /// for review, and Tor for a bridge choice. With neither, this is a new install.</summary>
+    [Fact]
+    public void TheCopyOfAMissingVaultCountsAsAVault()
+    {
+        string vault = Path.Combine(_dir, "wallets.dat");
+        Assert.True(AppServices.LoadSettings(SettingsFile, vault) is { NeedsReview: false, UseBuiltInTor: true });
+
+        using (PinnedSecret password = PinnedSecret.FromPassword("lost-settings-1".ToCharArray()))
+        {
+            VaultStore.Create(vault, password, new WalletCredentials
+            {
+                Network = MoneroNetwork.Stagenet,
+                Mnemonic = "sample words",
+                DaemonAddress = "http://127.0.0.1:38081",
+                EphemeralWalletPassword = "secret",
+            }, argon: new VaultCipher.Argon2Parameters(19_456, 2, 1));
+            VaultStore.Load(vault).OpenSession(password)!.Dispose(); // writes the copy
+        }
+
+        File.Delete(vault);
+        Assert.True(VaultStore.IsMissingWithRecovery(vault));
+        Assert.True(AppServices.LoadSettings(SettingsFile, vault) is { NeedsReview: true, BridgesUnknown: true, UseBuiltInTor: false });
     }
 
     [Fact]
