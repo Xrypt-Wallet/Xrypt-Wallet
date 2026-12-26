@@ -655,6 +655,40 @@ internal static partial class Program
             Run(locking ?? profile.LockAsync(), 60);
         }
 
+        // The same while the backend of the removed wallet still takes its time to end.
+        foreach (string end in new[] { "lock", "sleep" })
+        {
+            ProfileViewModel profile = ProfileViewModel.ForPreview(SampleProfile());
+            profile.Start();
+            profile.PasswordCheckForCheck = _ => true;
+            WalletCredentials goes = profile.Profile.Wallets.First(w => w.Name == "Reserve");
+            (goes.Mnemonic, goes.EphemeralWalletPassword, goes.SeedOffset) = (LeftSeed(), LeftKey(), LeftKey());
+            string[] own = [goes.Mnemonic, goes.SeedOffset, goes.EphemeralWalletPassword];
+            var ending = new TaskCompletionSource();
+            WalletViewModel screen = WalletViewModel.ForPreview(profile, goes);
+            screen.ShowStartingForCheck(ending.Task);
+            profile.OpenForPreview(screen);
+            Task<string?> removed = profile.RemoveAsync(goes.Id, "any".ToCharArray());
+            bool underWay = PumpUntil(() => screen.IsDisposedForCheck, 30) && !removed.IsCompleted && !Overwritten(own);
+            if (end == "lock")
+            {
+                Run(profile.LockAsync());
+            }
+            else
+            {
+                profile.StopForSleep();
+            }
+
+            if (!underWay || !Overwritten(own))
+            {
+                failed.Add($"{end} during a removal: under way={underWay}, overwritten={Overwritten(own)}");
+            }
+
+            ending.SetResult();
+            Run(removed, 60);
+            Run(profile.LockAsync(), 60);
+        }
+
         Expect(failed.Count == 0, "Removed wallet ok: its own texts are overwritten, and what another wallet uses stays until that one closes, locks or sleeps.",
             "Removed wallet: " + string.Join("; ", failed));
     }

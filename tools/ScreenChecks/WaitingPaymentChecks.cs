@@ -614,9 +614,10 @@ internal static partial class Program
             refreshDropped();
             if (dropped.History.SingleOrDefault() is not { IsUnseen: true, IsPending: false, IsOutgoing: true, Title: "Not seen" } shown
                 || !shown.ConfirmationsText.Contains("may still arrive", StringComparison.Ordinal) || !shown.StatusTip.Contains("may still arrive", StringComparison.Ordinal)
-                || dropped.UnseenNotice.Contains(txid, StringComparison.Ordinal) != recorded)
+                || dropped.UnseenNotice.Contains(txid, StringComparison.Ordinal) != recorded
+                || shown.FeeLine != "0.00003 XMR" || !dropped.BuildHistoryCsv().Contains($",unseen,5,0.00003,0,{txid}", StringComparison.Ordinal))
             {
-                failed.Add($"one that wallet-rpc calls failed, recorded={recorded}: rows {string.Join(", ", dropped.History.Select(r => $"{r.Title}: {r.ConfirmationsText}"))}, notice '{dropped.UnseenNotice}'");
+                failed.Add($"one that wallet-rpc calls failed, recorded={recorded}: CSV '{dropped.BuildHistoryCsv()}', rows {string.Join(", ", dropped.History.Select(r => $"{r.Title}: {r.ConfirmationsText}"))}, notice '{dropped.UnseenNotice}'");
             }
         }
 

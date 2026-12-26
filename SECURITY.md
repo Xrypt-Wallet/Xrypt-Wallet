@@ -949,9 +949,9 @@ a payment, wallet-rpc counts on it all the same, and History shows it as *Sendin
 History shows such a payment from the record in the vault as *Not seen*, with its transaction ID, and for a week the
 Send tab names it too, in a notice you can close. It may still arrive, so look the transaction ID up elsewhere before
 paying again. This needs a record with a time, which payments sent with 1.1.1 or earlier do not have, and a restore
-height that was not raised above the payment since. A watch-only wallet does not see what it spends, so it shows
-nothing of the kind, and a secure wallet knows only the payments of the open session. A payment without such a record that
-wallet-rpc still lists, and calls failed, is shown as *Not seen* too, with no notice.
+height that was not raised above the payment since. A watch-only wallet does not see what it spends, so its records are not
+compared, and a secure wallet knows only the payments of the open session. A payment that is not compared, but that
+wallet-rpc itself still lists and calls failed, is shown as *Not seen* too, with no notice.
 
 The amount of a sent payment comes from the record in the vault, because wallet-rpc works it out from the coins it knew
 when it first met the payment, which after a scan can be only some of them. A secure wallet has no such record of an

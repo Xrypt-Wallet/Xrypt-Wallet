@@ -227,6 +227,7 @@ public sealed partial class WalletViewModel
                 TxId = p.Id,
                 Type = HistoryRow.Unseen,
                 Amount = AmountSent(p.Paid, AccountIndex) ?? 0,
+                Fee = entries.FirstOrDefault(e => string.Equals(e.TxId, p.Id, StringComparison.OrdinalIgnoreCase))?.Fee ?? 0, // the record has none
                 Timestamp = (ulong)(p.Paid.Time ?? 0),
                 SubaddrIndex = new SubaddressIndex { Major = AccountIndex },
             }).ToList();
@@ -554,7 +555,7 @@ public sealed partial class WalletViewModel
             // Transaction ID, type and date never contain commas or quotes (hex, fixed words, fixed
             // format); a note may.
             sb.Append(t.Date).Append(',')
-              .Append(t.Type).Append(',')
+              .Append(t.Type == HistoryRow.Failed ? HistoryRow.Unseen : t.Type).Append(',') // as on the screen
               .Append(HistoryRow.IsKnown(t.Amount) ? MoneroRpcClient.AtomicToXmr(t.Amount).ToString("0.############", CultureInfo.InvariantCulture) : string.Empty).Append(',')
               .Append(MoneroRpcClient.AtomicToXmr(t.Fee).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
               .Append(t.Height);

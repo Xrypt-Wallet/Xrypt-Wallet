@@ -807,7 +807,7 @@ internal static partial class Program
             failed.Add($"after the choice: '{before}' became '{waits.SavedMessage}'");
         }
 
-        foreach (bool offline in new[] { true, false })
+        foreach (string saved in new[] { "No connection", "Direct", "Built-in Tor" })
         {
             foreach (bool installed in new[] { true, false })
             {
@@ -819,23 +819,24 @@ internal static partial class Program
 
                 foreach (bool bridges in new[] { true, false })
                 {
-                    (s.StayOffline, s.UseBuiltInTor, s.BridgesUnknown, s.TorBridgeMode, s.TorBridges) = (offline, true, !bridges, string.Empty, []);
+                    (s.StayOffline, s.UseBuiltInTor) = (saved == "No connection", saved != "Direct"); // No connection leaves the route before it
+                    (s.BridgesUnknown, s.TorBridgeMode, s.TorBridges) = (!bridges, string.Empty, []);
                     starts.Clear();
                     var panel = new SettingsViewModel { NetworkMode = 1, Section = SettingsSection.Network };
                     panel.Bridges.ModeIndex = bridges ? 4 : 0;
                     panel.Bridges.PastedText = bridges ? "192.0.2.50:9001" : string.Empty;
                     panel.Bridges.ApplyCommand.Execute(null);
                     TorSettles();
-                    string says = (offline, installed) switch
+                    string says = (saved != "Built-in Tor", installed) switch
                     {
                         (true, true) => $"Saved. Tor starts {(bridges ? "through 1 bridge" : "without bridges")} once Built-in Tor is saved.",
                         (true, false) => $"Saved. Tor starts {(bridges ? "through these bridges" : "without bridges")} once it is installed and Built-in Tor is saved.",
                         (false, true) => $"Saved. Tor restarts {(bridges ? "through 1 bridge" : "without bridges")}.",
                         _ => $"Saved. Tor starts {(bridges ? "through these bridges" : "without bridges")} once it is installed.",
                     };
-                    if (panel.Bridges.Result != says || (offline && starts.Count > 0))
+                    if (panel.Bridges.Result != says || (saved != "Built-in Tor" && starts.Count > 0))
                     {
-                        failed.Add($"No connection={offline}, tor installed={installed}, bridges={bridges}: '{panel.Bridges.Result}', starts {starts.Count}");
+                        failed.Add($"{saved} saved, tor installed={installed}, bridges={bridges}: '{panel.Bridges.Result}', starts {starts.Count}");
                     }
                 }
             }

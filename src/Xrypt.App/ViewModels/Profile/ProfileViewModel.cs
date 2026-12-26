@@ -361,7 +361,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        _closingSecure.Add(wallet);
+        _leaving.Add(wallet);
 
         if (Active?.WalletId == walletId && (Profile.ActiveWallet ?? Profile.Wallets.FirstOrDefault()) is { } stored)
         {
@@ -385,21 +385,22 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         }
 
         wallet.WipeSecrets();
-        _closingSecure.Remove(wallet);
+        _leaving.Remove(wallet);
         ReleaseFreedMemory();
     }
 
-    /// <summary>The secure wallets that are being closed. A payment on its way or a slow drive can hold a close up, and a lock or a
-    /// sleep that comes meanwhile does not wait for it.</summary>
-    private readonly List<WalletCredentials> _closingSecure = [];
+    /// <summary>The secure wallets that are being closed and the stored ones that are being removed. A payment on its way or a slow
+    /// drive can hold either up, and a lock or a sleep that comes meanwhile does not wait for it.</summary>
+    private readonly List<WalletCredentials> _leaving = [];
 
-    /// <summary>Overwrites the seeds of the secure wallets that are open or being closed, which no save holds and no close reads.
-    /// Call it once the backends of the open ones have ended.</summary>
-    private void WipeSecureWallets()
+    /// <summary>Overwrites the secrets of the wallets the vault does not hold, which the session does not reach as it closes: the
+    /// secure ones, and those on their way out. No save holds them. Call it once the backends of the open ones have
+    /// ended.</summary>
+    private void WipeWalletsOutsideTheVault()
     {
-        foreach (WalletCredentials wallet in _sessionOnly.Values.Concat(_closingSecure))
+        foreach (WalletCredentials wallet in _sessionOnly.Values.Concat(_leaving))
         {
-            wallet.WipeSecrets();
+            wallet.WipeSecrets(Profile.Wallets);
         }
     }
 
@@ -607,9 +608,11 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
 
             int index = Profile.Wallets.IndexOf(wallet);
             Profile.Wallets.Remove(wallet);
+            _leaving.Add(wallet);
             string? error = await SaveAsync();
             if (error is not null)
             {
+                _leaving.Remove(wallet);
                 Profile.Wallets.Insert(index, wallet);
                 return error;
             }
@@ -635,6 +638,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
 
             await DropFromSyncAsync(); // its stored history goes now, not at some later lock
             wallet.WipeSecrets(Profile.Wallets); // its backend has ended
+            _leaving.Remove(wallet);
             return null;
         }
         finally
@@ -1205,7 +1209,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
                 _saveGate.Release();
             }
 
-            WipeSecureWallets();
+            WipeWalletsOutsideTheVault();
             _sessionOnly.Clear();
         }
 

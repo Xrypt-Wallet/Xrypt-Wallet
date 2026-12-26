@@ -281,14 +281,14 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         Log.Info("Tor bridges were changed in the bridge panel.");
         ShowSaved(choice);
         ResultOk = true;
+        bool restart = s.UseBuiltInTor && !s.StayOffline; // No connection keeps Tor off, whatever was saved under it
         if (binary.Length == 0)
         {
             Result = "Saved. Tor starts " + (choice.Mode.Length == 0 ? "without bridges" : "through these bridges") + " once it is installed"
-                + (s.StayOffline ? " and Built-in Tor is saved." : ".");
+                + (restart ? "." : " and Built-in Tor is saved.");
             return;
         }
 
-        bool restart = s.UseBuiltInTor && !s.StayOffline; // No connection keeps Tor off, whatever was saved under it
         string how = choice.Count is not { } bridges ? "without bridges"
             : "through " + bridges.ToString(CultureInfo.InvariantCulture) + (bridges == 1 ? " bridge" : " bridges");
         Result = restart ? $"Saved. Tor restarts {how}." : $"Saved. Tor starts {how} once Built-in Tor is saved.";
