@@ -14,7 +14,12 @@ namespace Xrypt.Engine.Memory;
 /// </summary>
 public sealed class PinnedSecret : IDisposable
 {
+    /// <summary>Test hook run when a buffer that nothing disposed is collected, for those made in the test's own flow. Null
+    /// in the app.</summary>
+    internal static readonly AsyncLocal<Action?> MissedForTesting = new();
+
     private readonly byte[] _data;
+    private readonly Action? _missed = MissedForTesting.Value;
     private bool _disposed;
 
     public PinnedSecret(int length)
@@ -89,7 +94,11 @@ public sealed class PinnedSecret : IDisposable
     // A buffer whose Dispose was missed is zeroed on collection rather than left in place, since the pinned heap is
     // never compacted and the bytes would stay readable until that memory is reused. The array is held only here, so
     // it is still in place to zero. The typed form has its own finalizer.
-    ~PinnedSecret() => CryptographicOperations.ZeroMemory(_data);
+    ~PinnedSecret()
+    {
+        CryptographicOperations.ZeroMemory(_data);
+        _missed?.Invoke();
+    }
 
     /// <summary>
     /// Encodes a password as UTF-8 in a pinned, wipeable buffer and clears the source characters. The text is

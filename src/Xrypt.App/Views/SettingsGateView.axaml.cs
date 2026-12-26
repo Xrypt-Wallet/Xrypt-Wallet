@@ -51,10 +51,11 @@ public partial class SettingsGateView : UserControl
         {
             _ = Motion.ShakeAsync(GateCard);
         }
-        else if (e.PropertyName == nameof(SettingsGateViewModel.IsWaiting) && _vm is { IsWaiting: false })
+        else if ((e.PropertyName == nameof(SettingsGateViewModel.IsWaiting) && _vm is { IsWaiting: false })
+                 || (e.PropertyName == nameof(SettingsGateViewModel.Busy) && _vm is { Busy: false, Error.Length: > 0 }))
         {
-            // The wait after wrong passwords has ended, so the field is enabled again (once its binding has run) and
-            // takes the typing.
+            // The wait after wrong passwords, or the check of a refused one, has ended, so the field is enabled again (once
+            // its binding has run) and takes the typing. After a right one the screen is on its way out and takes nothing.
             Dispatcher.UIThread.Post(() => PasswordBox.Focus(), DispatcherPriority.Background);
         }
     }

@@ -273,6 +273,9 @@ internal static partial class Program
         CheckKeepSyncProgressSwitch();
         CheckTheme();
         CheckVaultMemoryAndPorts();
+        CheckWhatIsLeftInMemory();
+        CheckSeedCheckEndsWithItsScreen();
+        CheckTypingGoesOnAfterARefusal();
         CheckSupplyChainAndSettings();
         CheckSessionAndBrowserLink();
         CheckWalletState();

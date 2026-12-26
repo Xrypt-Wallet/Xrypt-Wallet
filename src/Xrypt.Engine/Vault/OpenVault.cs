@@ -11,7 +11,7 @@ namespace Xrypt.Engine.Vault;
 /// repeated; holding the key while unlocked exposes nothing beyond the decrypted seeds already in memory.
 ///
 /// A save reads the vault from disk again and replaces only this slot, so the other slot, whatever it holds, is
-/// written back byte for byte. Disposing at lock zeroes the key.
+/// written back byte for byte. Disposing at lock zeroes the key and overwrites the secrets of <see cref="Profile"/>.
 ///
 /// The key stays sealed in RAM (<see cref="RamSeal"/>, a new seal per session) and is in the clear only during a
 /// save, a password change or a sync-cache read or write, after which it is zeroed.
@@ -36,6 +36,7 @@ public sealed class OpenVault : IDisposable
     private long _lastWritten;    // number of the newest snapshot written (under _stateLock)
     private long _keyEpoch;       // bumped on every slot key rotation (under _stateLock)
     private long _lastCacheEpoch; // newest key epoch stored in wallets.cache (under _cacheLock)
+    private Task _wiped = Task.CompletedTask; // ends once the secrets of the profile are overwritten (set at the close, under _stateLock)
 
     internal OpenVault(VaultStore vault, OpenedSlot opened, WalletProfile profile, bool wipedOther = false)
     {
@@ -269,9 +270,23 @@ public sealed class OpenVault : IDisposable
     /// when the write failed (the key is zeroed regardless and the last good save stands), and
     /// <see cref="FinalSave.NotInTime"/> while the write is still running; in that case the key is zeroed as soon as
     /// it finishes, and the atomic replace leaves the write either complete or absent. Repeated calls find the key
-    /// gone and return <see cref="FinalSave.Saved"/>.
+    /// gone and return <see cref="FinalSave.Saved"/>. What is left of the budget goes to work on the sync cache that a lock
+    /// had begun, which holds the cache's own keys and reads the wallets' secrets until it ends.
     /// </summary>
     public FinalSave SaveThenDispose(TimeSpan budget)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        FinalSave result = SaveThenZeroKey(budget);
+        if (result != FinalSave.NotInTime) // otherwise the write still holds the key and everything else
+        {
+            TimeSpan left = budget - waited.Elapsed;
+            _wiped.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+        }
+
+        return result;
+    }
+
+    private FinalSave SaveThenZeroKey(TimeSpan budget)
     {
         Task write;
         try
@@ -293,7 +308,8 @@ public sealed class OpenVault : IDisposable
         return write.IsCompletedSuccessfully ? FinalSave.Saved : FinalSave.Failed;
     }
 
-    /// <summary>Zeroes the key.</summary>
+    /// <summary>Zeroes the key, and overwrites the secrets of <see cref="Profile"/> (see
+    /// <see cref="WalletCredentials.WipeSecrets"/>), which nothing can save any more.</summary>
     public void Dispose() => ZeroKey();
 
     private static void RequireNewPassword(PinnedSecret currentPassword, PinnedSecret newPassword)
@@ -507,6 +523,34 @@ public sealed class OpenVault : IDisposable
             _seal.Dispose();
             CryptographicOperations.ZeroMemory(_sealedKey);
             CryptographicOperations.ZeroMemory(_salt);
+
+            _wiped = WipeProfileAsync(); // only now, since a save would write the overwritten seeds into the vault
+        }
+    }
+
+    /// <summary>Overwrites the secrets of <see cref="Profile"/>: at once, or when work on the sync cache ends, which reads them
+    /// for the fingerprint of each wallet. Whoever closes the session is not held up by that.</summary>
+    private Task WipeProfileAsync()
+    {
+        if (!Monitor.TryEnter(_cacheLock))
+        {
+            return Task.Run(() =>
+            {
+                lock (_cacheLock)
+                {
+                    Profile.WipeSecrets();
+                }
+            });
+        }
+
+        try
+        {
+            Profile.WipeSecrets();
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            Monitor.Exit(_cacheLock);
         }
     }
 }

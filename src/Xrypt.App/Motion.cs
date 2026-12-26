@@ -308,7 +308,13 @@ public sealed class FadeLiftTransition : IPageTransition
         },
     };
 
-    public async Task Start(Visual? from, Visual? to, bool forward, CancellationToken cancellationToken)
+    /// <summary>Gets the screen change under way, or the last one. The old screen, with what it shows, is held until it
+    /// ends.</summary>
+    internal static Task Change { get; private set; } = Task.CompletedTask;
+
+    public Task Start(Visual? from, Visual? to, bool forward, CancellationToken cancellationToken) => Change = ChangeAsync(from, to, cancellationToken);
+
+    private static async Task ChangeAsync(Visual? from, Visual? to, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {

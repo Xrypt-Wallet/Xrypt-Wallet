@@ -537,7 +537,7 @@ an open backend instead, because another program could make the closed start fai
 The following describes what a capture of the program's memory (a dump, a hibernation file, a cold-boot
 image) can give. It was measured on Linux with the runtime's own dump of the program and a reader of each
 monero-wallet-rpc's memory, through unlock, lock, a wrong password and the duress profile, after forced
-garbage collections.
+garbage collections. What a lock, a sleep, a new vault and a hidden seed leave was measured without forcing one.
 
 - **Encrypted in RAM.** The open profile's vault key (the slot key every save re-seals with) is kept sealed
   with AES-256-GCM under a key that is never stored. That key is the SHA-256 of a 1 MiB random pool, computed
@@ -570,7 +570,9 @@ garbage collections.
   the unlock screen is in memory once, in the field's characters, and after the lock nowhere.
 - **Wiped.** At lock the program wipes the vault key's pool, the password fields' characters, and the
   text-editing buffer behind the other fields that take a secret (a seed passphrase, a key). That buffer is
-  also zeroed when such a field is cleared or leaves the screen. Requests to monero-wallet-rpc (the seed and
+  also zeroed when such a field is cleared or leaves the screen. Once the key is gone, the lock overwrites the
+  seeds, seed passphrases, private keys and file passwords of the profile where they lie. The same happens
+  before a sleep is answered, to a wallet that is removed, and to what a new vault was made from. Requests to monero-wallet-rpc (the seed and
   the wallet file's password go to it at every unlock), its answers, and the JSON sealed in a slot are built
   and read in pinned buffers that the program owns and zeroes after use, never in the shared pools that the
   runtime hands back uncleared. That covers text JSON must escape (a seed passphrase with a quote, a label, a
@@ -589,6 +591,7 @@ garbage collections.
   shown as text on Show seed and on Wallet info. The seed shown is the vault's own string, never asked of
   wallet-rpc again. The private keys of a seed wallet are not kept by the program: showing them reads them from
   wallet-rpc, so they exist as text while shown and until memory is reused after they are hidden.
+  How a shown text is drawn leaves copies too (see *Drawn text*).
   Wallet info is behind the same password check and has the same rows for a decoy as for a real wallet.
   monero-wallet-rpc, a separate process, holds the open wallet's seed and private keys in its own memory for
   as long as the wallet is open, and the program cannot wipe or seal that. A capture of the unlocked
@@ -606,9 +609,23 @@ garbage collections.
   on this. On Linux, a unit test reads its own process's memory after a derivation without that collection and
   finds no copy of the password, the key or the last block. No such test runs on Windows or macOS, where the
   tests check that the working memory is zero when it is freed.
+- **Drawn text.** To draw a text, the toolkit the program is built with (Avalonia) turns it into glyph numbers, which the
+  font turns back into letters, in arrays from the shared pools of the runtime, and returns them uncleared. Up to
+  Xrypt 1.1.1 a seed or a key that had been shown stayed in those pools after it was hidden and after the lock, and
+  into a session of the other password. The program now clears these pools (glyph numbers, glyph outlines and
+  widths) and the working buffer of the text shaper whenever a seed, a key or a password is hidden, a screen is left,
+  the vault locks or the computer goes to sleep, once the screen has been drawn without the text. It takes the same steps
+  whichever password opened the profile. Two kinds of copies are out of its reach and stay until their memory is
+  reused: the arrays of earlier frames, which the runtime frees and does not clear, and the copies of the drawing
+  library in its own native memory. In the captures made for this, the drawing library's memory still held a private
+  key right after it was hidden, and in one of nine runs also after the lock and in the session of the other password.
+  Only closing the program removes them for certain, so do that after you have looked at a seed or a key when someone
+  else may get at the computer while it runs.
 - **What it does not stop.** Code running inside the program's process can unseal whatever the program can.
-  Memory paged to disk (swap, the page file, hibernation) holds whatever was in it, apart from the pool when
-  its pages are locked, and only full-disk encryption covers that.
+  Memory paged to disk (swap, the page file) holds whatever was in it, apart from the pool when its pages are locked.
+  A hibernation file is a copy of all memory in use, the pool included, because locked pages are kept out of swap
+  only. The key is not in that file when the lock before the sleep has run (see [Locking](#locking)). Only full-disk
+  encryption covers these files.
 - **Crash dumps.** On Linux and macOS the program sets its core-file limit to zero as it starts, the hard limit
   included, so nothing can raise it again, and monero-wallet-rpc and tor inherit that limit. systemd-coredump
   honors the limit, but a crash handler that ignores it can still receive the memory of the program and of the
@@ -631,8 +648,9 @@ garbage collections.
   has, a fraction of a second after the start, the port is open there too.
 
 Locking is the defense for what the program holds. It stops the backends (their memory goes with them),
-zeroes the vault key's pool, the password fields and the editing buffer, releases what memory it can, and
-leaves only what remains of the freed memory described above, which ending the process releases. An
+zeroes the vault key's pool, the password fields and the editing buffer, overwrites the secrets of the profile's
+wallets, clears what was drawn, releases what memory it can, and leaves only what remains of the freed memory
+described above, which ending the process releases. An
 unlocked wallet on a compromised computer is compromised.
 
 **A compromised operating system.** Keyloggers, malicious kernels, screen capture and attackers at the
@@ -866,7 +884,9 @@ None of the three systems waits for work a handler leaves for later once the com
 hibernation) the program therefore ends every backend process it has running (the open wallets, wallets still
 opening, and the short-lived ones that the add-wallet, create and restore screens start, which can hold a
 seed, even with no vault open), writes the profile to the vault once more so that nothing done just before
-sleep is lost (a subaddress handed out, a label), and zeroes the vault's key, all before it answers the system.
+sleep is lost (a subaddress handed out, a label), zeroes the vault's key, overwrites the secrets of the profile's
+wallets and clears what was drawn, all before it answers the system. It does the same when a lock is still finishing
+as the sleep comes.
 Only then does it shred the session files. The last write gets about a second. If it has not finished by then,
 the system is answered anyway. The key is zeroed the moment the write ends, and the vault file is replaced whole
 or not at all, so a change that missed the write is lost rather than half written. On Windows the replacement is
@@ -877,7 +897,9 @@ that last second could be handed out again after the next unlock, if its record 
 A password being checked or changed does not hold that write up, because its key derivation runs outside the
 vault's lock. The exception is the last step of a password change made with *Remember sync progress* on, which
 seals the kept sync progress again under the new key (up to 128 MiB) while it holds the lock. A sleep that
-comes during that step waits for it, and the system can be answered before the key is zeroed.
+comes during that step waits for it, and the system can be answered before the key is zeroed. A lock that is storing
+sync progress when the sleep comes no longer holds the vault's key, but the keys of that file and the wallets' secrets
+until it is done. The sleep waits for it within the same second, and is then answered anyway.
 
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known

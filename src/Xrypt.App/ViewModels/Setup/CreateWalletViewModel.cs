@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -209,6 +210,19 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     [ObservableProperty] private string _realPassphraseConfirm = string.Empty;
 
     partial void OnRealPassphraseChanged(string value) => RealBackedUp = false;
+
+    partial void OnRealMnemonicChanged(string value) => ClearDrawnSeed(value);
+
+    partial void OnDuressMnemonicChanged(string value) => ClearDrawnSeed(value);
+
+    // However a seed leaves this screen, what drawing it left goes as well.
+    private static void ClearDrawnSeed(string seed)
+    {
+        if (seed.Length == 0)
+        {
+            Controls.DrawnText.ClearSoon();
+        }
+    }
 
     /// <summary>Gets or sets the height typed for an import from a specific block. It is parsed strictly
     /// (digits with optional thousands separators), because a culture-bound number box can silently drop a
@@ -669,7 +683,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     /// <summary>Returns the address generation produced for <paramref name="mnemonic"/>, or null when
     /// these words are not the generated ones.</summary>
     internal static string? GeneratedAddressFor((string mnemonic, string address)? generated, string mnemonic) =>
-        generated is { } g && NormalizeMnemonic(g.mnemonic) == NormalizeMnemonic(mnemonic) ? g.address : null;
+        generated is { } g && WalletCredentials.SameSeedWords(g.mnemonic, mnemonic) ? g.address : null;
 
     private void PopulateSeedWords(string mnemonic)
     {
@@ -1025,7 +1039,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
             // The same seed in both slots would let the decoy open the real funds and silently
             // defeat the duress design. VaultStore.Create enforces this as well; checking it here
             // gives a clearer message before any RPC work.
-            if (NormalizeMnemonic(DuressMnemonic) == NormalizeMnemonic(RealMnemonic))
+            if (WalletCredentials.SameSeedWords(DuressMnemonic, RealMnemonic))
             {
                 Error = "The decoy seed has to differ from the seed of the real wallet.";
                 return;
@@ -1086,6 +1100,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                                || (!createNewReal && restoreMode is 1 or 2)
                                || (enableDuress && createNewDuress);
                 (ulong tipNow, bool nodeSyncing) = needTip ? await GetTipHeightAsync(daemonAddr) : (0UL, false);
+                if (leaving.IsCancellationRequested)
+                {
+                    Error = LeftWhileChecking; // the node can take seconds, and the check of a seed would start a backend with it now
+                    return;
+                }
+
                 static ulong ClampToTip(ulong captured, ulong tip) => tip == 0 ? captured : Math.Min(captured, tip);
 
                 // Newest blocks only never means the bare tip: the node claim is capped by the
@@ -1179,7 +1199,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                 string? realAddr = null;
                 if (!createNewReal)
                 {
-                    (bool ok, realAddr) = await ValidateImportedSeedAddressAsync(main, "seed");
+                    (bool ok, realAddr) = await ValidateImportedSeedAddressAsync(main, "seed", leaving);
                     if (!ok)
                     {
                         return;
@@ -1189,7 +1209,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                 string? duressAddr = null;
                 if (enableDuress && !createNewDuress)
                 {
-                    (bool ok, duressAddr) = await ValidateImportedSeedAddressAsync(duress!, "decoy seed");
+                    (bool ok, duressAddr) = await ValidateImportedSeedAddressAsync(duress!, "decoy seed", leaving);
                     if (!ok)
                     {
                         return;
@@ -1200,7 +1220,7 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                 // captured before the wait are not kept for a confirmation nobody will see, and nothing is sealed.
                 if (leaving.IsCancellationRequested)
                 {
-                    Error = "Nothing was created, because the form was left while the seed was checked. Press Create again.";
+                    Error = LeftWhileChecking;
                     return;
                 }
 
@@ -1277,6 +1297,8 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         }
     }
 
+    private const string LeftWhileChecking = "Nothing was created, because the form was left while the seed was checked. Press Create again.";
+
     /// <summary>Seals the validated pending vault from the first-phase capture after the user
     /// confirmed that the shown address matches.</summary>
     [RelayCommand]
@@ -1345,6 +1367,12 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     internal async Task SealVaultAsync(WalletCredentials main, WalletCredentials? duress, char[] mainChars, char[]? duressChars)
     {
         string vaultPath = VaultPathForCheck ?? AppServices.Instance.VaultPath;
+
+        // Each key derivation ends with a collection that moves what is in use and leaves the old copy behind, so the texts stay
+        // where they are until they are overwritten below.
+        GCHandle[] inPlace = [.. new[] { main, duress }.OfType<WalletCredentials>()
+            .SelectMany(w => new[] { w.Mnemonic, w.SeedOffset, w.EphemeralWalletPassword })
+            .Select(text => GCHandle.Alloc(text, GCHandleType.Pinned))];
         Task writing = Task.Run(() =>
         {
             using var mainPw = PinnedSecret.FromPassword(mainChars); // FromPassword zeroes mainChars
@@ -1366,6 +1394,10 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         finally
         {
             Sealing = false;
+            foreach (GCHandle text in inPlace)
+            {
+                text.Free();
+            }
         }
 
         Route.SaveWithTheVault(); // the route goes with the vault, chosen or left at the default
@@ -1376,8 +1408,11 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
         RealSeedOffset = DuressSeedOffset = string.Empty;
         RealPassphrase = RealPassphraseConfirm = string.Empty;
         RealSeedWords.Clear(); // the numbered word grid holds the full seed as well
+        GeneratedRealAddress = GeneratedDuressAddress = null;
+        main.WipeSecrets(); // nothing else reads them: the vault is written, and the screen shows them no longer
+        duress?.WipeSecrets();
         Controls.SecretTextBox.ScrubEditBuffer(); // a typed or pasted seed is also in the text editing buffer
-        ProfileViewModel.ReleaseFreedMemory(); // the key derivations of both passwords, and the freed copies of the seeds
+        Controls.DrawnText.ClearSoon(collect: true); // once this command has ended, which holds the texts it started from
         Xrypt.Engine.Logging.Log.Info("Vault created.");
         Created?.Invoke();
     }
@@ -1386,10 +1421,10 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
     /// primary address) so the caller can show the address at the required confirmation stop.
     /// Without the binary the import is refused, because a word count cannot catch a wrong seed or
     /// seed offset. Returns (false, null) and sets Error for an invalid seed or a missing
-    /// binary.</summary>
-    internal async Task<(bool ok, string? address)> ValidateImportedSeedAddressAsync(WalletCredentials secrets, string what)
+    /// binary. <paramref name="leaving"/> is the token of the attempt that asks, because <see cref="Leave"/> puts a new
+    /// one in its place.</summary>
+    internal async Task<(bool ok, string? address)> ValidateImportedSeedAddressAsync(WalletCredentials secrets, string what, CancellationToken leaving)
     {
-        CancellationToken leaving = _leaving.Token; // Leave replaces the source, so the token of this check is read now
         try
         {
             string address = await AppServices.Instance.ScratchBackends.RunAsync(async ct =>

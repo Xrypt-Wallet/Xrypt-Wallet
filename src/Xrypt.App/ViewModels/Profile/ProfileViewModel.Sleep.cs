@@ -19,14 +19,14 @@ public sealed partial class ProfileViewModel
     /// <summary>Performs the part of a lock that must complete before the computer sleeps or hibernates, on the
     /// calling thread. Every backend this program runs is ended without waiting (wallets open or still opening, and
     /// the checks of add wallet, create and restore), the work waiting on them is canceled, the profile is written
-    /// once more so nothing queued is lost, and the vault key is zeroed. Windows does not wait for the rest of the
-    /// lock (shredding, saving sync progress) once the power message is answered, so this is what must be done by
-    /// then. Call it on the UI thread, then call <see cref="LockAsync"/>; it can be called again. When the last write
-    /// has not ended within <see cref="SleepSaveBudget"/>, the message is answered anyway: the key is zeroed as soon
-    /// as the write ends, and the write is complete or absent (the vault file is replaced atomically), so a change
-    /// that missed it is lost but never half written. Sync progress is not stored for this kind of lock, because the
-    /// backends and the key are gone, so those wallets scan again from their restore height at the next
-    /// unlock.</summary>
+    /// once more so nothing queued is lost, the vault key is zeroed and the seeds, keys and file passwords of its wallets
+    /// are overwritten. Windows does not wait for the rest of the lock (shredding, saving sync progress) once the power
+    /// message is answered, so this is what must be done by then. Call it on the UI thread, then call
+    /// <see cref="LockAsync"/>; it can be called again, and while a lock is finishing. When the last write has not ended
+    /// within <see cref="SleepSaveBudget"/>, the message is answered anyway: the key is zeroed as soon as the write ends,
+    /// and the write is complete or absent (the vault file is replaced atomically), so a change that missed it is lost but
+    /// never half written. Sync progress is not stored for this kind of lock, because the backends and the key are gone, so
+    /// those wallets scan again from their restore height at the next unlock.</summary>
     internal void StopForSleep()
     {
         try { _cts.Cancel(); } catch (ObjectDisposedException) { } // no wallet or check starts another backend

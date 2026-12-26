@@ -112,6 +112,7 @@ public sealed class SecretTextBox : TextBox
             if (!change.GetNewValue<bool>())
             {
                 ScrubEditBuffer(); // the revealed text was edited as plain text, so masking again also discards that copy
+                DrawnText.ClearSoon();
             }
         }
         else if (change.Property == TextProperty)

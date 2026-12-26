@@ -101,6 +101,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     /// closing); nothing opens or replaces the vault until it has finished.</summary>
     private Task _closing = Task.CompletedTask;
 
+    /// <summary>The profile whose lock has not finished, which still holds the vault key and the wallets' secrets, so a sleep
+    /// that comes now can take them.</summary>
+    private ProfileViewModel? _closingProfile;
+
     /// <summary>A payment request waiting for the wallet to come on screen (after an unlock, or once
     /// Settings closes), when it arrived (monotonic milliseconds), and the wallet open at that moment (none
     /// while locked, in which case whichever wallet opens takes it).</summary>
@@ -360,6 +364,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             SettingsOpen = false;
             Current = BuildUnlockOrCreate();
         }
+
+        Controls.DrawnText.ClearSoon(collect: _profile is null); // an open profile is collected once its lock has ended
     }
 
     /// <summary>Locks now, as Ctrl+L would, because the system locked the session. The computer keeps running, so
@@ -376,8 +382,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>Handles the system going to sleep or hibernation, which does not wait for anything the handler
-    /// defers: the backends are ended and the vault key is zeroed here, before this returns, and the rest of the
-    /// lock (shredding their files) follows. Call it on the UI thread.</summary>
+    /// defers: the backends are ended and the vault key is zeroed here, before this returns, also those of a lock that
+    /// has not finished, and the rest of the lock (shredding their files) follows. Call it on the UI thread.</summary>
     public void LockForSleep()
     {
         try
@@ -391,7 +397,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             Log.Error("Clearing the screens before sleep did not finish cleanly", ex);
         }
 
-        if (_profile is null)
+        if ((_profile ?? _closingProfile) is { } holding)
+        {
+            try
+            {
+                holding.StopForSleep();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Ending the backends before sleep did not finish cleanly", ex);
+            }
+        }
+        else
         {
             // Even with no vault open, a backend started by the create or restore screen may hold a seed.
             Xrypt.Engine.Rpc.MoneroWalletService.KillAllBackendsNow();
@@ -399,16 +416,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 
         if (_profile is { } profile)
         {
-            try
-            {
-                profile.StopForSleep();
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Ending the backends before sleep did not finish cleanly", ex);
-            }
-
             _ = LockLoggedAsync(profile, "the computer went to sleep");
+        }
+
+        try
+        {
+            Controls.DrawnText.ClearBeforeSleep(); // the wallet has left the screen
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Clearing the drawn text before sleep did not finish cleanly", ex);
         }
     }
 
@@ -516,7 +533,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             // screen would remain usable, and a change made on it could no longer be saved.
             ClearPairAsk();
             _profile = null;
+            _closingProfile = profile;
             _closing = EndedThenHoldAsync(closing, profile);
+            _ = ClearAfterLockAsync(_closing);
             AppServices.Instance.AttemptLimiter.ForgetRefused(); // the counter of the session goes with the profile
 
             // A held request names its page, so it does not stay on the lock screen. A waiting one
@@ -577,10 +596,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     private async Task EndedThenHoldAsync(Task closing, ProfileViewModel profile)
     {
         await EndedAsync(closing);
+        if (ReferenceEquals(_closingProfile, profile))
+        {
+            _closingProfile = null;
+        }
+
         if (profile.LockProblems is { Length: > 0 } problems)
         {
             _heldLockProblems = (profile.Profile.Wallets.Select(w => w.Id).ToHashSet(StringComparer.Ordinal), problems);
         }
+    }
+
+    /// <summary>Clears what the lock left in memory once its last step has returned, so that nothing holds the profile any
+    /// more when the collection runs. An unlock does not wait for it.</summary>
+    private static async Task ClearAfterLockAsync(Task closed)
+    {
+        await closed;
+        Controls.DrawnText.ClearSoon(collect: true);
     }
 
     private void SayHeldLockProblems(ProfileViewModel profile)
@@ -635,6 +667,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         {
             secure.Leave();
         }
+
+        Controls.DrawnText.ClearSoon(); // whatever the screen showed
     }
 
     /// <summary>Hands a payment request that was waiting for the wallet on screen to it, once. One that

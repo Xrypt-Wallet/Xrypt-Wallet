@@ -614,6 +614,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             }
 
             await DropFromSyncAsync(); // its stored history goes now, not at some later lock
+            wallet.WipeSecrets([.. Profile.Wallets, .. _sessionOnly.Values]); // its backend has ended, and a secure wallet may share its seed
             return null;
         }
         finally
@@ -1106,7 +1107,8 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     // ------------------------------------------------------------------ lock
 
     /// <summary>Locks the profile. It tells the shell at once (the wallets leave the screen while the rest runs), then
-    /// stops every wallet backend (shredding its files) and closes the session (zeroing its key).</summary>
+    /// stops every wallet backend (shredding its files) and closes the session (zeroing its key and overwriting the seeds, keys
+    /// and file passwords of its wallets). The shell collects the freed memory once this profile is let go of.</summary>
     [RelayCommand]
     public async Task LockAsync()
     {
@@ -1129,6 +1131,11 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         }
 
         _disposed = true;
+        foreach (WalletViewModel vm in _open.Values)
+        {
+            vm.HideForLock(); // while its screen still shows, so the texts drawn there are let go of
+        }
+
         AppServices.Instance.Tor.PortTaken -= OnTorPortTaken;
         try { await _cts.CancelAsync(); } catch (ObjectDisposedException) { }
 
@@ -1181,7 +1188,6 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         }
 
         _cts.Dispose();
-        ReleaseFreedMemory();
     }
 
     /// <summary>How long a lock waits for a payment being broadcast (its node request has a longer timeout of its

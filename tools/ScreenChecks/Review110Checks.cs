@@ -102,7 +102,7 @@ internal static partial class Program
             var first = new CreateWalletViewModel();
             WalletCredentials seed = SampleProfile().Wallets[0];
             seed.DaemonAddress = Onion;
-            Run(first.ValidateImportedSeedAddressAsync(seed, "seed"), 60);
+            Run(first.ValidateImportedSeedAddressAsync(seed, "seed", CancellationToken.None), 60);
             said.Add(first.Error);
             Expect(said.All(s => s == why), "Node routes ok: every sheet says why the node cannot be used.", $"Node routes: said [{string.Join("] [", said)}]");
         }

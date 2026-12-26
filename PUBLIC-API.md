@@ -125,7 +125,8 @@ zeroed as soon as it finishes and the atomic replace leaves the write complete o
   kept before for the profile's other wallets, dropping removed wallets and any that do not fit. It throws
   `IOException` and leaves the file as it was when another program holds it. Changing the password through the session
   seals its part of the cache again under the new key, when there is a cache file; it creates none.
-- `Dispose()` zeroes the key and waits for a save in progress. A save after that throws `ObjectDisposedException`.
+- `Dispose()` zeroes the key and waits for a save in progress. A save after that throws `ObjectDisposedException`. It
+  also overwrites the secret texts of `Profile` (`WalletCredentials.WipeSecrets`), so copy what you still need before it.
 
 ### ScanCache
 
@@ -183,7 +184,10 @@ passes, times four, exceeds 8 GiB, which is 2 GiB for one derivation.
   to `SentPayment`, holding the payment's `TxKey`, its `Destinations` as `SentDestination` with `Address` and an atomic
   `Amount`, and `NeedsCheck` while an interrupted broadcast waits to be checked). `RecordPayment(txid, payment)` keeps
   one (lower-case hex id and key, false for anything else) and drops the oldest past `MaxPayments` (300), never one
-  with `NeedsCheck`. `CanSpend` is false for watch-only wallets. Nothing in it says real or decoy.
+  with `NeedsCheck`. `CanSpend` is false for watch-only wallets. `WipeSecrets(kept)` overwrites the seed, its passphrase,
+  the private keys and the file password in place, except a text that a wallet in `kept` holds too, and literals; never
+  save the wallet afterwards. `SameSeedWords(a, b)` compares two seeds without copying them. Nothing in it says real or
+  decoy.
 - `Contact`: `Id`, `Name`, `Address`, `Note`.
 - `MoneroNetwork`: `Mainnet`, `Stagenet`, `Testnet`.
 

@@ -253,7 +253,7 @@ internal static partial class Program
         (app.UseBuiltInTor, app.ProxyAddress) = (true, string.Empty);
         var create = (CreateWalletViewModel)CreateVault();
         var seed = new Xrypt.Engine.Vault.WalletCredentials { Network = Xrypt.Engine.Vault.MoneroNetwork.Stagenet, Mnemonic = "words", DaemonAddress = "http://node.example.org:38081" };
-        Task<(bool ok, string? address)> check = create.ValidateImportedSeedAddressAsync(seed, "seed");
+        Task<(bool ok, string? address)> check = create.ValidateImportedSeedAddressAsync(seed, "seed", CancellationToken.None);
         bool done = Finished(check, 60) && check.IsCompletedSuccessfully && !check.Result.ok;
         string said = create.Error ?? string.Empty;
         if (!done || !said.StartsWith("Tor is not installed or connected yet, so the seed cannot be checked.", StringComparison.Ordinal)

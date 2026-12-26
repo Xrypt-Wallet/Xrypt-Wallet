@@ -680,6 +680,11 @@ public sealed partial class WalletViewModel
     private void WipeRevealedSecrets()
     {
         _revealEpoch++;
+        if (SecretsShown || InfoShown)
+        {
+            DrawnText.ClearSoon(collect: true);
+        }
+
         SecretsShown = false;
         InfoShown = false;
         RevealedInfo = WalletInfo.Empty;
@@ -692,7 +697,7 @@ public sealed partial class WalletViewModel
     }
 
     [RelayCommand]
-    private void CopyViewKey() => Copy(RevealedViewKey, "View key");
+    private void CopyViewKey() => Copy(new string(RevealedViewKey.AsSpan()), "View key"); // a text of its own, because a lock overwrites the vault's
 
     [RelayCommand]
     private void CopyInfoAddress() => Copy(RevealedInfo is { HasAddress: true } info ? info.Address : null, "Main address");

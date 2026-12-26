@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
 namespace Xrypt.Engine.Vault;
 
 public enum MoneroNetwork
@@ -354,6 +357,59 @@ public sealed class WalletCredentials
 
     public bool CanSpend => Kind != WalletKind.ViewOnly;
 
+    /// <summary>Overwrites the seed, its passphrase, the private keys and the file password of this wallet where they lie, since
+    /// the runtime frees a string without clearing it. The texts keep their length and hold only zero characters afterwards, so
+    /// call it only once nothing reads or saves this wallet any more. A text that one of <paramref name="kept"/> holds too
+    /// stays (a secure wallet shares the seed of the wallet it was made from), and so does one the runtime shares with other
+    /// code: the empty string and every literal.</summary>
+    public void WipeSecrets(params IEnumerable<WalletCredentials> kept)
+    {
+        ArgumentNullException.ThrowIfNull(kept);
+        string[] shared = kept.Where(w => !ReferenceEquals(w, this)).SelectMany(w => w.SecretTexts).ToArray();
+        foreach (string text in SecretTexts)
+        {
+            if (text.Length > 0 && !Array.Exists(shared, s => ReferenceEquals(s, text)) && !ReferenceEquals(string.IsInterned(text), text))
+            {
+                CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(text.AsSpan()), text.Length)));
+            }
+        }
+    }
+
+    /// <summary>Returns whether two seeds have the same words, whatever the case and the spaces between them. The comparison
+    /// builds no copy of either.</summary>
+    public static bool SameSeedWords(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+    {
+        while (true)
+        {
+            ReadOnlySpan<char> word = NextWord(ref a);
+            if (!word.Equals(NextWord(ref b), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (word.IsEmpty)
+            {
+                return true;
+            }
+        }
+    }
+
+    private static ReadOnlySpan<char> NextWord(ref ReadOnlySpan<char> text)
+    {
+        text = text.TrimStart();
+        int length = 0;
+        while (length < text.Length && !char.IsWhiteSpace(text[length]))
+        {
+            length++;
+        }
+
+        ReadOnlySpan<char> word = text[..length];
+        text = text[length..];
+        return word;
+    }
+
+    private string[] SecretTexts => [Mnemonic ?? string.Empty, SeedOffset ?? string.Empty, ViewKey ?? string.Empty, SpendKey ?? string.Empty, EphemeralWalletPassword ?? string.Empty];
+
     public static string NewId() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
 }
 
@@ -440,6 +496,16 @@ public sealed class WalletProfile
     /// <summary>Gets the wallet to open: the last active one, otherwise the first.</summary>
     public WalletCredentials? ActiveWallet =>
         Wallets.FirstOrDefault(w => w.Id == ActiveWalletId) ?? Wallets.FirstOrDefault();
+
+    /// <summary>Overwrites the secrets of every wallet (<see cref="WalletCredentials.WipeSecrets"/>). A profile must never be
+    /// saved after this.</summary>
+    public void WipeSecrets()
+    {
+        foreach (WalletCredentials wallet in Wallets.ToArray())
+        {
+            wallet.WipeSecrets();
+        }
+    }
 
     /// <summary>Returns a profile holding only <paramref name="wallet"/>, with the wallet's wipe flag moved to the profile.</summary>
     public static WalletProfile OfOne(WalletCredentials wallet)

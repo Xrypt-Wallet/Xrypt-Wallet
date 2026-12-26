@@ -114,7 +114,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         if (!_left)
         {
             _left = true;
-            ProfileViewModel.ReleaseFreedMemory();
+            Controls.DrawnText.ClearSoon(collect: true);
         }
     }
 
@@ -403,6 +403,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         NewPassphrase = NewPassphraseConfirm = string.Empty;
         _generatedHeight = 0;
         SeedWords.Clear();
+        Controls.DrawnText.ClearSoon();
         SeedGenerated = SeedVerified = SeedBackedUp = ShowVerifyOverlay = false;
         _verifyIndices = Array.Empty<int>();
         VerifyInput1 = VerifyInput2 = VerifyInput3 = VerifyMessage = string.Empty; // words typed into the backup check
@@ -1015,7 +1016,7 @@ public sealed partial class AddWalletViewModel : ViewModelBase
             // funds.
             bool sameSeed = candidate.Mnemonic.Length > 0
                 && w.Network == candidate.Network
-                && string.Equals(NormalizeWords(w.Mnemonic), candidate.Mnemonic, StringComparison.Ordinal)
+                && WalletCredentials.SameSeedWords(w.Mnemonic, candidate.Mnemonic)
                 && string.Equals(w.SeedOffset, candidate.SeedOffset, StringComparison.Ordinal);
             bool sameAddress = candidate.Address.Length > 0 && string.Equals(w.Address, candidate.Address, StringComparison.Ordinal);
             if (sameSeed || sameAddress)
@@ -1026,9 +1027,6 @@ public sealed partial class AddWalletViewModel : ViewModelBase
 
         return null;
     }
-
-    private static string NormalizeWords(string words) =>
-        string.Join(' ', words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
 
     /// <summary>Returns the node height, or 0 when the node is unreachable or too slow (a full scan is
     /// never wrong), still syncing (its own height is then not the chain tip), or when <paramref

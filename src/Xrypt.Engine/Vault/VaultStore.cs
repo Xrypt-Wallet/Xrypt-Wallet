@@ -714,16 +714,8 @@ public sealed partial class VaultStore
 
     /// <summary>Treats one wallet restored in two ways as the same wallet: equal seeds or equal addresses.</summary>
     private static bool SameWallet(WalletCredentials a, WalletCredentials b) =>
-        (a.Mnemonic.Length > 0 && MnemonicsEqual(a.Mnemonic, b.Mnemonic))
+        (a.Mnemonic.Length > 0 && WalletCredentials.SameSeedWords(a.Mnemonic, b.Mnemonic))
         || (a.Address.Length > 0 && string.Equals(a.Address.Trim(), b.Address.Trim(), StringComparison.Ordinal));
-
-    /// <summary>Compares mnemonics ignoring whitespace and case.</summary>
-    private static bool MnemonicsEqual(string? a, string? b)
-    {
-        static string Normalize(string? m) => string.Join(' ',
-            (m ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
-        return Normalize(a) == Normalize(b);
-    }
 
     /// <summary>
     /// Places a new vault where none exists. The existence check at the start of

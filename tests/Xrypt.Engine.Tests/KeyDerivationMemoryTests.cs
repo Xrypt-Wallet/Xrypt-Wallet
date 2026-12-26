@@ -136,7 +136,7 @@ public class KeyDerivationMemoryTests
     }
 
     /// <summary>Lists the places in this process's readable, non-file mappings that hold the unmasked bytes.</summary>
-    private static List<string> CopiesInMemory(byte[] masked, byte[] mask)
+    internal static List<string> CopiesInMemory(byte[] masked, byte[] mask)
     {
         var copies = new List<string>();
         byte[] chunk = GC.AllocateArray<byte>(1 << 20, pinned: true);
