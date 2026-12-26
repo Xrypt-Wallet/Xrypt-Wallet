@@ -199,12 +199,13 @@ public static class ScanCache
     /// <summary>Returns the wallets in <paramref name="region"/>, most recently used first. The list is empty when
     /// the file is missing, has another size or format, or the region was sealed by another password or is
     /// random. <paramref name="want"/> (id, fingerprint) selects the entries to read; the rest are skipped without
-    /// being copied. The caller disposes the returned files.</summary>
-    internal static List<Entry> Read(string path, int region, RegionKeys keys, Func<string, byte[], bool>? want = null)
+    /// being copied. With <paramref name="refuseUnreadable"/> set, a file that is there and cannot be read throws. The
+    /// caller disposes the returned files.</summary>
+    internal static List<Entry> Read(string path, int region, RegionKeys keys, Func<string, byte[], bool>? want = null, bool refuseUnreadable = false)
     {
         EnsureRegion(region);
         var entries = new List<Entry>();
-        using PinnedSecret? body = OpenRegion(path, region, keys);
+        using PinnedSecret? body = OpenRegion(path, region, keys, refuseUnreadable);
         if (body is null)
         {
             return entries;
@@ -234,10 +235,12 @@ public static class ScanCache
     /// they are the same keys except during a password change. Wallets missing from <paramref name="wallets"/> are
     /// dropped. Returns the ids that were kept.
     /// </summary>
+    /// <exception cref="IOException">The file is there and cannot be read (another program holds it), or cannot be
+    /// written. It stays as it was: written without what it holds, it would lose the progress of both profiles.</exception>
     internal static IReadOnlyList<string> Merge(string path, int region, RegionKeys readWith, RegionKeys writeWith,
         IReadOnlyList<WalletCredentials> wallets, IReadOnlyList<(WalletCredentials Wallet, WalletFiles Files)> taken, bool discardOther)
     {
-        List<Entry> previous = Read(path, region, readWith);
+        List<Entry> previous = Read(path, region, readWith, refuseUnreadable: true);
         try
         {
             Dictionary<string, WalletCredentials> byId = wallets.ToDictionary(w => w.Id, StringComparer.Ordinal);
@@ -390,8 +393,9 @@ public static class ScanCache
     }
 
     /// <summary>Opens the file at <paramref name="path"/> for reading when it is a sync cache of this format and
-    /// size, and returns null otherwise.</summary>
-    private static FileStream? OpenValid(string path)
+    /// size, and returns null otherwise. With <paramref name="refuseUnreadable"/> set, a file that is there and cannot be
+    /// opened throws, because its content is unknown.</summary>
+    private static FileStream? OpenValid(string path, bool refuseUnreadable = false)
     {
         FileStream? fs = null;
         try
@@ -415,15 +419,20 @@ public static class ScanCache
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             fs?.Dispose();
+            if (refuseUnreadable && ex is not (FileNotFoundException or DirectoryNotFoundException))
+            {
+                throw;
+            }
+
             return null;
         }
     }
 
-    private static PinnedSecret? OpenRegion(string path, int region, RegionKeys keys)
+    private static PinnedSecret? OpenRegion(string path, int region, RegionKeys keys, bool refuseUnreadable)
     {
         try
         {
-            using FileStream? fs = OpenValid(path);
+            using FileStream? fs = OpenValid(path, refuseUnreadable);
             if (fs is null)
             {
                 return null;
@@ -452,7 +461,7 @@ public static class ScanCache
             fs.ReadExactly(bodyPart);
             return VaultCipher.TryDecrypt(keys.Seal, bodyPart, AssociatedData(region, 1));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (!refuseUnreadable && ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -485,7 +494,7 @@ public static class ScanCache
         {
             SecureDelete.Discard(tmp); // a write cut short leaves both regions there, which truncating would free untouched
             using (FileStream output = RestrictedFiles.OpenWrite(tmp))
-            using (FileStream? existing = OpenValid(path))
+            using (FileStream? existing = OpenValid(path, refuseUnreadable: true))
             {
                 output.Write(Header());
                 for (int i = 0; i < RegionCount; i++)

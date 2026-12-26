@@ -215,6 +215,7 @@ internal static partial class Program
             // The lock screen gives three free tries, then the wait turns the field and the button off and says nothing about it.
             var clock = new CheckClock();
             var guard = new AttemptLimiter(Path.Combine(Directory.CreateTempSubdirectory("xrt-lockout-").FullName, "attempts.json"), clock);
+            guard.ConfigureNowForTesting(Slowdown.Standard, 5); // the wrong passwords below count toward the destroy
             var unlock = new UnlockViewModel(guard: guard);
             OpenVault? opened = null;
             unlock.Unlocked += s => opened = s;
@@ -284,7 +285,7 @@ internal static partial class Program
             guard.ConfigureNowForTesting(Slowdown.Off, 5);
             unlock.RefreshGuard();
             Settle();
-            bool noCountShown = silent && !Says("tries left") && !Says("destroy");
+            bool noCountShown = silent && guard.TriesLeft() == 1 && !Says("tries left") && !Says("destroy");
             Type("wrong-5"); // reaches the count; with no destroy wired here it is a wrong password like any other
             bool dueIsWrongForNow = unlock.Error == "Wrong password." && opened is null && File.Exists(vaultPath) && !Says("destroy");
 
@@ -299,6 +300,15 @@ internal static partial class Program
                 $"Wrong passwords: free={freeTries}, repeat counts={repeatCounts}, waits={waits} ('{unlock.Error}'), refused during wait={refusedDuringWait}, still waits={stillWaits}, " +
                 $"back and focused={backAndFocused}, gate counts={gateCounts} ('{gate.Error}' {guard.Failures}), error uncounted={errorUncounted} ('{noVault.Error}'), " +
                 $"no count shown={noCountShown}, due is wrong for now={dueIsWrongForNow}, right keeps the count={rightKeeps} ({guard.Failures})");
+            window.Close();
+            window = null;
+
+            // The card in Settings says of a repeated password what the lock screen did with it above.
+            window = ShowSettings(new SettingsViewModel { Section = SettingsSection.Security });
+            string repeated = window.GetVisualDescendants().OfType<Xrypt.App.Controls.HelpNote>().Single(n => n.InfoId == "Settings.Lockout.Slowdown.Info").Detail ?? string.Empty;
+            Expect(repeatCounts && repeated.Contains("the same incorrect password typed again counts again", StringComparison.Ordinal) && !repeated.Contains("counts once", StringComparison.Ordinal),
+                "Wrong passwords card ok: its note says that the same password typed again counts again, as the lock screen does.",
+                $"Wrong passwords card: a repeat counts={repeatCounts}, the note says '{repeated}'");
             window.Close();
             window = null;
 

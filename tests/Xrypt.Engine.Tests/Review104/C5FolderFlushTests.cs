@@ -88,6 +88,44 @@ public class C5FolderFlushTests : IDisposable
         Assert.Equal(2, Directory.GetFiles(_dir).Length);
     }
 
+    /// <summary>A restore puts the vault in place and then replaces the copy it came from. The new name has to be on disk before
+    /// that copy is overwritten, or a power cut between the two could cost both.</summary>
+    [Theory]
+    [InlineData(PendingDuressWork.Real)]
+    [InlineData(PendingDuressWork.Duress)]
+    public void ARestoredVaultIsOnDiskBeforeItsCopyGoes(string password)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        PendingDuressWork.CreateVault(VaultPath);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        File.Delete(VaultPath);
+        string elsewhere = Directory.CreateDirectory(Path.Combine(_dir, "state")).FullName; // so its flushes are not counted here
+        var steps = new List<string>();
+        AtomicReplace.FolderSyncedForTesting.Value = (folder, _) => steps.Add(folder == _dir ? "flushed" : "other");
+        AtomicReplace.CopyHeldForTesting.Value = _ =>
+        {
+            steps.Add("copy goes");
+            return false;
+        };
+        try
+        {
+            using PinnedSecret pw = PendingDuressWork.Pw(password);
+            using OpenVault? session = VaultStore.RecoverSession(VaultPath, pw, new AttemptLimiter(Path.Combine(elsewhere, "attempts.json"))).Session;
+            Assert.NotNull(session);
+        }
+        finally
+        {
+            AtomicReplace.FolderSyncedForTesting.Value = null;
+            AtomicReplace.CopyHeldForTesting.Value = null;
+        }
+
+        Assert.Equal(["flushed", "copy goes", "flushed"], steps.Where(s => s != "other")); // the last is the unlock's own swap
+    }
+
     [Fact]
     public void DuressPasswordChangeLeavesNoDisplacedVersionAfterAFailedFlush()
     {

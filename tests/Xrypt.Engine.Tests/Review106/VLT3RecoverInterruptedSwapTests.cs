@@ -90,6 +90,38 @@ public sealed class VLT3RecoverInterruptedSwapTests : IDisposable
         Assert.Equal(waiting, File.ReadAllBytes(TmpPath));
     }
 
+    /// <summary>A stop just after the swap leaves the version it displaced, which after a duress wipe holds the wiped profile and
+    /// the flag. The start removes it, without waiting for the next unlock.</summary>
+    [Fact]
+    public void AVersionLeftByAStopAfterTheSwapGoes()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        byte[] displaced = File.ReadAllBytes(VaultPath);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+        File.WriteAllBytes(AtomicReplace.PreviousPath(VaultPath), displaced);
+        byte[] live = File.ReadAllBytes(VaultPath);
+
+        VaultStore.RecoverInterruptedSwap(VaultPath);
+
+        Assert.False(File.Exists(AtomicReplace.PreviousPath(VaultPath)));
+        Assert.Equal(live, File.ReadAllBytes(VaultPath));
+    }
+
+    [Fact]
+    public void ADamagedVaultKeepsTheVersionItDisplaced()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        byte[] displaced = File.ReadAllBytes(VaultPath);
+        File.WriteAllBytes(AtomicReplace.PreviousPath(VaultPath), displaced);
+        byte[] damaged = (byte[])displaced.Clone();
+        damaged[1000] ^= 1;
+        File.WriteAllBytes(VaultPath, damaged);
+
+        VaultStore.RecoverInterruptedSwap(VaultPath);
+
+        Assert.Equal(displaced, File.ReadAllBytes(AtomicReplace.PreviousPath(VaultPath))); // it may be the last whole one
+    }
+
     [Fact]
     public void NothingChangesBesideALiveVault()
     {

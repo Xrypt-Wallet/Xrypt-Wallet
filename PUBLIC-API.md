@@ -35,12 +35,14 @@ which slot opened.
   profiles. Both throw `ArgumentException` for an empty main or duress password, a duress password equal to the main
   one, the same wallet (mnemonic or address) in both profiles, a half-specified duress profile, and
   `WipeOtherSlotOnUnlock` on the main profile.
-- `Load(path)` and `Exists(path)`. `DiscardTemporary(vaultPath)` overwrites and deletes `<vault>.tmp`, which a write
-  cut short can leave holding a whole vault; every write of the vault does this before it writes that name.
+- `Load(path)` and `Exists(path)`. `Load` throws `IOException` for a vault file that is a link, since a write would
+  replace the link; a linked folder works. `DiscardTemporary(vaultPath)` overwrites and deletes `<vault>.tmp`, which a
+  write cut short can leave holding a whole vault; every write of the vault does this before it writes that name.
   `RecoverInterruptedSwap(vaultPath)` puts back a vault that a swap cut short left without its name: when no file has
   the vault's name, the displaced version waits as `<vault>.prev` or `<vault>.replaced-*`, and `<vault>.tmp` reads as
   a vault, the temporary file is moved into place (on Windows a stop between the two renames of `File.Replace` leaves
-  that state). Call it before deciding that no vault exists; `Create` does. It never throws.
+  that state). Beside a whole vault it overwrites and deletes a `<vault>.prev` that a stop after the swap left. Call
+  it before deciding that no vault exists; `Create` does. It never throws.
 - `Unlock(password)` returns an `UnlockResult(Profile)` for whichever slot the password opens, or null. `Secrets` is
   the profile's active wallet. A password matches only by authenticating a slot's AES-GCM tag, and no plaintext
   comparison exists. The opened slot's policy (wipe-on-duress) runs before the method returns. Every successful unlock
@@ -71,18 +73,18 @@ which slot opened.
   taken (`IOException` past `-999`). `File.Replace` overwrites an existing backup name, so never pass it one that a
   copy already has.
 - `KeptCopies(vaultPath)` lists the files with such a dated name beside the vault, by name, without the recovery
-  copy. `DeleteKeptCopies(vaultPath)` overwrites and deletes them as a duress wipe does and touches neither the vault nor
-  its recovery copy. It deletes nothing and throws when the vault cannot be read (`IOException`) or is damaged
-  (`InvalidDataException`), and throws `IOException` when a copy is still there because another program holds it. Call it
-  only when the user asked for it.
+  copy. `DeleteKeptCopies(vaultPath)` overwrites and deletes them (one with another name elsewhere is only unlinked,
+  since that name is a backup of the user's) and touches neither the vault nor its recovery copy. It deletes nothing
+  and throws when the vault cannot be read (`IOException`) or is damaged (`InvalidDataException`), and throws
+  `IOException` when a copy is still there because another program holds it. Call it only when the user asked for it.
 - `OpenVault.IsRestoredFromCopy` is true for a session that `RecoverSession` opened, whichever password it was.
 
 Wipe-on-duress fires on `Unlock`, `OpenSession` and `ChangePassword` (never on `CheckPassword`, which only checks)
 when the opened profile carries `WipeOtherSlotOnUnlock`. The other
 slot becomes random bytes, the flag is cleared (re-sealed with the key already derived, with no extra Argon2 time),
 and the `<vault>.replaced-*` copies beside the vault are shredded, the recovery copy among them, except one that is
-the live vault under a second name, which is only unlinked. After a wipe on `Unlock` or `OpenSession` the vault is
-written once more as a normal write, which keeps the wiped vault as the new recovery copy. It is silent and
+the live vault under a second name, which is only unlinked. `Unlock` and `OpenSession` replace the recovery copy and then
+the vault, in the same steps whether or not the password wipes. It is silent and
 best-effort on unlock, and a failed write never changes what the caller sees.
 
 Only `ChangePassword` and `RecoverSession` count a wrong password inside the engine. `Unlock`, `OpenSession`,
@@ -116,8 +118,9 @@ zeroed as soon as it finishes and the atomic replace leaves the write complete o
   or wrote it, which would otherwise drop that session's changes.
 - `ReadSync(wallet)` returns the `WalletFiles` this profile kept for that wallet in the sync cache, or null.
   `SaveSync(taken)` keeps the wallet files taken in this session (most recently used first) together with what was
-  kept before for the profile's other wallets, dropping removed wallets and any that do not fit. Changing the password
-  through the session seals its part of the cache again under the new key, when there is a cache file; it creates none.
+  kept before for the profile's other wallets, dropping removed wallets and any that do not fit. It throws
+  `IOException` and leaves the file as it was when another program holds it. Changing the password through the session
+  seals its part of the cache again under the new key, when there is a cache file; it creates none.
 - `Dispose()` zeroes the key and waits for a save in progress. A save after that throws `ObjectDisposedException`.
 
 ### ScanCache
@@ -188,6 +191,8 @@ only version written and read. Any other `v`, or a profile without wallets, is r
 there are none, and `nodes` (up to four backup nodes) is written in every slot, so the shape stays the same for every
 slot. An absent `nodes` reads as the current node alone. `pins` (node address to pin) is written in every slot too, as
 `{}` when nothing is pinned, and keeps only pins of the wallet's own `https://` nodes; an absent `pins` reads as no pins.
+A wallet whose restore height was moved also has `firstRestoreHeight`, the lowest it had. 1.0.10 to 1.1.1 wrote that for
+every wallet, and a slot that has it keeps it, so its presence does not tell which version sealed the slot.
 
 ### AttemptLimiter and VaultEraser
 
@@ -196,12 +201,14 @@ slot. An absent `nodes` reads as the current node alone. `pins` (node address to
   the latter returning a `FailOutcome`: another try, or destruction of the vault once auto-destroy reaches its count).
   `Check` and `CheckAsync` wrap a verification and return a `PasswordCheck` (`CheckVerdict` and wait, `IsRight`).
   `Configure(slowdown, destroyAfter)` applies a stronger setting at once and keeps a weaker one as `Pending`
-  (`PendingWeakening`, effective after `WeakeningDelay`, 24 hours), which `CancelPending` drops. `CreateSessionGuard()`
-  makes a guard for passwords asked again inside an open profile, counted in memory only. Only such a session guard
-  refuses a password it already refused (`GuardKind.KnownWrong`); the app's guard keeps nothing of one. `WaitRemaining`,
-  `TriesLeft`, `Failures`, `Slowdown` (`Standard`, `Strict`, `Off`), `DestroyAfter`, `DestroyPending`,
-  `MarkDestroyPending`, `CompleteDestroy`, `ForgetRefused` and `VaultCreated` complete the state. `Delay(slowdown,
-  failures)` and `FreeTries(slowdown)` give the schedule, and one failure decays every `DecayStep` (10 minutes).
+  (`PendingWeakening`, effective after `WeakeningDelay`, 24 hours), which `CancelPending` drops. Failures count toward
+  the destroy from the moment it is turned on, and a lower number never leaves more tries than before.
+  `CreateSessionGuard()` makes a guard for passwords asked again inside an open profile, counted in memory only. Only
+  such a session guard refuses a password it already refused (`GuardKind.KnownWrong`); the app's guard keeps nothing
+  of one. `WaitRemaining`, `TriesLeft`, `Failures`, `Slowdown` (`Standard`, `Strict`, `Off`), `DestroyAfter`,
+  `DestroyPending`, `MarkDestroyPending`, `CompleteDestroy`, `ForgetRefused` and `VaultCreated` complete the state.
+  `Delay(slowdown, failures)` and `FreeTries(slowdown)` give the schedule, and one failure decays every `DecayStep`
+  (10 minutes).
 - `VaultEraser.Destroy(vaultPath, markPending, complete)` and `DestroyAsync` remove the vault, the versions a write
   replaces, the Restore copies and the sync cache, calling `markPending` before the first file and `complete` after the
   last.

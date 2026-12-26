@@ -145,6 +145,10 @@ public sealed class AttemptLimiter
     private readonly List<byte[]> _refusedDigests = [];
 
     private int _failures;
+
+    /// <summary>The part of <see cref="_failures"/> that auto-destroy compares with its number: the wrong passwords since it
+    /// was turned on, fewer when the number was lowered since (see <see cref="Configure"/>). It fades with the count.</summary>
+    private int _destroyFailures;
     private DateTimeOffset? _lastFailureUtc;
     private Slowdown _slowdown = Slowdown.Standard;
     private int _destroyAfter;
@@ -220,8 +224,8 @@ public sealed class AttemptLimiter
         }
     }
 
-    /// <summary>Gets 0 when auto-destroy is off, otherwise the number of wrong passwords in a row (5 to 100) after
-    /// which the vault is destroyed.</summary>
+    /// <summary>Gets 0 when auto-destroy is off, otherwise the number of wrong passwords (5 to 100), counted from the moment it
+    /// was set, after which the vault is destroyed.</summary>
     public int DestroyAfter
     {
         get
@@ -305,6 +309,10 @@ public sealed class AttemptLimiter
     /// Sets the wanted values. Raising protection (a stricter slowdown, auto-destroy on, a lower count) applies at
     /// once and cancels any waiting change. Lowering it (a milder slowdown, auto-destroy off, a higher count) waits
     /// <see cref="WeakeningDelay"/> as <see cref="Pending"/>. A value equal to the one in force asks for no change.
+    ///
+    /// Wrong passwords from before auto-destroy was turned on slow tries down as they did, but do not count toward it, or the
+    /// next typo could destroy the vault. A lower count leaves as many tries as it says, and never more than were left
+    /// before: whoever holds the duress password could otherwise buy new guesses by lowering it again and again.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="destroyAfter"/> is neither 0 nor 5 to 100, or the slowdown is unknown.</exception>
     /// <exception cref="InvalidOperationException">The instance is a session guard, which has no settings of its own.</exception>
@@ -331,7 +339,7 @@ public sealed class AttemptLimiter
             _ = RefreshIfUnreadableLocked(); // a file still unreadable makes the write below refuse
             DateTimeOffset now = _clock.GetUtcNow();
             ApplyDueLocked(now);
-            var before = (_slowdown, _destroyAfter, _pending);
+            var before = (_slowdown, _destroyAfter, _destroyFailures, _pending);
             bool isSlowdownRaised = slowdown > _slowdown;
             bool isSlowdownLowered = slowdown < _slowdown;
             bool isDestroyRaised = destroyAfter > 0 && (_destroyAfter == 0 || destroyAfter < _destroyAfter);
@@ -343,7 +351,7 @@ public sealed class AttemptLimiter
 
             if (isDestroyRaised)
             {
-                _destroyAfter = destroyAfter;
+                RaiseDestroyLocked(destroyAfter);
             }
 
             PendingWeakening? next = null;
@@ -369,10 +377,27 @@ public sealed class AttemptLimiter
             }
             catch
             {
-                (_slowdown, _destroyAfter, _pending) = before;
+                (_slowdown, _destroyAfter, _destroyFailures, _pending) = before;
                 throw;
             }
+
+            if (isDestroyRaised && _open.Count > 0)
+            {
+                // The count toward the destroy no longer holds these tries one by one. Taken back, each leaves it as it is.
+                _sequence++;
+                foreach (UnlockAttempt attempt in _open)
+                {
+                    attempt.CountsTowardDestroy = false;
+                }
+            }
         }
+    }
+
+    /// <summary>Turns auto-destroy on, or lowers its count, without a try more or less than <see cref="Configure"/> says.</summary>
+    private void RaiseDestroyLocked(int destroyAfter)
+    {
+        _destroyFailures = _destroyAfter == 0 ? 0 : Math.Max(0, _destroyFailures - (_destroyAfter - destroyAfter));
+        _destroyAfter = destroyAfter;
     }
 
     /// <summary>Cancels the waiting change, leaving protection as it is.</summary>
@@ -412,6 +437,11 @@ public sealed class AttemptLimiter
     {
         lock (_sync)
         {
+            if (destroyAfter > 0 && (_destroyAfter == 0 || destroyAfter < _destroyAfter))
+            {
+                RaiseDestroyLocked(destroyAfter);
+            }
+
             (_slowdown, _destroyAfter, _pending) = (slowdown, destroyAfter, null);
             Persist();
         }
@@ -436,7 +466,7 @@ public sealed class AttemptLimiter
         {
             DateTimeOffset now = _clock.GetUtcNow();
             ApplyDueLocked(now);
-            return _destroyAfter == 0 ? null : Math.Max(1, _destroyAfter - EffectiveFailuresLocked(now));
+            return _destroyAfter == 0 ? null : Math.Max(1, _destroyAfter - FadedLocked(_destroyFailures, now));
         }
     }
 
@@ -479,8 +509,8 @@ public sealed class AttemptLimiter
                 return new GuardResult(GuardKind.KnownWrong, TimeSpan.Zero, null);
             }
 
-            (int previousFailures, DateTimeOffset? previous) = (_failures, _lastFailureUtc);
-            _failures = EffectiveFailuresLocked(now) + 1; // the decay so far is written together with the new count
+            (int previousFailures, int previousDestroyFailures, DateTimeOffset? previous) = (_failures, _destroyFailures, _lastFailureUtc);
+            (_failures, _destroyFailures) = (EffectiveFailuresLocked(now) + 1, FadedLocked(_destroyFailures, now) + 1); // the decay so far is written together with the new count
             _lastFailureUtc = now;
             _sequence++;
             try
@@ -489,13 +519,13 @@ public sealed class AttemptLimiter
             }
             catch
             {
-                (_failures, _lastFailureUtc) = (previousFailures, previous);
+                (_failures, _destroyFailures, _lastFailureUtc) = (previousFailures, previousDestroyFailures, previous);
                 _sequence--;
                 ZeroDigest(digest);
                 throw;
             }
 
-            var attempt = new UnlockAttempt(this, digest, previousFailures, previous, _sequence, _generation);
+            var attempt = new UnlockAttempt(this, digest, previousFailures, previousDestroyFailures, previous, _sequence, _generation);
             _open.Add(attempt);
             return new GuardResult(GuardKind.Proceed, TimeSpan.Zero, attempt);
         }
@@ -596,7 +626,7 @@ public sealed class AttemptLimiter
         RejectSessionGuard();
         lock (_sync)
         {
-            _failures = 0;
+            _failures = _destroyFailures = 0;
             _lastFailureUtc = null;
             _destroyAfter = 0;
             _destroyPending = false;
@@ -630,7 +660,7 @@ public sealed class AttemptLimiter
         RejectSessionGuard();
         lock (_sync)
         {
-            _failures = 0;
+            _failures = _destroyFailures = 0;
             _lastFailureUtc = null;
             _generation++; // an attempt still open from before has nothing left to take back
             _open.Clear();
@@ -671,7 +701,7 @@ public sealed class AttemptLimiter
 
             ApplyDueLocked(_clock.GetUtcNow());
             PersistQuietly();
-            return _parent is null && _destroyAfter > 0 && _failures >= _destroyAfter ? FailOutcome.DestroyDue : FailOutcome.Wrong;
+            return _parent is null && _destroyAfter > 0 && _destroyFailures >= _destroyAfter ? FailOutcome.DestroyDue : FailOutcome.Wrong;
         }
     }
 
@@ -750,21 +780,25 @@ public sealed class AttemptLimiter
     /// The decay starts at the end of the wait rather than at the failure. Counting from the failure would let a
     /// guesser who sits out every wait lose as many failures as the longer waits last, settle below a destroy count
     /// of 10 or more, and so never trigger it.</summary>
-    private int EffectiveFailuresLocked(DateTimeOffset now)
+    private int EffectiveFailuresLocked(DateTimeOffset now) => FadedLocked(_failures, now);
+
+    /// <summary>Returns <paramref name="count"/>, a count written at the last failure, less what has been forgotten since (see
+    /// <see cref="EffectiveFailuresLocked"/>).</summary>
+    private int FadedLocked(int count, DateTimeOffset now)
     {
-        if (_failures == 0 || _lastFailureUtc is not { } last)
+        if (count == 0 || _lastFailureUtc is not { } last)
         {
-            return _failures;
+            return count;
         }
 
         DateTimeOffset decayStart = last + Delay(_parent?.Slowdown ?? _slowdown, _failures);
         if (now <= decayStart)
         {
-            return _failures;
+            return count;
         }
 
         long steps = (now - decayStart).Ticks / DecayStep.Ticks;
-        return steps >= _failures ? 0 : _failures - (int)steps;
+        return steps >= count ? 0 : count - (int)steps;
     }
 
     /// <summary>Applies a waiting change whose time has come and writes it quietly; memory holds it for this run.</summary>
@@ -821,12 +855,16 @@ public sealed class AttemptLimiter
 
         if (_sequence == attempt.Sequence)
         {
-            (_failures, _lastFailureUtc) = (attempt.PreviousFailures, attempt.PreviousFailureUtc);
+            (_failures, _destroyFailures, _lastFailureUtc) = (attempt.PreviousFailures, attempt.PreviousDestroyFailures, attempt.PreviousFailureUtc);
             _sequence--; // restores the earlier sequence, so an older attempt still open can be undone exactly as well
         }
         else if (_failures > 0)
         {
             _failures--;
+            if (attempt.CountsTowardDestroy && _destroyFailures > 0)
+            {
+                _destroyFailures--;
+            }
 
             // A younger attempt took its snapshot with this one counted. Restored as it is, it would count this one
             // again, so the count of this one leaves it too.
@@ -834,7 +872,7 @@ public sealed class AttemptLimiter
             {
                 if (younger.Generation == _generation && younger.Sequence > attempt.Sequence)
                 {
-                    younger.ForgetOneEarlier();
+                    younger.ForgetOneEarlier(attempt.CountsTowardDestroy);
                 }
             }
         }
@@ -910,7 +948,7 @@ public sealed class AttemptLimiter
         Slowdown? readSlowdown = json is null ? null : ReadSlowdown(json);
         _slowdown = readSlowdown is { } s && s > Slowdown.Standard ? s : Slowdown.Standard;
         int readFailures = json is not null && ReadInt(json, "failures") is { } f and >= 0 and <= 1_000_000 ? f : 0;
-        _failures = Math.Max(FreeTries(_slowdown), readFailures);
+        _failures = _destroyFailures = Math.Max(FreeTries(_slowdown), readFailures);
         _lastFailureUtc = _clock.GetUtcNow();
         _destroyAfter = json is not null && ReadInt(json, "destroyAfter") is { } n && IsValidDestroyAfter(n) ? n : 0;
         _destroyPending = json is not null && ReadBool(json, "destroyPending") == true;
@@ -931,6 +969,10 @@ public sealed class AttemptLimiter
         }
 
         _failures = failures;
+
+        // Not there while every one counts, and in a file of 1.1.1 and before, where every one counted. A value that cannot
+        // be is read the same way.
+        _destroyFailures = ReadInt(json, "destroyFailures") is { } counted && counted >= 0 && counted <= failures ? counted : failures;
         _lastFailureUtc = last;
         _pending = ReadPending(json); // an unreadable request cannot reduce protection
         // Across a restart only the saved UTC deadline is available. From this point a clock jump cannot
@@ -1050,6 +1092,11 @@ public sealed class AttemptLimiter
 
             w.WriteString("slowdown", SlowdownName(_slowdown));
             w.WriteNumber("destroyAfter", _destroyAfter);
+            if (_destroyAfter > 0 && _destroyFailures != _failures)
+            {
+                w.WriteNumber("destroyFailures", _destroyFailures);
+            }
+
             w.WriteBoolean("destroyPending", _destroyPending);
             if (_pending is { } p)
             {
@@ -1167,11 +1214,12 @@ public sealed class UnlockAttempt
     private readonly byte[]? _digest;
     private int _reported;
 
-    internal UnlockAttempt(AttemptLimiter guard, byte[]? digest, int previousFailures, DateTimeOffset? previousFailureUtc, long sequence, long generation)
+    internal UnlockAttempt(AttemptLimiter guard, byte[]? digest, int previousFailures, int previousDestroyFailures, DateTimeOffset? previousFailureUtc, long sequence, long generation)
     {
         _guard = guard;
         _digest = digest;
         PreviousFailures = previousFailures;
+        PreviousDestroyFailures = previousDestroyFailures;
         PreviousFailureUtc = previousFailureUtc;
         Sequence = sequence;
         Generation = generation;
@@ -1181,15 +1229,27 @@ public sealed class UnlockAttempt
     /// lock).</summary>
     internal int PreviousFailures { get; private set; }
 
+    /// <summary>Gets the part of <see cref="PreviousFailures"/> that counted toward auto-destroy.</summary>
+    internal int PreviousDestroyFailures { get; private set; }
+
+    /// <summary>Gets or sets whether this attempt is one of those counted toward auto-destroy; not when auto-destroy was
+    /// turned on, or its count lowered, while it was open.</summary>
+    internal bool CountsTowardDestroy { get; set; } = true;
+
     internal DateTimeOffset? PreviousFailureUtc { get; }
 
     /// <summary>Drops from the snapshot one attempt begun earlier and taken back since (called under the guard's
     /// lock).</summary>
-    internal void ForgetOneEarlier()
+    internal void ForgetOneEarlier(bool countedTowardDestroy)
     {
         if (PreviousFailures > 0)
         {
             PreviousFailures--;
+        }
+
+        if (countedTowardDestroy && PreviousDestroyFailures > 0)
+        {
+            PreviousDestroyFailures--;
         }
     }
 

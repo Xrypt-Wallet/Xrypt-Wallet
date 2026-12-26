@@ -236,7 +236,7 @@ public sealed class MultiWalletVaultTests : IDisposable
             Assert.NotNull(VaultStore.Load(_path).Unlock(main));
             Assert.NotNull(VaultStore.Load(_path).Unlock(duress));
             Assert.Equal(original, File.ReadAllBytes(_path));
-            Assert.False(File.Exists(VaultStore.RecoveryPath(_path)));
+            Assert.Equal(original, File.ReadAllBytes(VaultStore.RecoveryPath(_path))); // as the vault, not as it would have been written
         }
         finally
         {

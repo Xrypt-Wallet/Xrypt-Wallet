@@ -83,7 +83,7 @@ address.
 | Threat | Response |
 |---|---|
 | A stolen computer or a copied vault | Seeds and keys are sealed with AES-256-GCM under a key derived by Argon2id (256 MiB, 4 iterations), so every password guess is slow and costly. Settings and logs hold no secret, and each wallet's working files are shredded at lock. |
-| Being forced to unlock | The duress password opens a decoy profile with its own wallets and contacts, in a slot of the same size and shape as the real one, after the same unlock work. Someone holding the vault file and that password finds nothing that marks a second profile, and the log records nothing that tells the two apart. The limits, such as copies of the vault taken at different times, are in [SECURITY.md](SECURITY.md#limits). |
+| Being forced to unlock | The duress password opens a decoy profile with its own wallets and contacts, in a slot of the same size and shape as the real one, after the same unlock work. Someone holding the vault file and that password finds nothing that marks a second profile, and the log records nothing that tells the two apart. The limits, such as copies of the vault taken at different times or a decoy that was not opened since an update, are in [SECURITY.md](SECURITY.md#limits). |
 | The real profile must not be found | Optional wipe-on-duress. Unlocking with the duress password, or changing it, overwrites the real profile with random data on that device and shreds the vault copies that Settings, Restore from backup kept. |
 | Guessing at the lock screen | Wrong passwords slow down (Standard, Strict or Off), and an optional auto-destroy removes the vault after 5 to 100 of them. Weakening either takes 24 hours, and the lock screen never says how many tries are left. |
 | A photographed or stolen seed | A new wallet can get a seed passphrase (Monero's seed offset). Its 25 words then open it only together with the passphrase, and alone they open an empty wallet. |
@@ -333,6 +333,11 @@ Export a seed backup of every wallet before opening a vault of 1.0.8 or earlier 
 successful unlock on writable storage upgrades the file to format 2, which adds a checksum. Xrypt 1.0.8 and earlier
 cannot read a format 2 file, so there is no way back to an older version except from the seeds. A vault on read-only
 media does not open, because the wrong-password count cannot be written beside it. Copy it to a disk that can be written.
+
+After every update, open the vault once with each of its passwords. An unlock brings only the part of the vault that its
+password opens to the form of the new version. A decoy left in the old form can show someone who has the duress password
+that another password has been used since (see [SECURITY.md](SECURITY.md#limits)). Leave this out for a duress password
+that erases the real wallet: opening it erases that wallet.
 
 The checksum tells a damaged file from a wrong password. A damaged file is reported as damaged, never counts as a
 wrong password toward the slowdown or auto-destroy, and is never opened by force.

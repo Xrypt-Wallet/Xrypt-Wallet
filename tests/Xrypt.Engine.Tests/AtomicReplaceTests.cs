@@ -31,7 +31,7 @@ public class AtomicReplaceTests : IDisposable
 
     private static PinnedSecret Pw(string s) => PinnedSecret.FromPassword(s.ToCharArray());
 
-    private static void HardLink(string existing, string newName)
+    internal static void HardLink(string existing, string newName)
     {
         bool linked = OperatingSystem.IsWindows() ? CreateHardLinkW(newName, existing, IntPtr.Zero) : link(existing, newName) == 0;
         Assert.True(linked, "could not create a hard link");
@@ -95,6 +95,66 @@ public class AtomicReplaceTests : IDisposable
         Assert.False(File.Exists(previous));
         Assert.NotEqual(earlier, File.ReadAllBytes(witness));
         Assert.Equal(new byte[] { 4, 5, 6 }, File.ReadAllBytes(path));
+    }
+
+    /// <summary>Windows does not swap a file that is marked read-only, as one copied back from a disc or by a backup tool is, so
+    /// the mark goes before the swap.</summary>
+    [Fact]
+    public void AReadOnlyFileIsReplaced()
+    {
+        string path = Path.Combine(_dir, "file.bin"), tmp = path + ".tmp";
+        File.WriteAllBytes(path, [4, 5, 6]);
+        File.WriteAllBytes(tmp, [1, 2, 3]);
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+        bool? isReadOnlyAtTheSwap = null;
+        AtomicReplace.FaultAfterBackupForTesting.Value = (_, live, _) => isReadOnlyAtTheSwap = (File.GetAttributes(live) & FileAttributes.ReadOnly) != 0;
+        try
+        {
+            AtomicReplace.Replace(tmp, path);
+        }
+        finally
+        {
+            AtomicReplace.FaultAfterBackupForTesting.Value = null;
+        }
+
+        Assert.False(isReadOnlyAtTheSwap);
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
+        Assert.False(File.Exists(AtomicReplace.PreviousPath(path)));
+    }
+
+    [Fact]
+    public void ReadOnlyFilesKeepNeitherThePasswordOutNorAWipeAway()
+    {
+        string attempts = Path.Combine(_dir, "attempts.json");
+        using var main = Pw("main-password-123");
+        using var duress = Pw("duress-password-456");
+        VaultStore.Create(VaultPath, main, Wallet("real seed words"), duress, Wallet("decoy seed words", wipe: true), FastArgon);
+        Assert.Equal(CheckVerdict.Right, Unlock(main));
+        foreach (PinnedSecret password in new[] { main, duress })
+        {
+            foreach (string file in new[] { VaultPath, attempts, VaultStore.RecoveryPath(VaultPath) })
+            {
+                File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+            }
+
+            byte[] before = File.ReadAllBytes(VaultPath);
+            Assert.Equal(CheckVerdict.Right, Unlock(password)); // the count was written, or it would have thrown
+            Assert.NotEqual(before, File.ReadAllBytes(VaultPath));
+        }
+
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath); // as after a restart: the wipe is on disk
+        Assert.False(VaultStore.Load(VaultPath).CheckPassword(main));
+
+        CheckVerdict Unlock(PinnedSecret password)
+        {
+            VaultStore store = VaultStore.Load(VaultPath);
+            return new AttemptLimiter(attempts).Check(password, p =>
+            {
+                using OpenVault? session = store.OpenSession(p);
+                session?.Save();
+                return session is not null;
+            }).Verdict;
+        }
     }
 
     /// <summary>

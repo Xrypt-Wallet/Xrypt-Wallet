@@ -196,6 +196,41 @@ public class ScanCacheTests : IDisposable
         Assert.Equal(Files(3).Cache, back!.Cache);
     }
 
+    /// <summary>A scanner or a backup holds the file while the vault locks. Written as if there were none, it would lose what both
+    /// passwords kept, and the part of the other one would no longer open with it, as after a write by a third password.</summary>
+    [Fact]
+    public void AFileHeldByAnotherProgramStaysAsItWas()
+    {
+        CreateVault();
+        using (OpenVault real = Open(Main))
+        {
+            StoreAndDispose(real, (real.Profile.ActiveWallet!, Files(3)));
+        }
+
+        using (OpenVault decoy = Open(Duress))
+        {
+            StoreAndDispose(decoy, (decoy.Profile.ActiveWallet!, Files(4)));
+        }
+
+        byte[] before = File.ReadAllBytes(CachePath);
+        using (OpenVault real = Open(Main))
+        {
+            using (new FileStream(CachePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Exception? refused = Record.Exception(() => StoreAndDispose(real, (real.Profile.ActiveWallet!, Files(5))));
+                Assert.True(refused is IOException or UnauthorizedAccessException, refused?.ToString() ?? "the file was replaced");
+            }
+
+            Assert.False(File.Exists(CachePath + ".tmp"));
+            Assert.True(before.AsSpan().SequenceEqual(File.ReadAllBytes(CachePath)));
+            StoreAndDispose(real, (real.Profile.ActiveWallet!, Files(6))); // free again
+        }
+
+        using OpenVault after = Open(Duress);
+        using WalletFiles? kept = after.ReadSync(after.Profile.ActiveWallet!);
+        Assert.Equal(Files(4).Cache, kept!.Cache);
+    }
+
     [Fact]
     public void FilesForOtherSecretsUnderSameIdAreIgnored()
     {

@@ -77,7 +77,7 @@ Format 1 has the same layout without the checksum (524,396 bytes).
 - **Associated data.** Each new slot's GCM tag covers the prefix `BD 7B`, version 2, the one-byte slot index,
   the 16-byte salt and the three little-endian Argon2 parameters in header order. The old four-byte associated
   data (prefix, version 1, index) is accepted for legacy slots. Each slot upgrades when its own password opens it
-  and a rewrite succeeds. No public flag indicates which slots have upgraded.
+  and a rewrite succeeds. Without a password nothing shows which slots have upgraded; with one, see [Limits](#limits).
 - **Checksum.** The first 16 bytes of SHA-256 over the header and both slots detect accidental damage before
   password verification. A failed checksum does not advance the slowdown or auto-destroy counters.
 - **Refused files.** A file with any other magic, format number, slot count or size, a header check value that
@@ -94,25 +94,26 @@ After a save, Xrypt writes the same bytes again as `wallets.dat.replaced-recover
 these two do not show which slot was used last. (In 1.0.9 the copy was one save older and did show it.) A dated copy that a
 restore kept is an earlier vault, and one image of a folder that holds one does show which slots changed since (see
 [Limits](#limits)).
-Auto-destroy removes this copy with the other replaced copies. A duress wipe shreds it as well and then writes a new one
-from the wiped vault, so the folder shows the same files as after a normal unlock and no copy keeps the wiped profile. A
-copy that cannot be refreshed because another program holds it open or the disk is full does not stop a save: an older
-copy stays until the next save, and until then a person with both files can see which slots changed. A password change
-removes the older copy first, so none is left with the old password.
-Independent backups remain outside Xrypt's control.
-If the current vault is damaged, the unlock screen can offer the copy. Restoring requires a valid password
-for that copy, uses the usual attempt limiter and can lose recent changes when the copy is an older one. The damaged file
-is retained under a dated name, until you delete it, unless a wipe applies. If `wallets.dat` is gone and the copy is there, the lock screen says
-so, and the password restores the copy. Settings then open only with a password of the copy too. Setting up a new vault or
-restoring a backup instead first gives the copy a dated name, also when it is damaged. A restore puts the copy in place and
-then goes on as an unlock does, so one with a duress password that wipes shreds the copies first, and a restore that is
-stopped halfway completes at the next use of that password. Both passwords leave a new recovery copy equal to the vault. When
-such a restore cannot be written, the copy that held the wiped profile is replaced by one with random bytes in that slot and
-the earlier modification time, so a later attempt cannot restore that profile. The same bytes go into the damaged file
-itself (same size and modification time, and still damaged), because the pending wipe is kept in memory only and would not
-survive a restart. Xrypt refuses to force-open a damaged file, and
-it offers the recovery copy only for a file that starts with the vault's magic bytes or is no vault at all: a file of
-a newer vault format is never replaced.
+Auto-destroy removes this copy with the other replaced copies. An unlock shreds and replaces the copy first and the vault
+after it, in the same steps for every password, so after a duress wipe the folder shows the same files as after a normal
+unlock, with times that came about in the same way, and no copy keeps the wiped profile. A whole vault is on the disk at
+every step. A copy that cannot be refreshed because another program holds it open or the disk is full does not stop a
+save: an older copy stays until the next save, and until then a person with both files can see which slots changed. A
+password change removes the older copy first, so none is left with the old password. Independent backups remain
+outside Xrypt's control. If the current vault is damaged, the unlock screen can offer the copy. Restoring requires a
+valid password for that copy, uses the usual attempt limiter and can lose recent changes when the copy is an older
+one. The damaged file is retained under a dated name, until you delete it, unless a wipe applies. If `wallets.dat` is
+gone and the copy is there, the lock screen says so, and the password restores the copy. Settings then open only with
+a password of the copy too. Setting up a new vault or restoring a backup instead first gives the copy a dated name,
+also when it is damaged. A restore puts the copy in place and then goes on as an unlock does, so one with a duress
+password that wipes shreds the copies first, and a restore that is stopped halfway completes at the next use of that
+password. Both passwords leave a new recovery copy equal to the vault. When a restore cannot be written, the slot that
+the password did not open is written again in place, in the copy and in the damaged file, and both keep their size and
+modification time (the damaged file stays damaged). A password that wipes puts random bytes there, so a later attempt
+cannot restore that profile, not even after a restart, which forgets the pending wipe. Any other password writes the
+bytes that were there, so the time of the change does not tell the two apart. Xrypt refuses to force-open a damaged
+file, and it offers the recovery copy only for a file that starts with the vault's magic bytes or is no vault at all:
+a file of a newer vault format is never replaced.
 
 An open wallet refuses to
 save into a vault whose header or parameters changed under it, so such a change is never made permanent. A vault
@@ -172,7 +173,7 @@ has to be indistinguishable from the inside as well.
 
 - Every slot decrypts to the same JSON shape (payload version 1: a list of wallets and contacts, with no
   real or decoy kind anywhere). Someone who decrypts the decoy with the duress password sees exactly what a
-  vault with a single password looks like.
+  vault with a single password looks like, once the decoy was opened after the last update (see [Limits](#limits)).
 - Every operation is symmetric. Unlocking, adding, renaming or removing wallets, contacts, labels and
   notes, changing a wallet's node, and changing the password work the same way for either profile, with
   the same wording. An open profile re-seals only its own slot, with the key derived at unlock (no Argon2
@@ -181,8 +182,8 @@ has to be indistinguishable from the inside as well.
   derivation work as a normal one.
 - Wipe-on-duress fires whenever the duress password opens the vault (an unlock, or a change of its
   password), then clears its own flag by re-sealing with the key already derived, which needs no extra key
-  derivation. It is not free, though (see Limits): the wipe adds the shred of the earlier copies, milliseconds
-  against the seconds of Argon2, which a careful timing can measure. The vault then holds a
+  derivation. Its steps are those of a normal unlock, except where a restore kept dated copies (see Limits): their
+  shred adds milliseconds against the seconds of Argon2, which a careful timing can measure. The vault then holds a
   single profile. A check that only asks whether a password belongs to the
   vault (in front of Settings, or to turn Enhanced Security off) opens nothing and writes nothing, in the
   same way for both passwords, so a duress password typed there does not wipe.
@@ -201,6 +202,11 @@ version it was made of), and earlier versions of the vault that copy-on-write fi
 snapshots keep (see [Secure deletion on SSDs](#secure-deletion-on-ssds)) or that software which did not
 overwrite them left in free space. Only full-disk encryption covers those.
 
+The vault file itself cannot be a link to a file elsewhere. The first write would put a file in the place of the link,
+and the one it points to would keep both profiles, out of reach of a wipe. Xrypt does not open such a vault, with the
+same message whatever the password, and nothing is written. To keep the vault on another drive, link the whole data
+folder.
+
 The copies Restore keeps are named `wallets.dat.replaced-<date and time>`, each under a name no file had
 before, so a second restore in the same second, or one after a restore that was cut short, never replaces a
 copy already kept. The wipe overwrites every one of them except a name that is the live vault itself, which
@@ -208,11 +214,13 @@ a cut-short restore can leave behind. That name is only removed.
 
 The program never deletes such a copy by itself without a wipe or auto-destroy, since it can be the last one of an
 earlier vault. Settings, Vault & backup, opened with a password of the vault, has **Delete kept copies** while there are
-any. After a question it overwrites and deletes them as a wipe does, and leaves the vault and its recovery copy alone.
+any. After a question it overwrites and deletes them, and leaves the vault and its recovery copy alone. A copy that is
+also a hard link of yours in another place only loses its name in the data folder, and yours keeps its bytes.
 It deletes nothing while the vault itself cannot be read.
 
 The kept copies are shredded before the wiped vault is written. If the program is stopped in between, the wipe is still
-due, and the next use of the duress password completes it.
+due, and the next use of the duress password completes it. If it is stopped just after, before the version it replaced is
+overwritten, that version stays as `wallets.dat.prev` until the next start, which overwrites it.
 
 A wipe that cannot be written at once (another program holds the vault, or the disk is full) still holds in the
 running program: every later password test, also after a lock, treats the destroyed profile's password as wrong,
@@ -240,6 +248,14 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   last. Every successful unlock also re-seals the opened slot (fresh nonce, no extra key derivation) and
   rewrites the vault, so a duress unlock, which must write to wipe, and a normal unlock leave the same trace
   on disk.
+- **After an update, a slot stays in the form of the version that last opened it.** An unlock seals only the slot it
+  opens, and nothing can seal the other one without its password. When an update changes what a slot looks like inside,
+  someone with a single copy of the vault and the duress password can see that the decoy is still in the old form, and
+  that the file was written since, so that another password is in use. Version 1.0.9 made such a change (format 2, see
+  [File layout](#file-layout)), and 1.0.10 to 1.1.1 added a field to every slot. From 1.1.2 on, a slot keeps the
+  fields it has when it is sealed again, and a new one is added only once it holds something. What you can do: after
+  every update, open the vault once with each of its passwords. A duress password that wipes cannot be opened for that
+  without the wipe, but its flag tells as much until it fires (see below).
 - **A dated copy beside the vault** is such an earlier copy, in the same folder. Restoring a backup in Settings and
   restoring the recovery copy on the lock screen keep the vault or the damaged file they replace as
   `wallets.dat.replaced-<date and time>`. Whoever finds it beside the vault can see which slots changed since the
@@ -247,18 +263,17 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   most of the file readable. The restore says so, on the lock screen in the same words for every password. Delete the
   copies in Settings, Vault & backup once the restored vault opens.
 - **What that rewrite leaves.** The write is silent and best-effort. When it fails (a locked file, a disk that fills
-  up at that moment) the unlock still succeeds and writes nothing, which differs from an unlock
-  of the other profile on the same computer. On read-only media or a full disk the wrong-password count cannot be
-  written either, so no password is tried and the vault does not open there. Copy it to a disk that can be written. The file's modification time, a short-lived `wallets.dat.tmp`,
-  `wallets.dat.prev` (the version replaced, overwritten before it is deleted when that is its only name, and
-  only removed when the vault is hard-linked elsewhere), backup and
-  sync-client activity, and file-system
-  journals can show that an unlock happened. A duress unlock that wipes also shreds the
-  `wallets.dat.replaced-*` copies before it writes the vault, and then leaves a new recovery copy equal to the vault, as a
-  normal unlock does. Dated copies that a restore kept stay gone, and a file-system journal could show the shred. That extra
-  work makes such an unlock measurably slower, by milliseconds against the seconds the key derivation takes, so someone who
-  times unlocks closely could tell it apart. A copy of the vault taken before and after an unlock still shows which slot
-  changed, which is the opened one.
+  up at that moment) the unlock still succeeds and the vault stays as it was, which differs from an unlock
+  of the other profile on the same computer whose write succeeded. On read-only media or a full disk the
+  wrong-password count cannot be written either, so no password is tried and the vault does not open there. Copy it to
+  a disk that can be written. The file's modification time, a short-lived `wallets.dat.tmp`, `wallets.dat.prev` (the
+  version replaced, overwritten before it is deleted when that is its only name, and only removed when the vault is
+  hard-linked elsewhere), backup and sync-client activity, and file-system journals can show that an unlock happened.
+  A duress unlock that wipes takes the steps of a normal one in the same order. Only dated copies that a restore kept
+  make a difference: a wipe shreds the `wallets.dat.replaced-<date and time>` files as well, before it writes the
+  vault. They stay gone, a file-system journal could show the shred, and it makes such an unlock slower, by
+  milliseconds against the seconds the key derivation takes, so someone who times unlocks closely could tell it apart.
+  A copy of the vault taken before and after an unlock still shows which slot changed, which is the opened one.
 - **A folder that cannot be flushed.** On Linux and macOS a few file systems refuse to flush a folder. A save there keeps
   the version it replaced as `wallets.dat.prev`, since overwriting it before the save is on disk could cost both versions.
   That file stays for as long as the flush fails, not only until the next save. Beside the vault it shows which slots
@@ -307,10 +322,11 @@ screen, the current password asked for a password change counts with the lock sc
   `attempts.json` that exists cannot be read (another program holds it, a read error, changed access rights):
   the file is left as it is and read again at the next try. A file that reads but is damaged counts as if the
   free tries were used up, and keeps a stricter slowdown and an auto-destroy count it can still read. A locked or damaged
-  vault detected before key derivation does not cost an attempt. A verification failure after derivation begins
-  counts unless the slot already verified. The same wrong password typed again on the lock
-  screen counts again: the program keeps nothing of a refused password there, because a digest of it in
-  memory would let whoever captures that memory test guesses far faster than Argon2id allows.
+  vault detected before key derivation does not cost an attempt. An error once the key derivation has begun (too little
+  memory, for example) counts, with the right password too, because the program does not know yet whether it is right.
+  After both slots were tried and one of them opened, a later error does not count. The same wrong password typed
+  again on the lock screen counts again: the program keeps nothing of a refused password there, because a digest of it
+  in memory would let whoever captures that memory test guesses far faster than Argon2id allows.
 - **Slowdown.** Standard gives 3 free tries, then 5 s doubling up to 640 s, then 15 minutes each. Strict
   gives 2 free tries, then 30 s doubling up to an hour. Off means no wait. A correct password, decoy or
   real, does not clear the count. One wrong password is forgotten every 10 minutes after the wait it
@@ -343,7 +359,10 @@ screen, the current password asked for a password change counts with the lock sc
   the vault. Turning it on, or lowering the count, takes a password of the vault and a confirmation: either
   password, the duress one included, since the program treats both profiles alike. Someone you gave the duress
   password can therefore set a count of 5 and then type 5 wrong passwords, which destroys the whole vault, both
-  profiles, even with wipe-on-duress off. It fires only on a wrong password that
+  profiles, even with wipe-on-duress off. The count toward the destroy begins when auto-destroy is turned on. Wrong
+  passwords from before go on slowing down the next tries and do not count toward it. Lowering the number leaves as many
+  tries as it says, or fewer when fewer were left, so it never gives new guesses. In an `attempts.json` last written by
+  1.1.1 or earlier all of them count, as they did there. It fires only on a wrong password that
   reaches the count, never on its own at start from a stored count. It overwrites and then deletes
   `wallets.dat`, the versions a write replaces, every Restore copy (`wallets.dat.replaced-*`), and `wallets.cache`
   with its temporary and previous files. A file under another name (a hard link you made) is only unlinked
@@ -353,8 +372,9 @@ screen, the current password asked for a password change counts with the lock sc
   profiles go. It is silent. The last guess looks like any other wrong password, and the program then shows
   Set up your vault, with auto-destroy off again for the new vault. A destroy cut short by a crash, or by a
   file another program holds open, is finished at the next start, and until then the lock screen stays
-  grayed out and Settings cannot be opened. Funds can be recovered only from the seeds or an exported
-  backup.
+  grayed out and Settings cannot be opened. That takes a mark in `attempts.json`, written before the first file goes.
+  A mark that cannot be written does not stop the destroy, but one that is then cut short is not finished by itself.
+  Funds can be recovered only from the seeds or an exported backup.
 - **It is a hazard.** Anyone who can type at the lock screen (a child, a coworker, a script driving the
   window) can set it off. Keep the seeds on paper.
 
@@ -1597,8 +1617,8 @@ under the wallet's own random password) and its wallet file (the scan, the coins
   so only that password reads it. A part nobody wrote is random bytes, which a sealed part cannot be told from.
   Every lock with the setting on (also one that opened no wallet, which carries on what was kept before)
   rewrites the whole file through a temporary copy, with its own part sealed afresh and the other copied byte
-  for byte. To someone with no password, the file shows neither whether there is a second password nor how many
-  wallets each holds.
+  for byte. While another program holds the file, it stays as it was, and what this lock had to add is not kept. To
+  someone with no password, the file shows neither whether there is a second password nor how many wallets each holds.
 - **What it shows.** Whoever opens a wallet with its password, the duress one included, can see how far that
   wallet had synced when its password was last used, and so roughly when that was. A decoy kept months behind
   shows it. Whoever holds a password can also tell whether its own part opens. A `wallets.cache` whose part does not

@@ -128,6 +128,34 @@ public class C2PendingWipeTests : IDisposable
         Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
     }
 
+    /// <summary>Another copy of the program saved the opener's slot while the wipe waited. The wipe then takes the other slot
+    /// alone, since the opener's slot as the unlock sealed it is older by now.</summary>
+    [Fact]
+    public void AWipeWrittenLateKeepsAProfileSavedSince()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        Directory.CreateDirectory(Blocker);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+        Directory.Delete(Blocker);
+
+        VaultImage image = VaultImage.Deserialize(File.ReadAllBytes(VaultPath));
+        using PinnedSecret duress = PendingDuressWork.Pw(PendingDuressWork.Duress);
+        using (OpenedSlot opened = image.TryOpen(duress)!)
+        {
+            WalletProfile profile = SlotContent.Deserialize(opened.Plaintext.Span, out _);
+            profile.WipeOtherSlotOnUnlock = false;
+            profile.Contacts.Add(new Contact { Name = "saved since", Address = "address" });
+            image.ResealSlot(opened, SlotContent.Serialize(profile));
+        }
+
+        File.WriteAllBytes(VaultPath, image.Serialize());
+        VaultStore.FinishPendingDuressWork(VaultPath);
+
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
+        Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        Assert.Equal("saved since", Assert.Single(VaultStore.Load(VaultPath).Unlock(duress)!.Profile.Contacts).Name);
+    }
+
     [Fact]
     public void AnotherVaultRestoredUnderTheNameIsLeftAlone()
     {

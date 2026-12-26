@@ -11,6 +11,11 @@ namespace Xrypt.Engine.Vault;
 /// the wallet open last):
 /// <code>{"v":1,"wipeOther":false,"active":"...","wallets":[{"id":...,"name":...,"type":0,"network":...,"mnemonic":...,...}],"contacts":[...]}</code>
 /// It has no real or decoy marker, so every slot has the same shape.
+///
+/// A slot is sealed again only when its own password opens it, so after an update the other one keeps the form of the version
+/// that sealed it last. A name that this version put into every slot would then show, to whoever holds one password, that
+/// another one has been used since. A field added later is therefore left out until it says something, and one that a slot
+/// has stays in it, so that the names say nothing about the version that sealed it.
 /// </summary>
 internal static class SlotContent
 {
@@ -107,7 +112,7 @@ internal static class SlotContent
                 ViewKey = w.ViewKey,
                 SpendKey = w.SpendKey,
                 RestoreHeight = w.RestoreHeight,
-                FirstRestoreHeight = w.LowestRestoreHeight,
+                FirstRestoreHeight = w.FirstRestoreHeight,
                 DaemonAddress = w.DaemonAddress,
                 BackupNodes = w.BackupNodes,
                 Pins = OwnPins(w),
@@ -322,8 +327,8 @@ internal static class SlotContent
         [JsonPropertyName("spendKey")] public string? SpendKey { get; set; }
         [JsonPropertyName("restoreHeight")] public ulong RestoreHeight { get; set; }
 
-        // Written in every slot, equal to restoreHeight for a wallet that was never raised, so the field says nothing by
-        // being there. Null only when read from a slot without it, which then counts its restore height as the first.
+        // Left out for a wallet whose height was never moved, as in a slot of 1.0.9 and before, which then counts its
+        // restore height as the first. 1.0.10 to 1.1.1 wrote it for every wallet, equal to restoreHeight; there it stays.
         [JsonPropertyName("firstRestoreHeight")] public ulong? FirstRestoreHeight { get; set; }
         [JsonPropertyName("daemonAddress")] public string? DaemonAddress { get; set; }
 

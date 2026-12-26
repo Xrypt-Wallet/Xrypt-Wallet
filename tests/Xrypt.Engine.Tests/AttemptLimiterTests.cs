@@ -464,6 +464,138 @@ public class AttemptLimiterTests : IDisposable
         Assert.Equal(6, thirdRun.Failures); // a right password undoes only its own try
     }
 
+    /// <summary>The wrong passwords from before stay counted for the waits, and none of them counts toward a destroy that was
+    /// turned on after them. The next typo would otherwise destroy the vault.</summary>
+    [Fact]
+    public void DestroyCountsFromTheMomentItIsTurnedOn()
+    {
+        var guard = CreateLimiter();
+        for (int i = 1; i <= 4; i++)
+        {
+            Assert.True(WrongAfterTheWait(guard) == CheckVerdict.Wrong);
+        }
+
+        guard.Configure(Slowdown.Standard, 5);
+        Assert.Equal((4, 5), (guard.Failures, guard.TriesLeft()));
+        for (int i = 1; i <= 4; i++)
+        {
+            Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+            Assert.Equal((4 + i, 5 - i), (guard.Failures, guard.TriesLeft()));
+            Assert.Equal(AttemptLimiter.Delay(Slowdown.Standard, 4 + i), guard.WaitRemaining()); // the wait uses the whole count
+            guard = CreateLimiter(); // a restart keeps both counts
+            Assert.Equal((4 + i, 5 - i), (guard.Failures, guard.TriesLeft()));
+        }
+
+        Assert.Equal(CheckVerdict.DestroyDue, WrongAfterTheWait(guard));
+    }
+
+    /// <summary>A lower number leaves as many tries as it says, and never more than were left before it, or the holder of the
+    /// duress password could buy guesses at the other one by lowering the number again and again.</summary>
+    [Theory]
+    [InlineData(20, 4, 5, 5)]
+    [InlineData(20, 15, 5, 5)]
+    [InlineData(20, 17, 5, 3)]
+    [InlineData(20, 19, 19, 1)]
+    [InlineData(100, 99, 5, 1)]
+    public void ALowerNumberGivesNoFreeTries(int number, int wrong, int lower, int left)
+    {
+        var guard = CreateLimiter();
+        guard.ConfigureNowForTesting(Slowdown.Off, number);
+        for (int i = 0; i < wrong; i++)
+        {
+            Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        }
+
+        guard.Configure(Slowdown.Off, lower);
+        Assert.Equal((wrong, left), (guard.Failures, guard.TriesLeft()));
+        for (int next = lower - 1; next >= 5; next--)
+        {
+            guard.Configure(Slowdown.Off, next);
+            left = Math.Min(left, next);
+            Assert.Equal(left, guard.TriesLeft());
+        }
+
+        for (int i = 1; i < left; i++)
+        {
+            Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        }
+
+        Assert.Equal(CheckVerdict.DestroyDue, WrongAfterTheWait(guard));
+    }
+
+    [Fact]
+    public void TheCountTowardADestroyFadesAsTheWholeCountDoes()
+    {
+        var guard = CreateLimiter();
+        guard.ConfigureNowForTesting(Slowdown.Off, 0);
+        for (int i = 0; i < 6; i++)
+        {
+            Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        }
+
+        guard.Configure(Slowdown.Off, 5);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        }
+
+        _clock.Advance(AttemptLimiter.DecayStep * 2);
+        Assert.Equal((7, 4), (guard.Failures, guard.TriesLeft()));
+        Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        Assert.Equal((8, 3), (guard.Failures, guard.TriesLeft()));
+        _clock.Advance(AttemptLimiter.DecayStep * 4);
+        Assert.Equal((4, 5), (guard.Failures, guard.TriesLeft()));
+        _clock.Advance(AttemptLimiter.DecayStep * -4); // a clock set back brings back no more than was counted
+        Assert.Equal((8, 3), (guard.Failures, guard.TriesLeft()));
+    }
+
+    /// <summary>A right password takes back its own try and nothing else, also when the number was set while it was checked.</summary>
+    [Fact]
+    public void ATryOpenWhileDestroyIsTurnedOnTakesNothingBackFromIt()
+    {
+        var guard = CreateLimiter();
+        guard.ConfigureNowForTesting(Slowdown.Off, 0);
+        Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        using PinnedSecret right = Pw("right");
+        UnlockAttempt open = guard.Begin(right).Attempt!;
+        guard.Configure(Slowdown.Off, 5);
+        Assert.Equal(CheckVerdict.Wrong, WrongAfterTheWait(guard));
+        Assert.Equal((3, 4), (guard.Failures, guard.TriesLeft()));
+        open.Succeeded();
+        Assert.Equal((2, 4), (guard.Failures, guard.TriesLeft()));
+
+        open = guard.Begin(right).Attempt!;
+        Assert.Equal(3, guard.TriesLeft());
+        open.Succeeded();
+        Assert.Equal((2, 4), (guard.Failures, guard.TriesLeft()));
+    }
+
+    /// <summary>1.1.1 and before count every wrong password toward the destroy and skip a name they do not know. A file of theirs,
+    /// and one whose number cannot be, is read as they read it.</summary>
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData("\"destroyFailures\":1,", 4)]
+    [InlineData("\"destroyFailures\":5,", 1)]
+    [InlineData("\"destroyFailures\":-1,", 1)]
+    [InlineData("\"destroyFailures\":\"none\",", 1)]
+    public void AFileOfAnEarlierVersionCountsEveryWrongPassword(string counted, int left)
+    {
+        File.WriteAllText(StatePath, "{\"v\":1,\"failures\":4,\"lastFailureUtc\":null,\"slowdown\":\"off\",\"destroyAfter\":5," + counted + "\"destroyPending\":false,\"pending\":null}");
+        var guard = CreateLimiter();
+        Assert.Equal((4, left), (guard.Failures, guard.TriesLeft()));
+        Assert.Equal(left == 1 ? CheckVerdict.DestroyDue : CheckVerdict.Wrong, WrongAfterTheWait(guard));
+    }
+
+    private int _typed;
+
+    /// <summary>Waits as long as the limiter asks and types one more wrong password.</summary>
+    private CheckVerdict WrongAfterTheWait(AttemptLimiter guard)
+    {
+        _clock.Advance(guard.WaitRemaining());
+        using PinnedSecret pw = Pw("typed-wrong-" + _typed++);
+        return guard.Check(pw, _ => false).Verdict;
+    }
+
     [Fact]
     public void DestroyMarkAndCompletionAreWritten()
     {

@@ -43,7 +43,7 @@ internal static class AtomicReplace
     internal static readonly AsyncLocal<bool> FailFolderSyncForTesting = new();
 
     /// <summary>Test hook: true for a kept copy that another program holds open, which <see cref="ShredReplacedCopy"/>
-    /// then leaves as it is.</summary>
+    /// (and a restore that failed) then leaves as it is.</summary>
     internal static readonly AsyncLocal<Func<string, bool>?> CopyHeldForTesting = new();
 
     /// <summary>
@@ -67,6 +67,7 @@ internal static class AtomicReplace
         {
             if (File.Exists(path))
             {
+                ClearReadOnly(path);
                 DiscardPrevious(path, requireDurable); // frees the name if an interrupted write left something there
                 hasPrevious = OperatingSystem.IsWindows() ? ReplaceKeepingPrevious(written, path, previous) : LinkThenRename(written, path, previous);
             }
@@ -102,6 +103,26 @@ internal static class AtomicReplace
         else
         {
             DiscardPrevious(path, requireDurable); // clears a leftover from a time the name was free (ReplaceFile error 1177)
+        }
+    }
+
+    /// <summary>Takes the read-only attribute off a file that is about to be replaced or written in place. A backup tool or
+    /// a disc brings it along, and Windows then refuses the swap: the wrong-password count could not be saved, so no
+    /// password would be tried, and a duress wipe would never reach the disk. A link is left alone, and a failure shows in
+    /// the write that follows.</summary>
+    internal static void ClearReadOnly(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Exists && !SecureDelete.IsLink(info) && (info.Attributes & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(path, info.Attributes & ~FileAttributes.ReadOnly);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The swap or the write fails then, and its caller says so.
         }
     }
 
@@ -152,7 +173,11 @@ internal static class AtomicReplace
     /// are compared, and an unreadable live file is resolved in favor of keeping the vault. A symbolic link is
     /// removed as a link. Failures are swallowed.
     /// </summary>
-    internal static void ShredReplacedCopy(string copy, string livePath)
+    /// <param name="copy">The kept copy.</param>
+    /// <param name="livePath">The live vault.</param>
+    /// <param name="spareOtherNames">Set when the user deletes the copies: a copy that has other names is then only
+    /// unlinked, since such a name is a backup of the user's own (<c>ln</c>, <c>cp -al</c>, <c>mklink /H</c>).</param>
+    internal static void ShredReplacedCopy(string copy, string livePath, bool spareOtherNames = false)
     {
         try
         {
@@ -182,10 +207,10 @@ internal static class AtomicReplace
                 }
             }
             else if (links.Value.Count > 1
-                     && File.Exists(livePath)
-                     && (FileLinks.Read(livePath) is not { } live || live.Identity == links.Value.Identity))
+                     && (spareOtherNames
+                         || (File.Exists(livePath) && (FileLinks.Read(livePath) is not { } live || live.Identity == links.Value.Identity))))
             {
-                File.Delete(copy); // a second name of the vault: the name is removed and the vault stays
+                File.Delete(copy); // a second name of the vault, or of a backup to spare: only the name goes
                 return;
             }
 

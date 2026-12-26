@@ -29,6 +29,10 @@ public sealed partial class VaultStore
     /// <summary>The message for a new password that would also open the other slot (see <see cref="RejectCollision"/>).</summary>
     internal const string CollisionMessage = "This vault cannot use that new password. Choose a different one.";
 
+    /// <summary>The message for a vault file that is a link (see <see cref="Load"/>).</summary>
+    internal const string LinkMessage = "The vault file is a link, which Xrypt does not open. Close Xrypt, put the vault file itself in its place, " +
+        "and link the whole data folder instead.";
+
     /// <summary>Test hook run after a new vault's keys are derived and just before the file is put in place.</summary>
     internal static readonly AsyncLocal<Action<string>?> BeforeCreatePlacedForTesting = new();
 
@@ -89,7 +93,10 @@ public sealed partial class VaultStore
         }
     }
 
-    public static bool Exists(string path) => File.Exists(path);
+    /// <summary>Returns whether a vault file is at <paramref name="path"/>. A link counts even when the file it points to is out
+    /// of reach (a drive that is not there), so that <see cref="Load"/> says what is wrong instead of a setup being offered.</summary>
+    public static bool Exists(string path) =>
+        File.Exists(path) || (!string.IsNullOrWhiteSpace(path) && new FileInfo(path).LinkTarget is not null);
 
     /// <summary>Returns whether a password belongs to something at <paramref name="path"/>: a vault, or the recovery copy of one
     /// that is missing, which the lock screen restores.</summary>
@@ -110,15 +117,17 @@ public sealed partial class VaultStore
     }
 
     /// <summary>
-    /// Puts back a vault that a swap cut short left without its name. ReplaceFile on Windows renames the live vault
-    /// aside before it renames the new one into place, so a stop in between (a crash, a power cut) leaves nothing at
+    /// Finishes a swap that was cut short. ReplaceFile on Windows renames the live vault aside before it renames the new
+    /// one into place, so a stop in between (a crash, a power cut) leaves nothing at
     /// <paramref name="vaultPath"/>: the new vault waits as <c>&lt;vault&gt;.tmp</c>, complete and flushed, and the
     /// old one as <c>&lt;vault&gt;.prev</c> (or, for a restore, as <c>&lt;vault&gt;.replaced-*</c>). Without this the
     /// program would offer to set up a vault, and setting one up overwrites both. When no vault exists, a displaced
     /// version waits beside it as in that state, and the temporary file reads as a vault, the temporary file is moved
-    /// into place, and the displaced version is then cleared as the swap would have cleared it. Anything else (a
-    /// temporary file alone, which a destroy or a first setup cut short can leave) stays as it is. Call it before
-    /// deciding that no vault exists. Best effort; it never throws.
+    /// into place, and the displaced version is then cleared as the swap would have cleared it. Beside a whole vault the
+    /// displaced version is cleared as well: a stop just after the swap leaves it, and after a duress wipe it holds the
+    /// wiped profile, after a password change the old password. Anything else (a temporary file alone, which a destroy or a
+    /// first setup cut short can leave) stays as it is. Call it before deciding that no vault exists. Best effort; it never
+    /// throws.
     /// </summary>
     public static void RecoverInterruptedSwap(string vaultPath) => RecoverInterruptedSwap(vaultPath, loneTemporary: false);
 
@@ -135,7 +144,18 @@ public sealed partial class VaultStore
         string tmp = full + ".tmp";
         try
         {
-            if (IsNameTaken(full) || !File.Exists(tmp) || SecureDelete.IsLink(new FileInfo(tmp)))
+            if (IsNameTaken(full))
+            {
+                if (IsNameTaken(AtomicReplace.PreviousPath(full)))
+                {
+                    ReadImage(full); // throws for a damaged vault, whose displaced version may be the last good one
+                    AtomicReplace.DiscardPrevious(full);
+                }
+
+                return;
+            }
+
+            if (!File.Exists(tmp) || SecureDelete.IsLink(new FileInfo(tmp)))
             {
                 return;
             }
@@ -215,9 +235,10 @@ public sealed partial class VaultStore
     }
 
     /// <summary>
-    /// Overwrites and deletes the <see cref="KeptCopies"/>, as a duress wipe does (see
-    /// <see cref="AtomicReplace.ShredReplacedCopy"/>). Call it only when the user asked for it. The vault and its recovery copy
-    /// are not touched, and nothing is deleted while the vault itself cannot be read, since a copy may then be the last one.
+    /// Overwrites and deletes the <see cref="KeptCopies"/> (see <see cref="AtomicReplace.ShredReplacedCopy"/>). A copy with
+    /// another name elsewhere is only unlinked, since that name is a backup of the user's. Call it only when the user asked for
+    /// it. The vault and its recovery copy are not touched, and nothing is deleted while the vault itself cannot be read, since
+    /// a copy may then be the last one.
     /// </summary>
     /// <exception cref="IOException">The vault cannot be read, and nothing was deleted; or a copy is still there because another
     /// program holds it.</exception>
@@ -228,7 +249,7 @@ public sealed partial class VaultStore
         ReadImage(vaultPath);
         foreach (string copy in copies)
         {
-            AtomicReplace.ShredReplacedCopy(copy, vaultPath);
+            AtomicReplace.ShredReplacedCopy(copy, vaultPath, spareOtherNames: true);
         }
 
         if (copies.Any(IsNameTaken))
@@ -357,11 +378,20 @@ public sealed partial class VaultStore
         return store;
     }
 
+    /// <exception cref="IOException">The file cannot be read, or its name is a link (<see cref="LinkMessage"/>).</exception>
     public static VaultStore Load(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             throw new ArgumentException("No vault path was given.", nameof(path));
+        }
+
+        // Refused before any password is tried, so the words are the same for each. The first write would put a file in the
+        // place of the link, and the one it points to would stay as it is from then on, out of reach of saves and of a wipe.
+        // Only a link counts: other reparse points (a file of a cloud folder) are ordinary files here.
+        if (new FileInfo(path).LinkTarget is not null)
+        {
+            throw new IOException(LinkMessage);
         }
 
         if (!File.Exists(path))
@@ -448,24 +478,30 @@ public sealed partial class VaultStore
 
             using (match.Slot)
             {
-                // The pending wipe is armed and the sibling copies shredded as soon as the duress password is proven,
-                // before validation or the disk write can throw and lose them. The wiped profile's part of
-                // wallets.cache goes with the rekey below, which rewrites that file for every password change.
-                if (match.Wiped)
-                {
-                    ArmPendingWipe(match);
-                    ShredSiblingCopies(_path);
-                }
-
+                // The pending wipe is armed and the kept copies shredded as soon as the duress password is proven,
+                // before validation or the disk write can throw and lose them. The recovery copy goes with the write, at the
+                // same step for every password. The wiped profile's part of wallets.cache goes with the rekey below, which
+                // rewrites that file for every password change.
+                ArmPendingWipe(match);
+                ClearSiblingCopies(match.Wiped, keepRecovery: true);
+                VaultImage unlocked = candidate.Copy(); // what an unlock with the current password writes
                 RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
                 using PinnedSecret newKey = SealUnderNewPassword(candidate, match.Slot.SlotIndex, newPassword, match.Profile);
-                Persist(candidate, wipes: match.Wiped, passwordChange: true);
+                try
+                {
+                    Persist(candidate, wipes: match.Wiped, passwordChange: true);
+                }
+                catch
+                {
+                    // The password stays, and the vault gets the wipe with its next write.
+                    bool copied = TryPutRecoveryBack(match.Wiped, unlocked);
+                    ClearSiblingCopies(match.Wiped, keepRecovery: copied);
+                    throw;
+                }
+
                 _image = candidate;
                 SettlePendingWipe(candidate);
-                if (match.Wiped)
-                {
-                    ShredSiblingCopies(_path); // the version this write displaced still holds the profile the wipe destroyed
-                }
+                ClearSiblingCopies(match.Wiped); // the version a wipe displaced still holds the profile it destroyed
 
                 // The slot now has a new key, so what Keep sync progress stored for this profile is sealed again under
                 // it, as an open session's password change does; otherwise every wallet would rescan once without
@@ -528,8 +564,7 @@ public sealed partial class VaultStore
             Persist(current, wipes: appliedPendingWipe);
             _image = current;
             SettlePendingWipe(current);
-            AfterWrite(appliedPendingWipe);
-            TrySaveRecovery();
+            RefreshCopies(appliedPendingWipe);
         }
     }
 
@@ -569,7 +604,12 @@ public sealed partial class VaultStore
             Persist(current, wipes: appliedPendingWipe, passwordChange: true);
             _image = current;
             SettlePendingWipe(current);
-            AfterWrite(appliedPendingWipe);
+            if (!appliedPendingWipe)
+            {
+                RetryPendingShreds();
+            }
+
+            ClearSiblingCopies(appliedPendingWipe); // the version a wipe displaced still holds the profile it destroyed
         }
     }
 
@@ -749,14 +789,15 @@ public sealed partial class VaultStore
     {
         lock (_sync)
         {
-            if (match.Wiped)
-            {
-                // The earlier copies go before the write below, which uses up the flag that started this. A stop in
-                // between (a kill, a power cut) then leaves the flag set, and the next use of the password finishes the
-                // wipe; the other way round it would leave copies that nothing would ever remove.
-                ArmPendingWipe(match);
-                ShredSiblingCopies(_path);
-            }
+            // The recovery copy is replaced before the vault, in the same steps for every password. The file system keeps the
+            // times of these steps, so a copy that only a wipe removed first would show the wipe for as long as the files
+            // stay. For the wipe, the earlier copies go before the write below, which uses up the flag that started this. A
+            // stop in between (a kill, a power cut) then leaves the flag set, and the next use of the password finishes the
+            // wipe; the other way round it would leave copies that nothing would ever remove. For every unlock, a whole vault
+            // is on the disk at each moment: the old one while the copy is replaced, and the new copy while the vault is.
+            ArmPendingWipe(match);
+            bool copied = TrySaveRecovery(candidate);
+            ClearSiblingCopies(match.Wiped, keepRecovery: copied);
 
             // Every successful unlock rewrites the vault with the opened slot sealed under a new nonce, so a duress
             // unlock, which has to write, leaves the same modification time and temporary-file trace as a normal one.
@@ -772,16 +813,16 @@ public sealed partial class VaultStore
                 SettlePendingWipe(candidate);
             }
 
-            if (match.Wiped)
+            // The version a wipe displaced still holds the wiped profile. The wiped slot's part of wallets.cache is not
+            // rewritten here. A normal unlock never writes that file, so a write now would mark the unlock as a duress one in
+            // file times and journals. The part is unreadable already (its keys came from the slot just destroyed), and the
+            // session drops it at its next write of the cache (see OpenVault).
+            ClearSiblingCopies(match.Wiped, keepRecovery: copied);
+            if (!written)
             {
-                // The wiped slot's part of wallets.cache is not rewritten here. A normal unlock never writes that
-                // file, so a write now would mark the unlock as a duress one in file times and journals. The part
-                // is unreadable already (its keys came from the slot just destroyed), and the session drops it at its
-                // next write of the cache (see OpenVault).
-                ShredSiblingCopies(_path); // the version this write displaced still holds the wiped profile
+                TryPutRecoveryBack(match.Wiped, candidate);
             }
-
-            if (written)
+            else if (!copied)
             {
                 TrySaveRecovery();
             }
@@ -825,18 +866,22 @@ public sealed partial class VaultStore
         return current;
     }
 
-    /// <summary>Finishes a write of the vault. When the write carried a pending wipe, the version it displaced still holds
-    /// the profile that was wiped, so the earlier versions are destroyed as after the wipe itself (also when the folder
-    /// could not be flushed); otherwise what an earlier wipe left is tried again.</summary>
-    private void AfterWrite(bool appliedPendingWipe)
+    /// <summary>Finishes a write of the vault: the recovery copy is made equal to it. When the write carried a pending wipe, the
+    /// version it displaced still holds the profile that was wiped, so the earlier versions are destroyed as after the wipe
+    /// itself (also when the folder could not be flushed), after the copy, so that the copy is replaced in the steps of any
+    /// other save; otherwise what an earlier wipe left is tried again.</summary>
+    private void RefreshCopies(bool appliedPendingWipe)
     {
-        if (appliedPendingWipe)
-        {
-            ShredSiblingCopies(_path);
-        }
-        else
+        if (!appliedPendingWipe)
         {
             RetryPendingShreds();
+        }
+
+        bool copied = TrySaveRecovery();
+        ClearSiblingCopies(appliedPendingWipe, keepRecovery: copied);
+        if (!copied)
+        {
+            TrySaveRecovery();
         }
     }
 
@@ -962,6 +1007,30 @@ public sealed partial class VaultStore
         }
     }
 
+    /// <summary>Runs <see cref="ShredSiblingCopies"/> when a password <paramref name="wiped"/>. Every other password looks for
+    /// the same copies and leaves them, because the folder keeps the time when it was last listed.</summary>
+    private void ClearSiblingCopies(bool wiped, bool keepRecovery = false)
+    {
+        if (wiped)
+        {
+            ShredSiblingCopies(_path, keepRecovery: keepRecovery);
+            return;
+        }
+
+        try
+        {
+            _ = SiblingCopies(Key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing was to be done.
+        }
+    }
+
+    /// <summary>Returns every copy of the vault at <paramref name="full"/> beside it, dated ones and the recovery copy.</summary>
+    private static string[] SiblingCopies(string full) =>
+        Path.GetDirectoryName(full) is { } dir ? Directory.GetFiles(dir, Path.GetFileName(full) + ReplacedSuffix + "*") : [];
+
     /// <summary>
     /// Destroys, after a duress wipe, the earlier copies of the vault at <paramref name="path"/> that the app itself
     /// kept next to it (Settings, Restore keeps the replaced vault as "wallets.dat.replaced-*"), its displaced version
@@ -969,22 +1038,16 @@ public sealed partial class VaultStore
     /// wallet on this device would be an empty promise without this step. Exports saved elsewhere are out of reach. A
     /// copy that is the live vault under a second name, as an interrupted restore leaves, is only unlinked (see
     /// <see cref="AtomicReplace.ShredReplacedCopy"/>). With <paramref name="retry"/>, only what an earlier call left is
-    /// tried again. Whatever is still there afterwards is recorded in <see cref="PendingShreds"/>.
+    /// tried again. With <paramref name="keepRecovery"/>, the recovery copy stays, because the caller wrote it without the
+    /// wiped profile or takes care of it. Whatever is still there afterwards is recorded in <see cref="PendingShreds"/>.
     /// </summary>
-    private static void ShredSiblingCopies(string path, LeftCopies? retry = null)
+    private static void ShredSiblingCopies(string path, LeftCopies? retry = null, bool keepRecovery = false)
     {
         string full = Path.GetFullPath(path);
         LeftCopies? left = retry ?? new LeftCopies(null, IsPreviousLeft: true); // pending if this stops part way
         try
         {
-            string? dir = Path.GetDirectoryName(full);
-            if (dir is null)
-            {
-                left = null;
-                return;
-            }
-
-            string[] copies = retry?.Copies ?? [.. Directory.EnumerateFiles(dir, Path.GetFileName(full) + ReplacedSuffix + "*")];
+            string[] copies = retry?.Copies ?? [.. SiblingCopies(full).Where(copy => !keepRecovery || !PathKeys.Equals(copy, RecoveryPath(full)))];
             foreach (string copy in copies)
             {
                 AtomicReplace.ShredReplacedCopy(copy, full);
@@ -1060,7 +1123,7 @@ public sealed partial class VaultStore
         // The atomic replace keeps a crash during the write from damaging the live vault, and the version it
         // displaces is overwritten in place instead of being left in free space. A failed swap still leaves a
         // complete vault.
-        if (passwordChange && !wipes)
+        if (passwordChange)
         {
             try
             {
@@ -1209,8 +1272,7 @@ public sealed partial class VaultStore
             {
                 store._image = image;
                 store.SettlePendingWipe(image);
-                ShredSiblingCopies(path); // the version this write displaced still holds the wiped profile
-                store.TrySaveRecovery();
+                store.RefreshCopies(appliedPendingWipe: true);
             }
         }
     }

@@ -496,7 +496,7 @@
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Slow down" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.Lockout.Slowdown.Info" Title="Slow down" Summary="Increase the delay after failed attempts."
-                                                        Detail="Standard allows three attempts before a 5-second delay. The delay doubles up to 15 minutes. Strict allows two attempts before a 30-second delay that doubles up to one hour. Repeating the same incorrect password counts once."/>
+                                                        Detail="Standard allows three attempts before a 5-second delay. The delay doubles up to 15 minutes. Strict allows two attempts before a 30-second delay that doubles up to one hour. On the lock screen, the same incorrect password typed again counts again."/>
                                         </StackPanel>
                                     </Grid>
                                     <!-- Automatic destroy: off by default; switching it on asks first (DestroyConfirmView, over this screen) -->
