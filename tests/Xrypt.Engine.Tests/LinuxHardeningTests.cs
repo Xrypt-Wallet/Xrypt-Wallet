@@ -28,6 +28,63 @@ public class LinuxHardeningTests
         Assert.Equal(-1, LinuxHardening.TracerOf(["TracerPid:\tx"]));
     }
 
+    [Theory]
+    [InlineData("         0          0 4294967295\n", true)]
+    [InlineData("0 0 4294967294\n", false)]
+    [InlineData("0 0 4294967295\n1 1 1\n", false)]
+    [InlineData("0 100000 65536\n", false)]
+    [InlineData("", false)] // nobody wrote a map yet
+    public void OnlyTheFirstNamespaceMapsEveryIdToItself(string map, bool first) => Assert.Equal(first, LinuxHardening.IsFirstNamespace(map));
+
+    /// <summary>65534 stands for an account the namespace does not map.</summary>
+    [Theory]
+    [InlineData(1000u, 1000u, false)] // a sandbox, and a container that keeps the user's id
+    [InlineData(0u, 0u, false)]       // a rootless container: the user is root inside
+    [InlineData(0u, 1000u, false)]    // another account of the same container
+    [InlineData(65534u, 1000u, true)] // made by root of the system, which is not mapped (LXD)
+    [InlineData(65534u, 0u, true)]
+    [InlineData(65534u, 65534u, false)] // this account is not mapped either, so nothing can be told
+    public void ANamespaceBelongsToAnAccountUnlessItsOwnerIsNotMapped(uint owner, uint self, bool root)
+    {
+        Assert.Equal(root ? NamespaceOwner.Root : NamespaceOwner.Account, LinuxHardening.OwnerOf(owner, 65534, self));
+        Assert.Equal(NamespaceOwner.Unknown, LinuxHardening.OwnerOf(null, 65534, self));
+    }
+
+    [Theory]
+    [InlineData("rw", false)]
+    [InlineData("rw,hidepid=0", false)]
+    [InlineData("rw,hidepid=off", false)]
+    [InlineData("rw,hidepid=2", true)]
+    [InlineData("rw,gid=5,hidepid=noaccess", true)]
+    [InlineData("rw,hidepid=invisible", true)]
+    [InlineData("rw,hidepid=ptraceable", true)]
+    public void AProcThatHidesProcessesIsRecognized(string options, bool hides)
+    {
+        string plain = "114 82 0:61 / /proc rw,nosuid shared:16 - proc proc rw";
+        string mount = "553 531 0:81 / /proc rw,relatime - proc proc " + options;
+        Assert.Equal(hides, LinuxHardening.HidesProcesses([plain, mount])); // the last one is what programs see
+        Assert.False(LinuxHardening.HidesProcesses([mount, plain]));
+        Assert.False(LinuxHardening.HidesProcesses([plain, mount.Replace(" /proc ", " /elsewhere ", StringComparison.Ordinal)]));
+        Assert.False(LinuxHardening.HidesProcesses([plain, "", "x - y"]));
+    }
+
+    /// <summary>What got into the start before this one may have opened the process to every program, so nothing comes before
+    /// that is taken back. LinuxBrowserLinkProcessTests checks that it works.</summary>
+    [Fact]
+    public void TheProgramTakesTracingBackBeforeItDoesAnythingElse()
+    {
+        string root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Xrypt.sln")))
+        {
+            root = Path.GetDirectoryName(root) ?? throw new InvalidOperationException("The repository root (Xrypt.sln) was not found above the test folder.");
+        }
+
+        string first = File.ReadLines(Path.Combine(root, "src", "Xrypt.App", "Program.cs")).Select(line => line.Trim())
+            .SkipWhile(line => line != "public static int Main(string[] args)").Skip(1)
+            .First(line => line.Length > 0 && line != "{" && !line.StartsWith("//", StringComparison.Ordinal));
+        Assert.Equal("ProcessHardening.TakeBackTracing();", first);
+    }
+
     /// <summary>A program that may be run and not read starts closed, one that may be read does not, and both are told
     /// apart. Root reads everything, so there the answer is no for both.</summary>
     [Fact]
@@ -97,7 +154,7 @@ public class LinuxHardeningTests
         using Process child = Process.Start(new ProcessStartInfo(program, "60") { UseShellExecute = false })!;
         try
         {
-            return await ClosedBackend.IsClosedOnceRunningAsync(child, program, CancellationToken.None);
+            return await ClosedBackend.LookOnceRunningAsync(child, program, CancellationToken.None) == BackendAccess.Closed;
         }
         finally
         {

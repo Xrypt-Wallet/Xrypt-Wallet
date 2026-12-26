@@ -129,7 +129,7 @@ wallet. On Linux it protects memory only. While it is on:
 | Screen capture | On Windows, screenshots, recordings, Windows Recall and screen sharing show nothing where Xrypt is (`WDA_EXCLUDEFROMCAPTURE`, the protection VeraCrypt uses). |
 | Input | Only key presses and clicks that Windows reports as coming from a device (keyboard, mouse, touchscreen or pen) act. Input injected with `SendInput`, and faked window messages, the way hidden-VNC malware drives a window, are dropped. |
 | Accessibility | On Windows, the window answers no UI Automation or MSAA requests, so other programs can neither read its text (an address, a balance, a seed being shown) nor press its buttons that way. |
-| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Linux, only root can take one of Xrypt or its monero-wallet-rpc, from the next start on. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
+| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Linux, only root can take one of Xrypt or its monero-wallet-rpc, from the next start on. In a container of your own account (rootless podman, toolbox) that does not hold, so no wallet opens there. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
 | Hidden desktops | On Windows, Xrypt refuses to start on a desktop other than the one you see, since hidden-VNC malware runs its programs on a desktop of its own. |
 
 On Windows, a green border around the window shows that it is on. Turning it on asks for one click within 20 seconds and
@@ -771,7 +771,10 @@ What it can and cannot do is in [SECURITY.md](SECURITY.md#enhanced-security).
 
 On Linux the setting protects memory only: from the next start, other programs of your account cannot read the
 memory of Xrypt or its wallet backend. It does not cover the screen or the keyboard, and Xrypt then shows its own
-window for choosing files instead of the desktop's
+window for choosing files instead of the desktop's. Where Xrypt cannot keep those programs out, as in a container of
+your own account, no wallet opens until you turn the setting off or start Xrypt outside of it. For a fraction of a second at
+each start they can still get in through the diagnostics port of .NET, and `DOTNET_EnableDiagnostics=0` in the
+environment of your account closes that
 ([SECURITY.md](SECURITY.md#enhanced-security-on-linux)).
 
 ## Screens

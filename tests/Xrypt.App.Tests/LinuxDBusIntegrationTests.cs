@@ -115,6 +115,76 @@ public sealed class LinuxDBusIntegrationTests
         Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 1), "the screen saver did not lock");
     }
 
+    /// <summary>A desktop leaves one of the two screen saver names free, and any program of the session may take it. What such a
+    /// program sends instead of one boolean is no signal, and takes nothing away from the watch.</summary>
+    [LinuxDBusFact]
+    public async Task ASignalWithAnotherBodyIsIgnoredAndEndsNothing()
+    {
+        using var daemon = PrivateBus.Start();
+        await using var desktop = await FakeLogind.StartAsync(daemon.Address, savers: ["org.freedesktop.ScreenSaver"]);
+        await using var other = await FakeLogind.StartAsync(daemon.Address, ownLogind: false, savers: ["org.gnome.ScreenSaver"]);
+        int locks = 0, sleeps = 0;
+        var changes = new System.Collections.Concurrent.ConcurrentQueue<LinuxLockStatus>();
+        using var monitor = new LinuxLockMonitor(new DBusLockBus(daemon.Address, daemon.Address), work => Task.Run(work),
+            () => Interlocked.Increment(ref locks), () => Interlocked.Increment(ref sleeps), TimeSpan.FromSeconds(4));
+        Assert.Null((await monitor.StartAsync()).Problem);
+        monitor.Follow((status, _) => changes.Enqueue(status));
+
+        other.Emit("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged"); // no body
+        other.EmitText("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged", "true");
+        desktop.Emit(LogindPath, Manager, "PrepareForSleep");
+        desktop.EmitText(LogindPath, Manager, "PrepareForSleep", "true");
+
+        // The bus keeps the order of one sender, so these come after the others, over the same connections.
+        other.EmitBool("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged", true);
+        Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 1), "the session bus watch ended");
+        desktop.EmitBool("/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged", true);
+        Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 2), "the watch of the other screen saver ended");
+        desktop.EmitBool(LogindPath, Manager, "PrepareForSleep", true);
+        Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref sleeps) == 1), "the system bus watch ended");
+        Assert.Empty(changes); // and no connection had to be made again
+    }
+
+    /// <summary>The bus ends and starts again on the same address, as an update of it does.</summary>
+    [LinuxDBusFact]
+    public async Task ABusThatRestartsIsWatchedAgain()
+    {
+        string address = "unix:path=" + Path.Combine(Path.GetTempPath(), "xrypt-bus-" + Guid.NewGuid().ToString("N"));
+        int locks = 0, sleeps = 0;
+        var changes = new System.Collections.Concurrent.ConcurrentQueue<LinuxLockStatus>();
+        LinuxLockMonitor? monitor = null;
+        try
+        {
+            using (var first = PrivateBus.Start(address))
+            {
+                await using var logind = await FakeLogind.StartAsync(address);
+                monitor = new LinuxLockMonitor(new DBusLockBus(address, address), work => Task.Run(work), () => Interlocked.Increment(ref locks),
+                    () => Interlocked.Increment(ref sleeps), TimeSpan.FromSeconds(4)) { Pauses = [TimeSpan.Zero, TimeSpan.FromMilliseconds(50)] };
+                Assert.Null((await monitor.StartAsync()).Problem);
+                monitor.Follow((status, _) => changes.Enqueue(status));
+            }
+
+            Assert.True(await Wait.UntilAsync(() => changes.LastOrDefault() is { SystemLost: true, SessionLost: true }), "the end of the bus was not noticed");
+            using var second = PrivateBus.Start(address);
+            await using var again = await FakeLogind.StartAsync(address);
+            Assert.True(await Wait.UntilAsync(() => changes.Last().Problem is null, seconds: 30), "it did not connect to the new bus");
+            Assert.True(changes.Last() is { Session: true, Sleep: true, Delay: true });
+            Assert.False(again.LastInhibitReleased);
+
+            again.Emit(SessionPath, SessionInterface, "Lock");
+            Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 1), "Lock did not lock");
+            again.EmitBool("/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged", true);
+            Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 2), "the screen saver did not lock");
+            again.EmitBool(LogindPath, Manager, "PrepareForSleep", true);
+            Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref sleeps) == 1), "PrepareForSleep did not start the work");
+        }
+        finally
+        {
+            monitor?.Dispose();
+            File.Delete(address["unix:path=".Length..]);
+        }
+    }
+
     /// <summary>A private message bus: <c>dbus-daemon --session</c> on a socket of its own, ended when this is disposed.</summary>
     private sealed class PrivateBus : IDisposable
     {
@@ -128,11 +198,17 @@ public sealed class LinuxDBusIntegrationTests
 
         public string Address { get; }
 
-        public static PrivateBus Start()
+        /// <summary>Starts a bus on a socket of its own choice, or on <paramref name="at"/>.</summary>
+        public static PrivateBus Start(string? at = null)
         {
             string daemon = LinuxDBusFactAttribute.FindDaemon()
                             ?? throw new InvalidOperationException("dbus-daemon is not installed, and XRYPT_REQUIRE_DBUS is set (sudo apt-get install dbus-daemon).");
-            var info = new ProcessStartInfo(daemon, ["--session", "--nofork", "--print-address=1"])
+            if (at is not null)
+            {
+                File.Delete(at["unix:path=".Length..]); // what a bus that was killed left behind
+            }
+
+            var info = new ProcessStartInfo(daemon, ["--session", "--nofork", "--print-address=1", .. at is null ? (string[])[] : ["--address=" + at]])
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -209,7 +285,7 @@ public sealed class LinuxDBusIntegrationTests
 
         public bool HandlesChildPaths => false;
 
-        public static async Task<FakeLogind> StartAsync(string address, bool ownLogind = true)
+        public static async Task<FakeLogind> StartAsync(string address, bool ownLogind = true, string[]? savers = null)
         {
             var connection = new DBusConnection(address);
             await connection.ConnectAsync();
@@ -221,8 +297,10 @@ public sealed class LinuxDBusIntegrationTests
             }
 
             // The screen savers of the two desktops, which the watch follows by name.
-            await connection.RequestNameAsync("org.freedesktop.ScreenSaver", RequestNameOptions.Default);
-            await connection.RequestNameAsync("org.gnome.ScreenSaver", RequestNameOptions.Default);
+            foreach (string saver in savers ?? LinuxLockMonitor.ScreenSavers)
+            {
+                await connection.RequestNameAsync(saver, RequestNameOptions.Default);
+            }
 
             return fake;
         }
@@ -279,14 +357,23 @@ public sealed class LinuxDBusIntegrationTests
             _connection.TrySendMessage(writer.CreateMessage());
         }
 
+        public void EmitText(string path, string interfaceName, string member, string value)
+        {
+            using MessageWriter writer = _connection.GetMessageWriter();
+            writer.WriteSignalHeader(null, path, interfaceName, member, "s");
+            writer.WriteString(value);
+            _connection.TrySendMessage(writer.CreateMessage());
+        }
+
         public ValueTask DisposeAsync()
         {
             _connection.Dispose();
             lock (_gate)
             {
-                foreach (AnonymousPipeServerStream server in _servers)
+                // Closing one that is still being read waits for the read, which ends when the holder lets go.
+                foreach ((AnonymousPipeServerStream server, Task<int> read) in _servers.Zip(_pipes))
                 {
-                    server.Dispose();
+                    _ = read.ContinueWith(_ => server.Dispose(), TaskScheduler.Default);
                 }
             }
 

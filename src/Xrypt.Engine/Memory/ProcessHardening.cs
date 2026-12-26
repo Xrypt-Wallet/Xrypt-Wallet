@@ -30,10 +30,19 @@ public static class ProcessHardening
     public static bool IsSupported => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
 
     /// <summary>Gets whether <see cref="Enable"/> has been called; it stays true for the rest of the run.</summary>
-    public static bool Enabled { get; private set; }
+    public static bool Enabled { get; internal set; }
 
-    /// <summary>Gets whether the memory of this process is closed (false when the system refused).</summary>
+    /// <summary>Gets whether the memory of this process is closed (false when the system refused, and on Linux also when
+    /// programs outside the user namespace of this process may read it all the same, or that is not known).</summary>
     public static bool SelfProtected { get; internal set; }
+
+    /// <summary>Gets whether this process runs in a container or sandbox that belongs to an ordinary account (Linux). The
+    /// programs of that account outside it may read everything inside, closed or not.</summary>
+    public static bool InsideAccountNamespace { get; internal set; }
+
+    /// <summary>Gets whether no wallet backend may start in this run (Linux): the user asked for protection that this
+    /// process does not have, and neither would the backend.</summary>
+    internal static bool RefusesBackends => OperatingSystem.IsLinux() && Enabled && !SelfProtected;
 
     /// <summary>Gets whether a program was attached to this process as a debugger when it was closed (Linux). It keeps
     /// its access.</summary>
@@ -47,6 +56,10 @@ public static class ProcessHardening
     /// closed already. Returns when there is nothing to do or the system refused. Call it first, before the program
     /// takes a lock or starts a child.</summary>
     public static void CloseDiagnosticsPort() => LinuxHardening.CloseDiagnosticsPort();
+
+    /// <summary>Takes back the permission to trace this process that something in the start before gave to other programs
+    /// (Linux). The first act of a program that started itself again with <see cref="CloseDiagnosticsPort"/>.</summary>
+    public static void TakeBackTracing() => LinuxHardening.TakeBackTracing();
 
     /// <summary>Gets whether a wallet backend has to be started closed, which on Linux cannot be done to a running one
     /// (<see cref="Rpc.ClosedBackend"/>). Only a program that is closed itself can do so: until its exec the child
@@ -67,12 +80,20 @@ public static class ProcessHardening
     {
         if (OperatingSystem.IsLinux())
         {
-            SelfProtected = LinuxHardening.CloseSelf();
+            NamespaceOwner owner = LinuxHardening.OwnerOfNamespace();
+            InsideAccountNamespace = owner == NamespaceOwner.Account;
+            SelfProtected = LinuxHardening.CloseSelf() && owner == NamespaceOwner.Root;
             SelfTraced = LinuxHardening.IsTraced(Environment.ProcessId); // asked now, when nobody else can attach any more
             Enabled = true;
             if (!SelfProtected)
             {
-                Log.WarnOnce("hardening-self", "Enhanced Security could not protect the memory of this process.");
+                Log.WarnOnce("hardening-self", "Enhanced Security could not protect the memory of this process"
+                    + (owner switch
+                    {
+                        NamespaceOwner.Account => ": it runs in a container or sandbox that belongs to an account, whose programs outside may read it.",
+                        NamespaceOwner.Unknown => ": the system did not say whether it runs in a container or sandbox.",
+                        _ => ".",
+                    }));
             }
 
             return;
@@ -240,20 +261,29 @@ public static class InputTrust
         0x020B, 0x020C, 0x020D,         // WM_XBUTTON*
         0x0240,                         // WM_TOUCH
         0x0246, 0x0247, 0x024E, 0x024F, // WM_POINTERDOWN, WM_POINTERUP, WM_POINTERWHEEL, WM_POINTERHWHEEL
+        0x0242, 0x0243,                 // WM_NCPOINTERDOWN, WM_NCPOINTERUP (the window toolkit reads them as the two above)
         0x00A4, 0x00A5, 0x00A6,         // WM_NCRBUTTON* (the window converts non-client presses to clicks)
         0x00A7, 0x00A8, 0x00A9,         // WM_NCMBUTTON*
         0x00AB, 0x00AC, 0x00AD,         // WM_NCXBUTTON*
 
         // Deliberately excluded: WM_NCLBUTTON*, because dragging by the title bar can arrive as a message the
-        // window sends to itself, and the pointer update and non-client pointer messages, until testing on real
-        // touch and pen hardware confirms they keep working.
+        // window sends to itself.
     ];
+
+    // WM_NCPOINTERUPDATE, WM_POINTERUPDATE. An update mostly moves a pointer, but a pen that presses or releases its
+    // barrel button while it touches reports that in an update too, and the window toolkit makes a press or a release of
+    // it. A real pen or finger has one source for all of its messages, so one whose WM_POINTERDOWN passes loses no update.
+    private static readonly HashSet<uint> PointerUpdates = [0x0241, 0x0245];
 
     // WM_CHAR, WM_UNICHAR, WM_PASTE: text placed in the focused field without its own key press.
     private static readonly HashSet<uint> TextMessages = [0x0102, 0x0109, 0x0302];
 
-    /// <summary>Returns whether <paramref name="message"/> is subject to this rule; every other message passes.</summary>
+    /// <summary>Returns whether <paramref name="message"/> is a key press, a click, a wheel or the like.</summary>
     public static bool IsAction(uint message) => ActionMessages.Contains(message);
+
+    /// <summary>Returns whether <paramref name="message"/> updates a touch or pen pointer. It is refused like an action when
+    /// it does not come from a device, but being mostly a move it says nothing about the user's own presses.</summary>
+    public static bool IsPointerUpdate(uint message) => PointerUpdates.Contains(message);
 
     /// <summary>Returns whether the current message came from a device or the system, meaning it was not sent
     /// from another thread and its source is known to be hardware or the system. It applies to any input
@@ -262,13 +292,13 @@ public static class InputTrust
         !sentByAnotherThread && origin is OriginHardware or OriginSystem;
 
     /// <summary>
-    /// Returns whether an action message may reach the window. <paramref name="sentByAnotherThread"/> is true for a
+    /// Returns whether a message may reach the window; one that is neither an action nor a pointer update always may. <paramref name="sentByAnotherThread"/> is true for a
     /// message delivered by SendMessage from another thread (InSendMessageEx), and <paramref name="origin"/> is the
     /// origin from GetCurrentInputMessageSource, or null when that call failed. An unclear case is refused.
     /// </summary>
     public static bool IsTrusted(uint message, bool sentByAnotherThread, int? origin)
     {
-        if (!IsAction(message))
+        if (!IsAction(message) && !IsPointerUpdate(message))
         {
             return true;
         }

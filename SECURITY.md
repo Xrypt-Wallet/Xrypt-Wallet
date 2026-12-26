@@ -528,8 +528,9 @@ that nobody traces it, so nothing else can complete a handshake on the port. The
 with a certificate that Xrypt makes for the session and keeps in memory. The backend's program, its configuration and the
 small helper that starts it are files in memory (`memfd`), sealed against any change before the first of them runs, and the
 hash of the backend is checked on that sealed copy. No other program can put its own file in their place or edit the
-configuration while the backend starts, and neither is ever in the session folder. If any of this fails, the wallet
-does not open. Xrypt never starts an open backend instead, because another program could make the closed start fail on purpose.
+configuration while the backend starts, and neither is ever in the session folder. If any of this fails, or Xrypt could
+not close itself ([Enhanced Security on Linux](#enhanced-security-on-linux)), the wallet does not open. Xrypt never starts
+an open backend instead, because another program could make the closed start fail on purpose.
 
 ## Memory
 
@@ -626,7 +627,8 @@ garbage collections.
   each other's memory: there too a program running as you can get a full dump of Xrypt, seeds included, through
   the port. `DOTNET_EnableDiagnostics=0` closes the port, but it cannot be set from inside the program (it has to
   be in the environment before the runtime starts). You can set it yourself, for your account, before starting
-  Xrypt. The program sets it only with Enhanced Security on, on Linux, where it starts itself again with it.
+  Xrypt. The program sets it only with Enhanced Security on, on Linux, where it starts itself again with it. Until it
+  has, a fraction of a second after the start, the port is open there too.
 
 Locking is the defense for what the program holds. It stops the backends (their memory goes with them),
 zeroes the vault key's pool, the password fields and the editing buffer, releases what memory it can, and
@@ -911,11 +913,15 @@ screen savers), and no other process is started. It takes a delay inhibitor lock
 `PrepareForSleep(true)` signal until the lock is released, up to its `InhibitDelayMaxSec` (5 seconds by default). The
 program releases the inhibitor lock only after the wallet is locked, and takes it again when the computer wakes. It waits
 for its own work for 4 seconds at most, so a stuck lock never holds the computer awake past what logind allows. A signal
-on the session bus is accepted from the screen saver services only (by name), and anything that can send one only makes the
-wallet lock, which is the safe direction. Where there is no system bus, no logind, or no session bus (a container, a
+on the session bus is accepted from the screen saver services only (by name). Where a desktop leaves one of the two names
+free, any program of the session can take it, but it can only make the wallet lock, which is the safe direction: a signal
+that does not carry one yes or no is ignored. Where there is no system bus, no logind, or no session bus (a container, a
 minimal desktop), the program says so with a notice and in Settings, naming which part does not work (the session lock, the
-sleep, or the sleep delay lock), and the idle lock still applies. A session started by a service or a cron job is in no
-login session, so logind's `Lock` is not followed there, and the screen saver watch and the sleep watch still are.
+sleep, or the sleep delay lock), and the idle lock still applies. A connection to a bus can also end while the program runs,
+when the bus restarts for example. The program notices that and connects again. Settings opened in the meantime say so, and
+a notice does when it takes longer than 5 seconds. A lock or a sleep announced while there is no connection is missed.
+A session started by a service or a cron job is in no login session, so logind's `Lock` is not followed there, and the
+screen saver watch and the sleep watch still are.
 
 On macOS the program asks the Objective-C runtime for the two notification centers directly, with no package. The
 screen-locked notification comes from the distributed notification center. Sleep comes from the workspace notification
@@ -1977,8 +1983,10 @@ Settings, *Enhanced Security* (Windows and Linux, off by default). On Linux it p
   it labels sent messages but not posted ones, and Xrypt's tests check that injected ones are dropped. Text put into
   a field without a key press (typed characters, pasted text sent as a window message) is refused too, unless
   Windows says it came from a device or it follows a key press from a device within two seconds. A program cannot
-  press Enter or click. Mouse moves are not checked, but only moves from a device keep the wallet from locking
-  itself when you are away (pen hover counts as a move, so injected hover does not keep it open either). Windows'
+  press Enter or click that way. Moves of a pen or a finger that do not come from a device are dropped as well, because
+  the same message can carry a press. Microsoft documents the label of injected input for `SendInput` only. How Windows
+  labels injected touch and pen input has not been tried. Mouse moves are not dropped, but only moves from a device keep
+  the wallet from locking itself when you are away. Windows'
   own file dialogs are separate windows outside this filter: once you open one (to save a seed backup, for
   example), a program can drive it with injected input and choose where the file goes.
 - **Accessibility.** The window answers no UI Automation or MSAA requests, so other programs can neither read its
@@ -2041,7 +2049,8 @@ the default of Ubuntu and others, only a program that started Xrypt can, but any
 full dump of Xrypt, or its own library loaded into it, through the .NET diagnostics port. With it on:
 
 - **Xrypt** starts itself again with the diagnostics port closed (`DOTNET_EnableDiagnostics=0`, which also turns the
-  profiler variables off), and then marks itself non-dumpable (`PR_SET_DUMPABLE`) before anything secret is in memory.
+  profiler variables off), takes back the permission to trace it that something in the first start may have given
+  (`PR_SET_PTRACER`), and then marks itself non-dumpable (`PR_SET_DUMPABLE`) before anything secret is in memory.
   The kernel then refuses all of the above to every program but root, the one that started Xrypt included.
 - **monero-wallet-rpc** runs from a sealed copy in memory (`memfd`) that may be run and not read (mode `0100`). The kernel
   starts such a program non-dumpable, so it is closed from its first instruction. Its configuration, with the login, is
@@ -2052,17 +2061,35 @@ full dump of Xrypt, or its own library loaded into it, through the .NET diagnost
 - **The Browser link** and `monero:` links go through a second Xrypt process (see
   [Browser link](#browser-link)).
 
-It takes effect at the next start, after Settings are saved. If Xrypt cannot close itself or the Browser link does not work,
-it says so in a notice at start and goes on. A wallet backend that cannot be closed is not used, and the wallet does not
-open: a backend that is a script, one on a system that runs no file in memory (`vm.memfd_noexec=2`), one started by root, or
-one that another program stopped while it started. Such a program can keep wallets from opening, but gets no seed. Started with
-`--no-enhanced-security`, Xrypt turns the setting off. It does not stop:
+It takes effect at the next start, after Settings are saved. If the Browser link does not work, Xrypt says so in a notice at
+start and goes on. If Xrypt cannot close itself, because the system refuses or because it runs in a container of your own
+account (see below), it opens no wallet and the notice says so. Everything else still works, so you can turn the setting off in
+Settings and restart Xrypt. Started with `--no-enhanced-security`, Xrypt turns it off itself.
+
+A wallet backend that cannot be closed is not used, and the wallet does not open: a backend that is a script, one on a
+system that runs no file in memory (`vm.memfd_noexec=2`), one started by root, or one that another program stopped while it
+started. Such a program can keep wallets from opening, but gets no seed. The same goes for a system that hides processes
+(`/proc` mounted with `hidepid`), because Xrypt cannot see there whether the backend is closed and whether something traces
+it. With your account in the group that the `gid=` option of that mount names, it can.
+
+The kernel gives the account that makes a user namespace every right over the programs in it. In a container or sandbox that
+your own account made (rootless podman, toolbox, distrobox, many sandboxes made with bubblewrap), programs of your account
+outside it can therefore read everything inside, closed or not. Xrypt asks the kernel whose namespace it runs in, and what it
+cannot find out counts as not closed. A container that root of the computer made (LXD, for example) keeps those programs out,
+and Xrypt works in it. The owner of such a container has no id inside it, which is how Xrypt tells it. A container that an
+ordinary account started without giving itself an id inside (LXC without root, podman with `--userns=nomap`) looks the same, so
+do not rely on the setting there.
+
+It does not stop:
 
 - root, or a program that can become root;
 - a program that changed something before Xrypt started: its files, its settings, or the environment and the
   configuration files from which the system's libraries load code (`LD_PRELOAD`, for example);
 - a program that got into Xrypt in the moment between its start and its closing itself, for example as a debugger or by
-  opening its memory. It keeps that access. Where `ptrace_scope` is 1, only a program that started Xrypt can do that.
+  opening its memory. It keeps that access. Until Xrypt has started itself again its diagnostics port is open, so any
+  program running as you can get in then, whatever `ptrace_scope` says. `DOTNET_EnableDiagnostics=0` in the environment
+  of your account closes that way in, because Xrypt then starts with the port closed. What is left is the time until
+  Xrypt closes itself, in which only a program that started it can open its memory where `ptrace_scope` is 1.
   Xrypt reports a debugger that is still attached, and cannot see the rest. The backend has no such moment;
 - anything about the screen and the keyboard. On X11 any program can read the window, record keys and send keys and
   clicks. In a Wayland session Xrypt runs as an X11 program through XWayland, so other X11 programs can still do so.
@@ -2070,7 +2097,8 @@ one that another program stopped while it started. Such a program can keep walle
 - reading what tor holds. The built-in tor is not closed. It has no wallet secret.
 
 This was measured on one Linux kernel (6.18, in WSL2) as an ordinary user, with `ptrace_scope` 0 and 1, and with
-xdg-desktop-portal 1.18.4 run on its own. It has not been tried on a full GNOME or KDE desktop.
+xdg-desktop-portal 1.18.4 run on its own. It has not been tried on a full GNOME or KDE desktop. Containers were tried as user
+namespaces with the id maps that podman and LXD write, not with those programs.
 
 macOS has no such setting.
 

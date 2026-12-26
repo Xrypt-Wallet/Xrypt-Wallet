@@ -59,6 +59,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // First of all, before settings or anything else is read: with Enhanced Security on Linux this is the second start,
+        // and something that got into the first one may have opened this process to every program of the account.
+        ProcessHardening.TakeBackTracing();
+
         // A browser starting Xrypt as the native messaging host of the Browser link extension: no window
         // and no vault, only messages passed to the running app (see NativeHost). Started this way by
         // anything other than the Browser link extension, it stops here.

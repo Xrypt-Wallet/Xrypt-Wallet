@@ -14,7 +14,9 @@ internal sealed class DBusLockBus : ILockBus
     private const string SessionInterface = "org.freedesktop.login1.Session";
 
     private readonly string? _systemAddress, _sessionAddress;
+    private readonly object _gate = new();
     private DBusConnection? _system, _session;
+    private bool _disposed;
 
     /// <summary>Creates the bus object without connecting. The addresses default to the ones of this process
     /// (<c>DBUS_SYSTEM_BUS_ADDRESS</c> or the standard socket, and <c>DBUS_SESSION_BUS_ADDRESS</c>); a test names a
@@ -26,10 +28,27 @@ internal sealed class DBusLockBus : ILockBus
     }
 
     /// <inheritdoc/>
-    public async Task ConnectSystemAsync() => _system = await ConnectAsync(_systemAddress ?? DBusAddress.System, "system").ConfigureAwait(false);
+    public async Task<Task> ConnectSystemAsync() =>
+        Use(ref _system, await ConnectAsync(_systemAddress ?? DBusAddress.System, "system").ConfigureAwait(false));
 
     /// <inheritdoc/>
-    public async Task ConnectSessionAsync() => _session = await ConnectAsync(_sessionAddress ?? DBusAddress.Session, "session").ConfigureAwait(false);
+    public async Task<Task> ConnectSessionAsync() =>
+        Use(ref _session, await ConnectAsync(_sessionAddress ?? DBusAddress.Session, "session").ConfigureAwait(false));
+
+    /// <summary>Puts <paramref name="connection"/> in the place of the one before it, which is closed, and returns the task
+    /// that completes when it ends. Throws when it has ended already or this object was disposed.</summary>
+    private Task Use(ref DBusConnection? place, DBusConnection connection)
+    {
+        DBusConnection? before;
+        lock (_gate)
+        {
+            before = _disposed ? connection : place;
+            place = _disposed ? null : connection;
+        }
+
+        before?.Dispose();
+        return connection.DisconnectedAsync();
+    }
 
     private static async Task<DBusConnection> ConnectAsync(string? address, string which)
     {
@@ -121,15 +140,20 @@ internal sealed class DBusLockBus : ILockBus
     public async Task<IDisposable> WatchSleepAsync(Action<bool> onPrepareForSleep)
     {
         DBusConnection system = _system ?? throw new InvalidOperationException("Not connected to the system bus.");
-        return await system.WatchSignalAsync(Logind, LogindPath, ManagerInterface, "PrepareForSleep", static (Message message, object? _) => message.GetBodyReader().ReadBool(),
-            (Notification<bool> note) =>
+        return await system.WatchSignalAsync(Logind, LogindPath, ManagerInterface, "PrepareForSleep", static (Message message, object? _) => OneBool(message),
+            (Notification<bool?> note) =>
             {
-                if (note.HasValue)
+                if (note.HasValue && note.Value is { } sleeping)
                 {
-                    onPrepareForSleep(note.Value);
+                    onPrepareForSleep(sleeping);
                 }
             }, ObserverFlags.None, false, null).ConfigureAwait(false);
     }
+
+    /// <summary>Returns the argument of a signal that has one boolean, or null for any other body. Reading a value that is not
+    /// there throws inside the library, which then closes the connection, and any program of the session may own a name that
+    /// is watched and send what it likes.</summary>
+    private static bool? OneBool(Message message) => message.SignatureAsString == "b" ? message.GetBodyReader().ReadBool() : null;
 
     /// <inheritdoc/>
     public async Task<IDisposable> TakeSleepDelayAsync()
@@ -158,12 +182,12 @@ internal sealed class DBusLockBus : ILockBus
 
         // The service of the same name as the interface (that is where each desktop puts its screen saver), on any
         // path: KDE sends on two, GNOME on its own. A service that appears later is covered.
-        return await session.WatchSignalAsync(interfaceName, null, interfaceName, "ActiveChanged", static (Message message, object? _) => message.GetBodyReader().ReadBool(),
-            (Notification<bool> note) =>
+        return await session.WatchSignalAsync(interfaceName, null, interfaceName, "ActiveChanged", static (Message message, object? _) => OneBool(message),
+            (Notification<bool?> note) =>
             {
-                if (note.HasValue)
+                if (note.HasValue && note.Value is { } active)
                 {
-                    onActiveChanged(note.Value);
+                    onActiveChanged(active);
                 }
             }, ObserverFlags.None, false, null).ConfigureAwait(false);
     }
@@ -171,8 +195,15 @@ internal sealed class DBusLockBus : ILockBus
     /// <inheritdoc/>
     public void Dispose()
     {
-        _system?.Dispose();
-        _session?.Dispose();
-        _system = _session = null;
+        DBusConnection? system, session;
+        lock (_gate)
+        {
+            (system, session) = (_system, _session);
+            _system = _session = null;
+            _disposed = true;
+        }
+
+        system?.Dispose();
+        session?.Dispose();
     }
 }

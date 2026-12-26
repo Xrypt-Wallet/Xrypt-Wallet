@@ -208,6 +208,55 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
         Assert.Empty(Directory.GetFiles(temp)); // neither a new port nor what the first start left
     }
 
+    // ------------------------------------------------------------------ what gets into a program that closes itself
+
+    /// <summary>What got into the first start through its diagnostics port can let every program trace the process, and the
+    /// kernel keeps that for the start after it.</summary>
+    [LinuxPtraceScopeFact]
+    public Task StartingAgainTakesBackWhatTheFirstStartWasMadeToAllow() => NobodyElseGetsInto("exec");
+
+    [LinuxPtraceScopeFact]
+    public Task TheNewStartTakesBackWhatItWasGivenBeforeItRan() => NobodyElseGetsInto("start");
+
+    private async Task NobodyElseGetsInto(string way)
+    {
+        Process process = Start(Install("app"), "let-in", way);
+        Assert.Equal("first", await Word(process));
+        Assert.Equal("open", await ReadByAnother(process.Id));
+        await process.StandardInput.WriteLineAsync("go");
+        Assert.Equal("second", await Word(process));
+        Assert.Equal("refused", await ReadByAnother(process.Id));
+    }
+
+    /// <summary>The account that made a namespace may do everything in it, so the kernel's mark does not close a program in a
+    /// rootless container to the programs outside.</summary>
+    [LinuxNamespaceFact]
+    public async Task InAContainerOfTheUserTheProgramDoesNotCallItselfClosed()
+    {
+        string app = Install("app");
+        Process outside = Start(app, "closed-state");
+        Assert.Equal("closed=True contained=False", await Word(outside));
+        Assert.False(CanReadMemory(outside.Id));
+
+        Process inside = Start("unshare", "--user", "--map-current-user", app, "closed-state");
+        Assert.Equal("closed=False contained=True", await Word(inside));
+        Assert.True(CanReadMemory(inside.Id));
+    }
+
+    /// <summary>Where /proc hides processes, nobody can tell whether a backend is closed and whether something traces it.</summary>
+    [LinuxNamespaceFact]
+    public async Task ABackendThatProcHidesIsToldFromOneThatIsOpen()
+    {
+        string app = Install("app");
+        Assert.Equal("Closed", await Look("0"));
+        Assert.Equal("Hidden", await Look("1"));
+        Assert.Equal("Hidden", await Look("2"));
+
+        Task<string> Look(string hidepid) => Word(Start("unshare", [.. LinuxNamespaceFactAttribute.Unshare, "sh", "-c",
+            "mount -t proc -o \"hidepid=$1\" proc /proc && exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all \"$2\" hidden-backend",
+            "sh", hidepid, app]));
+    }
+
     // ------------------------------------------------------------------ the program that started the native host
 
     [LinuxFact]
@@ -318,7 +367,33 @@ public sealed class LinuxBrowserLinkProcessTests : IDisposable
         return (process, int.Parse(await Word(process), System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    /// <summary>Returns whether a program that did not start process <paramref name="pid"/> can open its memory.</summary>
+    private Task<string> ReadByAnother(int pid) => Word(Start("/bin/sh", "-c",
+        "if (: < \"/proc/$1/mem\") 2> /dev/null; then echo open; else echo refused; fi", "sh", pid.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
     private static bool CanOpenMemory(int pid) => Can(() => File.OpenRead($"/proc/{pid}/mem").Dispose());
+
+    /// <summary>Returns whether the kernel lets this test read process <paramref name="pid"/> without its files below
+    /// <c>/proc</c>, which belong to somebody else when the process is closed. It asks for a byte that is nowhere.</summary>
+    private static bool CanReadMemory(int pid)
+    {
+        const int BadAddress = 14; // EFAULT comes after the question whether the caller may
+        IntPtr here = Marshal.AllocHGlobal(1);
+        try
+        {
+            return process_vm_readv(pid, new IoVec(here, 1), 1, new IoVec(8, 1), 1, 0) >= 0 || Marshal.GetLastPInvokeError() == BadAddress;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(here);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct IoVec(nint Start, nuint Length);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern nint process_vm_readv(int pid, in IoVec here, nuint hereCount, in IoVec there, nuint thereCount, nuint flags);
 
     private static bool CanListDescriptors(int pid) => Can(() => Directory.GetFileSystemEntries($"/proc/{pid}/fd"));
 

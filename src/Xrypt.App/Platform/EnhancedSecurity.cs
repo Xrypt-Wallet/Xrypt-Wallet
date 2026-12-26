@@ -16,7 +16,8 @@ namespace Xrypt.App;
 /// program act on the window (<see cref="InputTrust"/>). Input that another program injects or posts, the way hidden
 /// VNC malware drives a window, is dropped, and so is text placed into a field that way; typed characters pass when
 /// they come from a device or follow one of its key presses. Mouse moves are not dropped, but they count toward
-/// staying unlocked only when they come from a device.
+/// staying unlocked only when they come from a device. Moves of a pen or a finger are dropped, because the same message
+/// can carry a press.
 ///
 /// The window answers no accessibility requests, so other programs can neither read its text nor press its buttons
 /// through UI Automation. Other programs cannot open its memory or that of the wallet backend (<see
@@ -276,23 +277,29 @@ internal static class EnhancedSecurity
             return IntPtr.Zero;
         }
 
-        bool action = InputTrust.IsAction(msg);
-        if (!action && !IsActivitySignal(msg))
+        if (!InputTrust.IsAction(msg) && !IsActivitySignal(msg))
         {
             return IntPtr.Zero;
         }
 
         bool sent = InSendMessageEx(IntPtr.Zero) != ISMEX_NOSEND;
         int? origin = GetCurrentInputMessageSource(out INPUT_MESSAGE_SOURCE source) ? source.originId : null;
+        handled = Drops(msg, (nuint)(ulong)wParam, sent, origin);
+        return IntPtr.Zero;
+    }
+
+    /// <summary>Decides on an action or an activity signal by its source and returns whether the window does not get it.</summary>
+    internal static bool Drops(uint msg, nuint key, bool sent, int? origin)
+    {
         _lastInputFromDevice = InputTrust.IsFromDevice(sent, origin);
-        if (!action)
+        if (!InputTrust.IsAction(msg))
         {
-            return IntPtr.Zero;
+            return !InputTrust.IsTrusted(msg, sent, origin); // a pointer update can carry a press; any other move passes
         }
 
         if (InputTrust.IsTrusted(msg, sent, origin))
         {
-            TextCredits.KeyFromDevice(msg, (nuint)(ulong)wParam, Environment.TickCount64); // the characters it produces may follow
+            TextCredits.KeyFromDevice(msg, key, Environment.TickCount64); // the characters it produces may follow
 
             if (!_deviceSeen)
             {
@@ -303,10 +310,9 @@ internal static class EnhancedSecurity
                 }
             }
 
-            return IntPtr.Zero;
+            return false;
         }
 
-        handled = true;
         if (msg is WM_KEYDOWN or WM_KEYUP or WM_SYSKEYDOWN or WM_SYSKEYUP)
         {
             TextCredits.KeyInjected(); // an injected key press is also translated into characters, and none of them pass
@@ -318,15 +324,14 @@ internal static class EnhancedSecurity
         }
 
         Log.WarnOnce("enhanced-input", "Enhanced Security ignored input that did not come from a keyboard, mouse, touchscreen or pen.");
-        return IntPtr.Zero;
+        return true;
     }
 
-    /// <summary>Handles messages that only signal pointer presence (a move, a hovering pen). They are never dropped,
-    /// but they are checked for a device source, because they keep the wallet from locking. Injected pen hover consists
-    /// of pointer updates without contact, so it is judged like an injected mouse move.</summary>
+    /// <summary>Handles messages that signal pointer presence (a move, a hovering pen). They are checked for a device
+    /// source, because they keep the wallet from locking, and all but a pointer update (<see
+    /// cref="InputTrust.IsPointerUpdate"/>) pass whatever their source.</summary>
     internal static bool IsActivitySignal(uint msg) =>
-        msg is WM_MOUSEMOVE or WM_NCMOUSEMOVE or WM_NCPOINTERUPDATE or WM_NCPOINTERDOWN or WM_NCPOINTERUP
-            or WM_POINTERUPDATE or WM_POINTERENTER or WM_POINTERLEAVE;
+        msg is WM_MOUSEMOVE or WM_NCMOUSEMOVE or WM_NCPOINTERUPDATE or WM_POINTERUPDATE or WM_POINTERENTER or WM_POINTERLEAVE;
 
     private static string ObjectName(IntPtr handle)
     {
@@ -353,8 +358,6 @@ internal static class EnhancedSecurity
     private const uint WM_SYSKEYUP = 0x0105;
     private const uint WM_NCMOUSEMOVE = 0x00A0;
     private const uint WM_NCPOINTERUPDATE = 0x0241;
-    private const uint WM_NCPOINTERDOWN = 0x0242;
-    private const uint WM_NCPOINTERUP = 0x0243;
     private const uint WM_POINTERUPDATE = 0x0245;
     private const uint WM_POINTERENTER = 0x0249;
     private const uint WM_POINTERLEAVE = 0x024A;

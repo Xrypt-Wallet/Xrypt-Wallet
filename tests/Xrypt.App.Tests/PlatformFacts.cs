@@ -84,6 +84,58 @@ internal sealed class LinuxUserFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A test about a program that another one has been let into: a normal user, and the kernel's default rule
+/// (<c>kernel.yama.ptrace_scope</c> 1), under which a program may be read by those that started it and by nobody else it did
+/// not let in.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class LinuxPtraceScopeFactAttribute : FactAttribute
+{
+    public LinuxPtraceScopeFactAttribute()
+    {
+        const string Scope = "/proc/sys/kernel/yama/ptrace_scope";
+        if (!OperatingSystem.IsLinux() || Environment.IsPrivilegedProcess || !File.Exists(Scope) || File.ReadAllText(Scope).Trim() != "1")
+        {
+            Skip = "Runs on Linux as a normal user only, where kernel.yama.ptrace_scope is 1.";
+        }
+    }
+}
+
+/// <summary>A test that puts programs in a user namespace of the user, as rootless containers and sandboxes do. Some systems
+/// let only chosen programs make one.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class LinuxNamespaceFactAttribute : FactAttribute
+{
+    /// <summary>What makes the namespaces: the user's own account inside, with its rights kept for a mount.</summary>
+    public static readonly string[] Unshare = ["--user", "--map-current-user", "--keep-caps", "--mount", "--pid", "--fork"];
+
+    private static readonly Lazy<bool> Works = new(() =>
+    {
+        try
+        {
+            using Process? probe = Process.Start(new ProcessStartInfo("unshare", [.. Unshare, "mount", "-t", "proc", "proc", "/proc"])
+            {
+                UseShellExecute = false,
+                RedirectStandardError = true,
+            });
+            probe!.StandardError.ReadToEnd();
+            probe.WaitForExit();
+            return probe.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false; // no unshare here
+        }
+    });
+
+    public LinuxNamespaceFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux() || Environment.IsPrivilegedProcess || !Works.Value)
+        {
+            Skip = "Runs on Linux as a normal user only, where that user may make a user namespace (unshare).";
+        }
+    }
+}
+
 /// <summary>Small waiting helpers for tests that watch something asynchronous. A test that talks to a real bus uses
 /// <see cref="UntilAsync"/>: blocking the test thread starves the bus library, whose read loop continues on the context of
 /// the test.</summary>

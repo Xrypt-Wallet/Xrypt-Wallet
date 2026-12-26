@@ -17,6 +17,7 @@
     <InternalsVisibleTo Include="Xrypt.Chain.Tests" />
     <InternalsVisibleTo Include="UnitRunner" />
     <InternalsVisibleTo Include="ScreenChecks" />
+    <InternalsVisibleTo Include="Xrypt.PeerStub" />
   </ItemGroup>
 
   <ItemGroup>

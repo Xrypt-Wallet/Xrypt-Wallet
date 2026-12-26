@@ -1,7 +1,22 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Xrypt.Engine.Memory;
+
+/// <summary>Whose programs a user namespace lets in from outside it: root's alone, or an ordinary account's too.</summary>
+internal enum NamespaceOwner
+{
+    /// <summary>Root, or this process is in the first namespace of the system.</summary>
+    Root,
+
+    /// <summary>An account this process can see from inside, as in a rootless container.</summary>
+    Account,
+
+    /// <summary>The system did not say.</summary>
+    Unknown,
+}
 
 /// <summary>
 /// The kernel side of Enhanced Security on Linux: keeps the other programs of this account out of a process's memory.
@@ -22,6 +37,8 @@ internal static class LinuxHardening
 
     private const int PrGetDumpable = 3;
     private const int PrSetDumpable = 4;
+    private const int PrSetPtracer = 0x59616D61;
+    private const nuint NsGetOwnerUid = 0xB704;
 
     /// <summary>Gets whether this process started with the runtime's diagnostics port closed.</summary>
     internal static bool DiagnosticsPortClosed => Environment.GetEnvironmentVariable(DiagnosticsVariable) == "0";
@@ -59,12 +76,102 @@ internal static class LinuxHardening
 
             using var argv = new NativeStrings(arguments);
             using var envp = new NativeStrings(environment);
+            _ = prctl(PrSetPtracer, 0, 0, 0, 0); // see TakeBackTracing: the new start would have it from its first instruction
             _ = execve(CString(program), argv.Pointer, envp.Pointer); // returns only on failure
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
         {
             // the caller reports that the port is still open
         }
+    }
+
+    /// <summary>
+    /// Takes back the permission to trace this process that <c>PR_SET_PTRACER</c> gave to other programs. A library loaded
+    /// through the diagnostics port of the first start can give it, and it lasts through the exec, so where
+    /// <c>kernel.yama.ptrace_scope</c> is 1 any program of the account could open the memory of the new start until that
+    /// one closes itself. Call it first in a program that starts with the port closed.
+    /// </summary>
+    internal static void TakeBackTracing()
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux() && DiagnosticsPortClosed)
+            {
+                _ = prctl(PrSetPtracer, 0, 0, 0, 0); // refused by a kernel without Yama, which knows no such permission
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // no permission was given this way either
+        }
+    }
+
+    /// <summary>
+    /// Returns whose programs may do everything to this process from outside its user namespace, closed or not. The kernel
+    /// gives the account that made a namespace every right over what runs in it, and a rootless container or sandbox is
+    /// one that the user's own account made. A namespace made by root (LXD, for example) lets in nobody that was kept out
+    /// before.
+    /// </summary>
+    internal static NamespaceOwner OwnerOfNamespace()
+    {
+        const string Namespaces = "/proc/self/ns", User = Namespaces + "/user";
+        try
+        {
+            string[] known = Directory.GetFileSystemEntries(Namespaces);
+            if (known.Length > 0 && !known.Contains(User))
+            {
+                return NamespaceOwner.Root; // a kernel built without user namespaces
+            }
+
+            string map = File.ReadAllText("/proc/self/uid_map");
+            if (IsFirstNamespace(map))
+            {
+                return NamespaceOwner.Root;
+            }
+
+            uint unmapped = uint.Parse(File.ReadAllText("/proc/sys/kernel/overflowuid"), CultureInfo.InvariantCulture);
+            using SafeFileHandle space = File.OpenHandle(User);
+            return OwnerOf(ioctl(space, NsGetOwnerUid, out uint owner) == 0 ? owner : null, unmapped, geteuid());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or OverflowException
+                                       or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return NamespaceOwner.Unknown;
+        }
+    }
+
+    /// <summary>Returns whether <c>/proc/self/uid_map</c> maps every id to itself, as the first namespace of the system does.
+    /// Only root can write that map for another one.</summary>
+    internal static bool IsFirstNamespace(string uidMap) =>
+        uidMap.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is ["0", "0", "4294967295"];
+
+    /// <summary>Decides, in any other namespace, from the owner as the kernel names it inside (null when it did not), the id
+    /// the kernel uses for an account that the namespace does not map, and the account of this process. An owner that is not
+    /// mapped is taken for root of the system. A mapped one counts as an account even when it is root there, because a
+    /// namespace inside a rootless container looks the same.</summary>
+    internal static NamespaceOwner OwnerOf(uint? owner, uint unmapped, uint self) =>
+        owner is not { } seen ? NamespaceOwner.Unknown
+        : seen == unmapped && self != unmapped ? NamespaceOwner.Root
+        : NamespaceOwner.Account;
+
+    /// <summary>Returns whether <c>/proc</c> is mounted so that it hides the processes this account may not trace, a closed
+    /// one among them, from the lines of <c>/proc/self/mountinfo</c>. Of several mounts the last one counts.</summary>
+    internal static bool HidesProcesses(IEnumerable<string> mountinfo)
+    {
+        const string Name = "hidepid=";
+        string? options = null;
+        foreach (string line in mountinfo)
+        {
+            // <id> <parent> <device> <root> <mount point> <options> [fields] - <type> <source> <super options>
+            string[] halves = line.Split(" - ", 2);
+            if (halves.Length == 2 && halves[0].Split(' ') is [_, _, _, _, "/proc", ..])
+            {
+                options = halves[1].Split(' ') is ["proc", _, var super] ? super : null;
+            }
+        }
+
+        return options?.Split(',').FirstOrDefault(o => o.StartsWith(Name, StringComparison.Ordinal)) is { } hidden
+               && hidden[Name.Length..] is not ("0" or "off");
     }
 
     /// <summary>Makes this process not dumpable and returns whether the kernel confirms it. Child processes are not
@@ -182,6 +289,9 @@ internal static class LinuxHardening
 
     [DllImport("libc", SetLastError = true)]
     private static extern int statx(int directory, byte[] path, int flags, uint mask, [Out] byte[] buffer);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int ioctl(SafeFileHandle file, nuint request, out uint value);
 
     [DllImport("libc")]
     private static extern uint geteuid();

@@ -11,6 +11,7 @@ internal sealed class FakeLockBus : ILockBus
     public string? SessionPath = "/org/freedesktop/login1/session/_31";
     public readonly HashSet<string> BrokenScreenSavers = [];
 
+    private TaskCompletionSource _systemEnded = new(), _sessionEnded = new();
     private Action? _onLock;
     private Action<bool>? _onSleep;
     private readonly Dictionary<string, Action<bool>> _savers = [];
@@ -41,9 +42,23 @@ internal sealed class FakeLockBus : ILockBus
         }
     }
 
-    public Task ConnectSystemAsync() => SystemBusWorks ? Done("system") : throw new InvalidOperationException("no system bus");
+    public Task<Task> ConnectSystemAsync() => SystemBusWorks ? Connected("system", ref _systemEnded) : throw new InvalidOperationException("no system bus");
 
-    public Task ConnectSessionAsync() => SessionBusWorks ? Done("session") : throw new InvalidOperationException("no session bus");
+    public Task<Task> ConnectSessionAsync() => SessionBusWorks ? Connected("session", ref _sessionEnded) : throw new InvalidOperationException("no session bus");
+
+    /// <summary>Ends the connection to the system bus: what was watched over it is not reported any more.</summary>
+    public void EndSystem()
+    {
+        (_onLock, _onSleep) = (null, null);
+        _systemEnded.SetResult();
+    }
+
+    /// <summary>Ends the connection to the session bus in the same way.</summary>
+    public void EndSession()
+    {
+        _savers.Clear();
+        _sessionEnded.SetResult();
+    }
 
     public Task<string?> FindSessionAsync() => Task.FromResult(SessionPath);
 
@@ -106,10 +121,11 @@ internal sealed class FakeLockBus : ILockBus
     /// <summary>Raises <c>ActiveChanged</c> of a screen saver interface.</summary>
     public void RaiseActiveChanged(string interfaceName, bool active) => _savers[interfaceName](active);
 
-    private Task Done(string what)
+    private Task<Task> Connected(string what, ref TaskCompletionSource ended)
     {
         Record("connect-" + what);
-        return Task.CompletedTask;
+        ended = new TaskCompletionSource();
+        return Task.FromResult<Task>(ended.Task);
     }
 
     private sealed class Release(FakeLockBus bus, string name, bool countsAsHeld) : IDisposable

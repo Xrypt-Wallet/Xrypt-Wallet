@@ -11,6 +11,10 @@ public class EnhancedSecurityTests
     private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_POINTERDOWN = 0x0246;
+    private const uint WM_POINTERUPDATE = 0x0245;
+    private const uint WM_NCPOINTERUPDATE = 0x0241;
+    private const uint WM_NCPOINTERDOWN = 0x0242;
+    private const uint WM_NCPOINTERUP = 0x0243;
     private const uint WM_CHAR = 0x0102;
     private const uint WM_MOUSEMOVE = 0x0200;
 
@@ -18,6 +22,10 @@ public class EnhancedSecurityTests
     [InlineData(WM_LBUTTONDOWN)]
     [InlineData(WM_KEYDOWN)]
     [InlineData(WM_POINTERDOWN)]
+    [InlineData(WM_POINTERUPDATE)]
+    [InlineData(WM_NCPOINTERUPDATE)]
+    [InlineData(WM_NCPOINTERDOWN)]
+    [InlineData(WM_NCPOINTERUP)]
     public void DeviceAndSystemInputIsTrusted(uint message)
     {
         Assert.True(InputTrust.IsTrusted(message, sentByAnotherThread: false, InputTrust.OriginHardware));
@@ -28,6 +36,10 @@ public class EnhancedSecurityTests
     [InlineData(WM_LBUTTONDOWN)]
     [InlineData(WM_KEYDOWN)]
     [InlineData(WM_POINTERDOWN)]
+    [InlineData(WM_POINTERUPDATE)] // the barrel button of a pen that touches
+    [InlineData(WM_NCPOINTERUPDATE)]
+    [InlineData(WM_NCPOINTERDOWN)]
+    [InlineData(WM_NCPOINTERUP)]
     public void InjectedPostedAndSentInputIsRefused(uint message)
     {
         Assert.False(InputTrust.IsTrusted(message, sentByAnotherThread: false, InputTrust.OriginInjected));   // SendInput
@@ -39,6 +51,8 @@ public class EnhancedSecurityTests
     [Theory]
     [InlineData(WM_CHAR)]
     [InlineData(WM_MOUSEMOVE)]
+    [InlineData(0x0249u)] // WM_POINTERENTER
+    [InlineData(0x024Au)] // WM_POINTERLEAVE
     [InlineData(0x000Fu)] // WM_PAINT
     public void NonActionMessagesAlwaysPass(uint message)
     {

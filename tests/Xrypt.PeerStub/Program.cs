@@ -1,8 +1,11 @@
+using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using Xrypt.App.Browser;
 using Xrypt.Engine.Browser;
 using Xrypt.Engine.Memory;
+using Xrypt.Engine.Rpc;
 
 // One end of the Browser link channel as a process of its own, started by LinuxBrowserLinkProcessTests. It answers with
 // one word on standard output, which the test reads.
@@ -15,6 +18,11 @@ using Xrypt.Engine.Memory;
 //                          that relay
 //   closed <data folder>   the running app closed the same way, but answering itself, as it must not
 //   reexec                 the app's start with Enhanced Security: starts itself again without the diagnostics port
+//   let-in exec            a first start in which something has let every program of the user trace this process, as a
+//                          library loaded through the diagnostics port can. It then starts itself again as the app does
+//   let-in start           the same, started again in another way, by a start that does first what the app does first
+//   closed-state           closes itself as the app does and says what came of it
+//   hidden-backend         starts a closed program as the wallet backend is started and says what can be seen of it
 //   handoff <data folder>  a second launch: the app's client, which checks the server before it sends
 //   handoff-longest <data folder>
 //                          the same with the longest monero: link, whose characters take six bytes each on the channel
@@ -48,6 +56,54 @@ if (args is ["reexec", ..])
 
     Console.WriteLine($"second {before} {string.Join('|', args[1..])} {Environment.GetEnvironmentVariable("XRYPT_STUB")}");
     Console.ReadLine();
+    return 0;
+}
+
+if (args is ["let-in", var again] && OperatingSystem.IsLinux())
+{
+    if (!ProcessHardening.DiagnosticsPortClosed)
+    {
+        _ = prctl(0x59616D61, nuint.MaxValue, 0, 0, 0); // PR_SET_PTRACER, PR_SET_PTRACER_ANY
+        Console.WriteLine("first");
+        Console.ReadLine();
+        if (again == "exec")
+        {
+            ProcessHardening.CloseDiagnosticsPort();
+        }
+        else
+        {
+            _ = setenv("DOTNET_EnableDiagnostics", "0", 1);
+            _ = execv(Environment.ProcessPath!, [Environment.ProcessPath, .. args, null]);
+        }
+
+        Console.WriteLine("not started again");
+        return 1;
+    }
+
+    if (again == "start")
+    {
+        ProcessHardening.TakeBackTracing();
+    }
+
+    Console.WriteLine("second");
+    Console.ReadLine();
+    return 0;
+}
+
+if (args is ["closed-state"])
+{
+    ProcessHardening.Enable();
+    Console.WriteLine($"closed={ProcessHardening.SelfProtected} contained={ProcessHardening.InsideAccountNamespace}");
+    Console.ReadLine();
+    return 0;
+}
+
+if (args is ["hidden-backend"] && OperatingSystem.IsLinux())
+{
+    using ClosedBackend.Copies copies = ClosedBackend.Prepare("/bin/sleep", null)!;
+    using Process child = Process.Start(new ProcessStartInfo(copies.Backend, "60") { UseShellExecute = false })!;
+    Console.WriteLine(await ClosedBackend.LookOnceRunningAsync(child, copies.Backend, CancellationToken.None));
+    child.Kill();
     return 0;
 }
 
@@ -153,3 +209,12 @@ switch (mode)
     default:
         return 2;
 }
+
+[DllImport("libc")]
+static extern int prctl(int option, nuint arg2, nuint arg3, nuint arg4, nuint arg5);
+
+[DllImport("libc")]
+static extern int setenv(string name, string value, int overwrite);
+
+[DllImport("libc")]
+static extern int execv(string path, string?[] arguments);

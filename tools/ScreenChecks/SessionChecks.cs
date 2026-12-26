@@ -831,16 +831,18 @@ internal static partial class Program
     }
 
     /// <summary>Checks that with Enhanced Security on, pen hover (pointer updates with no contact) is judged for activity like a
-    /// mouse move, and that none of it is dropped as an action.</summary>
+    /// mouse move, that none of it is taken for a press, and that only what does not come from a device is dropped.</summary>
     private static void CheckPenHoverIsJudgedForActivity()
     {
-        uint[] judged = [0x0200, 0x00A0, 0x0245, 0x0249, 0x024A, 0x0241, 0x0242, 0x0243];
+        uint[] judged = [0x0200, 0x00A0, 0x0245, 0x0249, 0x024A, 0x0241];
         uint[] notJudged = [0x0000, 0x0113, 0x0201, 0x0100, 0x0246];
         bool hover = judged.All(EnhancedSecurity.IsActivitySignal);
         bool others = notJudged.All(m => !EnhancedSecurity.IsActivitySignal(m));
-        bool neverDropped = judged.Where(m => m != 0x0242 && m != 0x0243).All(m => !Xrypt.Engine.Memory.InputTrust.IsAction(m));
-        Expect(hover && others && neverDropped,
-            "Pen hover ok: pointer updates of a pen are judged like mouse moves, and none is dropped.",
-            $"Pen hover: judged={hover}, others not={others}, never dropped={neverDropped}");
+        bool noPress = judged.All(m => !Xrypt.Engine.Memory.InputTrust.IsAction(m));
+        bool devicePasses = judged.All(m => !EnhancedSecurity.Drops(m, 0, sent: false, Xrypt.Engine.Memory.InputTrust.OriginHardware));
+        bool injectedDropped = judged.Where(m => EnhancedSecurity.Drops(m, 0, sent: false, Xrypt.Engine.Memory.InputTrust.OriginInjected)).SequenceEqual([0x0245u, 0x0241u]);
+        Expect(hover && others && noPress && devicePasses && injectedDropped,
+            "Pen hover ok: pointer updates of a pen are judged like mouse moves, and only those of another program are dropped.",
+            $"Pen hover: judged={hover}, others not={others}, no press={noPress}, a device passes={devicePasses}, injected updates dropped={injectedDropped}");
     }
 }

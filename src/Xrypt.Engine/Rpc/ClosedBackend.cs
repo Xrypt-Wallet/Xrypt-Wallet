@@ -4,6 +4,19 @@ using Xrypt.Engine.Memory;
 
 namespace Xrypt.Engine.Rpc;
 
+/// <summary>What a look at a backend that was started closed shows.</summary>
+internal enum BackendAccess
+{
+    /// <summary>The kernel keeps this account's programs out of it, and nobody traces it. Also a child that has ended.</summary>
+    Closed,
+
+    /// <summary>Other programs may get into it, or it never became the backend.</summary>
+    Open,
+
+    /// <summary>The system hides it from this program, so nothing can be said about it.</summary>
+    Hidden,
+}
+
 /// <summary>
 /// Starts monero-wallet-rpc on Linux so that no other program of this account can read its memory, for Enhanced
 /// Security.
@@ -97,31 +110,55 @@ internal static class ClosedBackend
     /// <summary>
     /// Waits until <paramref name="child"/> runs the program <paramref name="backend"/> (setpriv has replaced itself with
     /// it) and returns whether the kernel then keeps this account's programs out of it and none of them traces it. A
-    /// tracer that attached to the child earlier would keep its hold, so it counts as no. A child that ended returns
-    /// true: there is nothing to read, and the launch reports the exit. One that another program stopped never becomes the
-    /// backend, and counts as no.
+    /// tracer that attached to the child earlier would keep its hold, so it counts as open. A child that ended counts as
+    /// closed: there is nothing to read, and the launch reports the exit. One that another program stopped never becomes the
+    /// backend, and counts as open.
+    /// <para>
+    /// Where <c>/proc</c> hides processes (<c>hidepid</c>), a closed child is hidden from the start. That it is hidden shows
+    /// that this account may not trace it, but not whether a tracer that came earlier still does, so it does not count as
+    /// closed.
+    /// </para>
     /// </summary>
-    internal static async Task<bool> IsClosedOnceRunningAsync(Process child, string backend, CancellationToken ct)
+    internal static async Task<BackendAccess> LookOnceRunningAsync(Process child, string backend, CancellationToken ct)
     {
         string name = Path.GetFileName(backend);
         name = name.Length > 15 ? name[..15] : name; // the length the kernel keeps
         var watch = Stopwatch.StartNew();
         while (!child.HasExited)
         {
-            if (NameOf(child.Id) == name)
+            string? running = NameOf(child.Id);
+            if (running == name)
             {
-                return (LinuxHardening.IsClosed(child.Id) && !LinuxHardening.IsTraced(child.Id)) || child.HasExited;
+                return (LinuxHardening.IsClosed(child.Id) && !LinuxHardening.IsTraced(child.Id)) || child.HasExited
+                    ? BackendAccess.Closed : BackendAccess.Open;
+            }
+
+            if (running is null && !child.HasExited && IsProcHiding())
+            {
+                return BackendAccess.Hidden;
             }
 
             if (watch.Elapsed > StartLimit)
             {
-                return false;
+                return BackendAccess.Open;
             }
 
             await Task.Delay(5, ct).ConfigureAwait(false);
         }
 
-        return true;
+        return BackendAccess.Closed;
+    }
+
+    private static bool IsProcHiding()
+    {
+        try
+        {
+            return LinuxHardening.HidesProcesses(File.ReadLines("/proc/self/mountinfo"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static string? NameOf(int pid)
@@ -132,7 +169,7 @@ internal static class ClosedBackend
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return null; // it has just ended
+            return null; // it has just ended, or /proc hides it
         }
     }
 

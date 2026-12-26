@@ -9,6 +9,8 @@ namespace Xrypt.App;
 /// (<see cref="ProcessHardening"/>). It is applied once, as the program starts and before anything secret is in memory,
 /// so turning it on in Settings takes effect at the next start. A program that opened this process's memory before that
 /// moment keeps its access, as on Windows; only a debugger still attached can be seen (<see cref="Missing()"/>).
+/// Where the process cannot be closed, or a container of the user's own account makes that worthless, no wallet opens
+/// and the rest of the program goes on.
 /// <para>
 /// A process closed this way hides its <c>/proc</c> entry from the user's own programs, which costs two things. The
 /// desktop portal says that it has file dialogs and then refuses each of them, since it reads
@@ -45,15 +47,20 @@ internal static class LinuxEnhancedSecurity
     }
 
     /// <summary>Returns what does not work in this run, for the notice at start.</summary>
-    internal static List<string> Missing() => Missing(ProcessHardening.SelfProtected, ProcessHardening.SelfTraced,
-        ProcessHardening.DiagnosticsPortClosed, ProcessHardening.ChildRefused, RelayFailed);
+    internal static List<string> Missing() => Missing(ProcessHardening.SelfProtected, ProcessHardening.InsideAccountNamespace,
+        ProcessHardening.SelfTraced, ProcessHardening.DiagnosticsPortClosed, ProcessHardening.ChildRefused, RelayFailed);
 
-    internal static List<string> Missing(bool closed, bool traced, bool portClosed, bool backendOpen, bool relayFailed)
+    internal static List<string> Missing(bool closed, bool contained, bool traced, bool portClosed, bool backendOpen, bool relayFailed)
     {
         var missing = new List<string>();
         if (!closed)
         {
-            missing.Add("other programs may still read the memory of Xrypt");
+            // The Engine starts no wallet backend then (ProcessHardening.RefusesBackends), so the notice says how to go on.
+            missing.Add(contained
+                ? "Xrypt runs in a container or sandbox that does not keep programs outside it from reading its memory, so no wallet opens until you " +
+                  "start Xrypt outside of it, or turn Enhanced Security off in Settings and restart Xrypt, or start it once with --no-enhanced-security"
+                : "Xrypt could not make sure that other programs are kept out of its memory, so no wallet opens until you turn Enhanced Security off " +
+                  "in Settings and restart Xrypt, or start it once with --no-enhanced-security");
         }
 
         if (traced)

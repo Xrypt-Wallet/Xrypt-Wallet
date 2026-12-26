@@ -408,7 +408,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 Log.Error("Ending the backends before sleep did not finish cleanly", ex);
             }
 
-            _ = LockLoggedAsync(profile, "Windows went to sleep");
+            _ = LockLoggedAsync(profile, "the computer went to sleep");
         }
     }
 

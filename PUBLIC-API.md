@@ -303,14 +303,18 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
 - `ProcessHardening` (Windows and Linux). On Linux `Enable()` marks this process non-dumpable, so only root can read or
   trace it, and every monero-wallet-rpc started from then on runs closed the same way; `Track` does nothing.
   `CloseDiagnosticsPort()` starts the program again in the same process with `DOTNET_EnableDiagnostics=0` and returns
-  only when that is set already or was refused (`DiagnosticsPortClosed` tells which). `SelfTraced` is true when a
-  debugger was attached when the process was closed. On Windows `Enable()` gives this process, and every child passed
+  only when that is set already or was refused (`DiagnosticsPortClosed` tells which). `TakeBackTracing()` is the first
+  call of the program started that way: it withdraws a permission to trace the process that something in the start
+  before gave. `SelfTraced` is true when a debugger was attached when the process was closed, and
+  `InsideAccountNamespace` when the process runs in a container or sandbox of an ordinary account, whose programs
+  outside may read it all the same. `SelfProtected` is false then, and while it is, no monero-wallet-rpc starts
+  (`InvalidOperationException`). On Windows `Enable()` gives this process, and every child passed
   to `Track(process)` (before or after), an access list that lets other programs of the user only query, wait for and end it, with no opening for
   memory access or remote threads and no changing the list back. Threads keep their default access, and window hooks
   still work. `Enabled`, `SelfProtected` (whether the system applied it to this process), `ChildRefused` and the
   `ChildProtectionRefused` event (raised once, on the starting thread, the first time a child could not be protected),
   and `IsSupported`.
-- `InputTrust` (Windows): `IsAction(message)`, `IsTrusted(message, sentByAnotherThread, origin)`,
+- `InputTrust` (Windows): `IsAction(message)`, `IsPointerUpdate(message)`, `IsTrusted(message, sentByAnotherThread, origin)`,
   `IsFromDevice(sentByAnotherThread, origin)` and `IsText`, which decide the key, button, wheel, pointer and text
   messages that may act while Enhanced Security is on (device, system or UIAccess input only). `TextCredit` tracks the
   two-second window in which text may follow a key press from a device.

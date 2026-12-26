@@ -241,6 +241,190 @@ public sealed class LinuxLockMonitorTests
         Assert.Equal(2, bus.Calls.Count(c => c == "unwatch-saver"));
     }
 
+    // ------------------------------------------------------------------ a connection that ends
+
+    /// <summary>What <see cref="LinuxLockMonitor.Follow"/> said, in order.</summary>
+    private sealed class Heard
+    {
+        private readonly List<(LinuxLockStatus Status, bool Notice)> _all = [];
+
+        public void Add(LinuxLockStatus status, bool notice)
+        {
+            lock (_all)
+            {
+                _all.Add((status, notice));
+            }
+        }
+
+        public LinuxLockStatus[] All
+        {
+            get
+            {
+                lock (_all)
+                {
+                    return [.. _all.Select(h => h.Status)];
+                }
+            }
+        }
+
+        public int Notices
+        {
+            get
+            {
+                lock (_all)
+                {
+                    return _all.Count(h => h.Notice);
+                }
+            }
+        }
+    }
+
+    /// <summary>A watch that tries again every few milliseconds and tells the user after <paramref name="noticeAfter"/>.</summary>
+    private static LinuxLockMonitor MakeQuick(FakeLockBus bus, Probe probe, TimeSpan noticeAfter) =>
+        new(bus, work => probe.RunOnUi(work), () => Interlocked.Increment(ref probe.Locks), () => Interlocked.Increment(ref probe.Sleeps), TimeSpan.FromSeconds(4))
+        {
+            Pauses = [TimeSpan.Zero, TimeSpan.FromMilliseconds(5)],
+            NoticeAfter = noticeAfter,
+        };
+
+    private static readonly TimeSpan Never = TimeSpan.FromHours(1), AtOnce = TimeSpan.Zero;
+
+    [Fact]
+    public async Task ASessionBusThatEndsIsReportedAndConnectedAgain()
+    {
+        var bus = new FakeLockBus();
+        var probe = new Probe();
+        var heard = new Heard();
+        using LinuxLockMonitor monitor = MakeQuick(bus, probe, Never);
+        Assert.Null((await monitor.StartAsync()).Problem);
+        monitor.Follow(heard.Add);
+
+        bus.SessionBusWorks = false;
+        bus.EndSession();
+        Assert.True(Wait.Until(() => heard.All.Length == 1), "the end of the connection was not noticed");
+        LinuxLockStatus gone = heard.All[0];
+        Assert.True(gone.SessionLost && !gone.SystemLost);
+        Assert.Contains("lost its connection to the session bus", gone.Problem, StringComparison.Ordinal); // what Settings shows
+        Assert.True(gone.Session && gone.Sleep && gone.Delay); // logind is still followed
+
+        bus.SessionBusWorks = true;
+        Assert.True(Wait.Until(() => heard.All.Length == 2), "it did not connect again");
+        Assert.Null(heard.All[1].Problem);
+        bus.RaiseActiveChanged(FreeDesktop, true);
+        Assert.True(Wait.Until(() => probe.Locks == 1));
+        Assert.Equal(0, heard.Notices); // it was back before the user had to know
+    }
+
+    [Fact]
+    public async Task ASystemBusThatEndsIsConnectedAgainWithItsDelayLock()
+    {
+        var bus = new FakeLockBus();
+        var probe = new Probe();
+        var heard = new Heard();
+        using LinuxLockMonitor monitor = MakeQuick(bus, probe, Never);
+        await monitor.StartAsync();
+        monitor.Follow(heard.Add);
+
+        bus.EndSystem();
+        Assert.True(Wait.Until(() => heard.All.Length == 2), "it did not connect again");
+        Assert.True(heard.All[0].SystemLost && heard.All[0].Session && !heard.All[0].Sleep && !heard.All[0].Delay);
+        Assert.Contains("cannot lock when the computer sleeps", heard.All[0].Problem, StringComparison.Ordinal);
+        Assert.Null(heard.All[1].Problem);
+
+        Assert.Equal(["take", "take", "release"], bus.Calls.Where(c => c is "take" or "release").ToArray()); // the old one belongs to the bus before
+        Assert.Equal(1, bus.Held);
+        bus.RaiseLock();
+        Assert.True(Wait.Until(() => probe.Locks == 1));
+        bus.RaisePrepareForSleep(true);
+        Assert.True(Wait.Until(() => probe.Sleeps == 1 && bus.Held == 0));
+    }
+
+    [Fact]
+    public async Task ABusThatIsBackWithoutAllItHadIsNotCalledWorking()
+    {
+        var bus = new FakeLockBus();
+        var heard = new Heard();
+        using LinuxLockMonitor monitor = MakeQuick(bus, new Probe(), Never);
+        await monitor.StartAsync();
+        monitor.Follow(heard.Add);
+
+        bus.SessionPath = null; // logind is not back yet
+        bus.EndSystem();
+        Assert.True(Wait.Until(() => bus.Calls.Count(c => c == "connect-system") > 3), "it gave up after a part");
+        Assert.True(Assert.Single(heard.All).SystemLost);
+
+        bus.SessionPath = "/org/freedesktop/login1/session/_31";
+        Assert.True(Wait.Until(() => heard.All.Length == 2));
+        Assert.Null(heard.All[1].Problem);
+    }
+
+    [Fact]
+    public async Task ABusThatStaysGoneIsToldOnceAndBothTogetherNameTheIdleLock()
+    {
+        var bus = new FakeLockBus();
+        var heard = new Heard();
+        using LinuxLockMonitor monitor = MakeQuick(bus, new Probe(), AtOnce);
+        await monitor.StartAsync();
+        monitor.Follow(heard.Add);
+
+        (bus.SystemBusWorks, bus.SessionBusWorks) = (false, false);
+        bus.EndSystem();
+        bus.EndSession();
+        Assert.True(Wait.Until(() => heard.Notices == 2), "the user was not told");
+        LinuxLockStatus last = heard.All[^1];
+        Assert.False(last.Session || last.Sleep || last.Delay);
+        Assert.Contains("lost its connection to D-Bus", last.Problem, StringComparison.Ordinal);
+        Assert.Contains("The idle lock still works", last.Problem, StringComparison.Ordinal);
+
+        // One that comes back and ends again at once is tried further, and not told a second time.
+        bus.SessionBusWorks = true;
+        Assert.True(Wait.Until(() => !heard.All[^1].SessionLost));
+        bus.SessionBusWorks = false;
+        int before = heard.All.Length;
+        bus.EndSession();
+        Assert.True(Wait.Until(() => heard.All.Length > before && heard.All[^1].SessionLost));
+        bus.SessionBusWorks = true;
+        Assert.True(Wait.Until(() => !heard.All[^1].SessionLost));
+        Assert.Equal(2, heard.Notices);
+    }
+
+    [Fact]
+    public async Task WhatNeverWorkedIsNotFollowedAndNothingIsSaidAfterDispose()
+    {
+        var bus = new FakeLockBus { SessionBusWorks = false };
+        var heard = new Heard();
+        LinuxLockMonitor monitor = MakeQuick(bus, new Probe(), AtOnce);
+        await monitor.StartAsync();
+        monitor.Follow(heard.Add);
+        monitor.Dispose();
+        bus.EndSystem(); // as disposing the real bus does
+        Thread.Sleep(200);
+        Assert.Empty(heard.All);
+        Assert.Equal(1, bus.Calls.Count(c => c == "connect-system"));
+    }
+
+    [Fact]
+    public void SettingsShowWhatWorksNow()
+    {
+        try
+        {
+            ScreenLockMonitor.ReportLinux(new LinuxLockStatus(true, true, true), notice: false);
+            Assert.False(ScreenLockMonitor.Failed || ScreenLockMonitor.NothingWorks);
+
+            ScreenLockMonitor.ReportLinux(new LinuxLockStatus(true, true, true, SessionLost: true), notice: false);
+            Assert.Contains("session bus", ScreenLockMonitor.Problem, StringComparison.Ordinal);
+            ScreenLockMonitor.ReportLinux(new LinuxLockStatus(false, false, false, SystemLost: true, SessionLost: true), notice: false);
+            Assert.True(ScreenLockMonitor.Failed && ScreenLockMonitor.NothingWorks);
+
+            ScreenLockMonitor.ReportLinux(new LinuxLockStatus(true, true, true), notice: false);
+            Assert.False(ScreenLockMonitor.Failed || ScreenLockMonitor.NothingWorks);
+        }
+        finally
+        {
+            ScreenLockMonitor.Report(session: true, sleep: true, problem: null);
+        }
+    }
+
     [Fact]
     public void TheMessagesAreClosableProsePlainAndDifferent()
     {
@@ -248,6 +432,8 @@ public sealed class LinuxLockMonitorTests
         [
             LinuxLockMonitor.Describe(false, true, true), LinuxLockMonitor.Describe(true, false, true),
             LinuxLockMonitor.Describe(false, false, false), LinuxLockMonitor.Describe(true, true, false),
+            LinuxLockMonitor.DescribeLost(true, true, false, true), LinuxLockMonitor.DescribeLost(false, true, false, true),
+            LinuxLockMonitor.DescribeLost(true, false, true, false), LinuxLockMonitor.DescribeLost(false, false, true, true),
         ];
 
         Assert.Null(LinuxLockMonitor.Describe(true, true, true));

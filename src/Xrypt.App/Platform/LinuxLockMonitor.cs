@@ -7,11 +7,12 @@ namespace Xrypt.App;
 /// that and says which part does not work.</summary>
 internal interface ILockBus : IDisposable
 {
-    /// <summary>Connects to the system bus, where logind lives.</summary>
-    Task ConnectSystemAsync();
+    /// <summary>Connects to the system bus, where logind lives, in place of a connection made before. The task it returns
+    /// completes when the connection ends, and nothing watched over it is reported from then on.</summary>
+    Task<Task> ConnectSystemAsync();
 
-    /// <summary>Connects to the session bus, where the screen savers live.</summary>
-    Task ConnectSessionAsync();
+    /// <summary>Connects to the session bus, where the screen savers live, in the same way.</summary>
+    Task<Task> ConnectSessionAsync();
 
     /// <summary>Returns the logind object path of the session this program runs in, or null when logind does not know
     /// it (a program started outside any login session).</summary>
@@ -36,14 +37,18 @@ internal interface ILockBus : IDisposable
     Task<IDisposable> WatchScreenSaverAsync(string interfaceName, Action<bool> onActiveChanged);
 }
 
-/// <summary>What the Linux watch could set up.</summary>
+/// <summary>What the Linux watch does now.</summary>
 /// <param name="Session">Whether a session lock or a screen saver can be reported.</param>
 /// <param name="Sleep">Whether the sleep notice of logind can be reported.</param>
 /// <param name="Delay">Whether the delay inhibitor lock is held, which keeps logind waiting for the lock.</param>
-internal readonly record struct LinuxLockStatus(bool Session, bool Sleep, bool Delay)
+/// <param name="SystemLost">Whether the connection to the system bus worked, has ended and is not back yet.</param>
+/// <param name="SessionLost">The same for the session bus.</param>
+internal readonly record struct LinuxLockStatus(bool Session, bool Sleep, bool Delay, bool SystemLost = false, bool SessionLost = false)
 {
     /// <summary>Gets the message for the user about what does not work, or null when everything does.</summary>
-    public string? Problem => LinuxLockMonitor.Describe(Session, Sleep, Delay);
+    public string? Problem => SystemLost || SessionLost
+        ? LinuxLockMonitor.DescribeLost(Session, Sleep, SystemLost, SessionLost)
+        : LinuxLockMonitor.Describe(Session, Sleep, Delay);
 }
 
 /// <summary>The Linux part of <see cref="ScreenLockMonitor"/>: locks the wallet when this login session locks and
@@ -59,7 +64,11 @@ internal readonly record struct LinuxLockStatus(bool Session, bool Sleep, bool D
 /// logind wait after that signal until the lock is released (up to <c>InhibitDelayMaxSec</c>, 5 seconds by default).
 /// The watch locks first and releases the inhibitor lock only afterwards, and takes it again on
 /// <c>PrepareForSleep(false)</c>, which is the rule of the Windows part too: the key is zeroed before the system is
-/// told it may go on.</summary>
+/// told it may go on.
+///
+/// A connection to a bus can end while the program runs (the bus restarts, for example), and with it everything watched
+/// over it. <see cref="Follow"/> notices that, connects again and says what does not work meanwhile. A signal sent while
+/// there is no connection is missed.</summary>
 internal sealed class LinuxLockMonitor : IDisposable
 {
     /// <summary>The longest the sleep handler is waited for: less than the 5 seconds logind allows a delay lock.</summary>
@@ -68,12 +77,51 @@ internal sealed class LinuxLockMonitor : IDisposable
     /// <summary>The screen saver interfaces watched, with their usual services on the session bus.</summary>
     internal static readonly string[] ScreenSavers = ["org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver"];
 
+    /// <summary>The pauses before each new try to connect after a connection ended; the last one repeats. They start over
+    /// once a connection has lasted for <see cref="Settled"/>, so one that keeps ending is not tried without a pause.</summary>
+    internal TimeSpan[] Pauses { get; init; } = [TimeSpan.Zero, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30)];
+
+    /// <summary>How long a connection may be gone before the user is told.</summary>
+    internal TimeSpan NoticeAfter { get; init; } = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan Settled = TimeSpan.FromMinutes(1);
+
+    /// <summary>The parts of the watch, each on one of the two connections.</summary>
+    [Flags]
+    private enum Part
+    {
+        None = 0,
+        Lock = 1,
+        Sleep = 2,
+        Delay = 4,
+        Savers = 8,
+    }
+
+    /// <summary>One bus connection and what is watched over it.</summary>
+    private sealed class Link(string name, Func<Link, Task<Part>> setUp)
+    {
+        public string Name => name;
+        public readonly List<IDisposable> Watches = [];
+
+        /// <summary>The parts that worked at the start.</summary>
+        public Part Works;
+
+        /// <summary>Whether they stopped working and are not all back.</summary>
+        public volatile bool Lost;
+
+        /// <summary>Completes when the connection ends.</summary>
+        public Task Ended = Task.CompletedTask;
+
+        public Task<Part> SetUpAsync() => setUp(this);
+    }
+
     private readonly ILockBus _bus;
     private readonly Func<Action, Task> _onUiThread;
     private readonly Action _locking, _sleeping;
     private readonly TimeSpan _sleepWait;
-    private readonly object _gate = new();
-    private readonly List<IDisposable> _watches = [];
+    private readonly object _gate = new(), _telling = new();
+    private readonly Link _system, _session;
+    private readonly CancellationTokenSource _stop = new();
     private IDisposable? _delay;
     private bool _disposed;
 
@@ -90,38 +138,161 @@ internal sealed class LinuxLockMonitor : IDisposable
         _locking = locking;
         _sleeping = sleeping;
         _sleepWait = sleepWait;
+        _system = new Link("system bus", SetUpSystemAsync);
+        _session = new Link("session bus", SetUpSessionAsync);
     }
 
     /// <summary>Connects and subscribes. Never throws: a part that cannot be set up is left out of the result, which
     /// <see cref="LinuxLockStatus.Problem"/> turns into a message.</summary>
     public async Task<LinuxLockStatus> StartAsync()
     {
-        bool session = false, sleep = false, delay = false;
-        if (await Attempt("connecting to the system bus", _bus.ConnectSystemAsync).ConfigureAwait(false))
+        _system.Works = await _system.SetUpAsync().ConfigureAwait(false);
+        _session.Works = await _session.SetUpAsync().ConfigureAwait(false);
+        return Status();
+    }
+
+    /// <summary>Keeps up what <see cref="StartAsync"/> set up, for as long as this object lives: when a connection ends, it
+    /// connects again until everything that worked over it works again. <paramref name="changed"/> hears each change of the
+    /// status, in order, with true when the user is to be told: a connection stays gone, and that was not said a moment
+    /// ago.</summary>
+    public void Follow(Action<LinuxLockStatus, bool> changed)
+    {
+        foreach (Link link in (Link[])[_system, _session])
+        {
+            if (link.Works != Part.None)
+            {
+                _ = KeepUpAsync(link, changed);
+            }
+        }
+    }
+
+    private async Task KeepUpAsync(Link link, Action<LinuxLockStatus, bool> changed)
+    {
+        int tries = 0;
+        bool told = false;
+        while (true)
+        {
+            long since = Environment.TickCount64;
+            await link.Ended.ConfigureAwait(ConfigureAwaitOptions.ForceYielding | ConfigureAwaitOptions.SuppressThrowing); // off the thread of the bus library
+            if (_stop.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (Environment.TickCount64 - since > Settled.TotalMilliseconds)
+            {
+                (tries, told) = (0, false);
+            }
+
+            Log.Warn("The connection of the lock watch to the " + link.Name + " ended. Connecting again.");
+            Tell(link, lost: true, changed, notice: false);
+
+            Task<int> back = RestoreAsync(link, tries);
+            if (!told && await Task.WhenAny(back, Task.Delay(NoticeAfter, _stop.Token)).ConfigureAwait(false) != back)
+            {
+                told = true;
+                Tell(link, lost: true, changed, notice: true);
+            }
+
+            tries = await back.ConfigureAwait(false);
+            if (_stop.IsCancellationRequested)
+            {
+                return;
+            }
+
+            Log.Info("The lock watch is connected to the " + link.Name + " again.");
+            Tell(link, lost: false, changed, notice: false);
+        }
+    }
+
+    /// <summary>Connects again until everything that worked at the start works again, and returns the number of tries so far.
+    /// A try that brings back only a part keeps that part until the next one.</summary>
+    private async Task<int> RestoreAsync(Link link, int tries)
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            await Task.Delay(Pauses[Math.Min(tries++, Pauses.Length - 1)], _stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            List<IDisposable> old;
+            lock (_gate)
+            {
+                old = [.. link.Watches];
+                link.Watches.Clear();
+            }
+
+            old.ForEach(DisposeQuietly);
+            if (!_stop.IsCancellationRequested && (await link.SetUpAsync().ConfigureAwait(false) & link.Works) == link.Works)
+            {
+                break;
+            }
+        }
+
+        return tries;
+    }
+
+    private void Tell(Link link, bool lost, Action<LinuxLockStatus, bool> changed, bool notice)
+    {
+        lock (_telling)
+        {
+            link.Lost = lost;
+            if (_stop.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                changed(Status(), notice);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Reporting the lock watch failed: " + ex.GetType().Name); // it goes on watching
+            }
+        }
+    }
+
+    private LinuxLockStatus Status()
+    {
+        Part now = (_system.Lost ? Part.None : _system.Works) | (_session.Lost ? Part.None : _session.Works);
+        return new LinuxLockStatus((now & (Part.Lock | Part.Savers)) != 0, (now & Part.Sleep) != 0, (now & Part.Delay) != 0, _system.Lost, _session.Lost);
+    }
+
+    private async Task<Part> SetUpSystemAsync(Link link)
+    {
+        Part works = Part.None;
+        if (await Attempt("connecting to the system bus", async () => link.Ended = await _bus.ConnectSystemAsync().ConfigureAwait(false)).ConfigureAwait(false))
         {
             string? sessionPath = null;
             await Attempt("finding this session in logind", async () => sessionPath = await _bus.FindSessionAsync().ConfigureAwait(false)).ConfigureAwait(false);
-            if (sessionPath is not null)
+            if (sessionPath is not null
+                && await Attempt("watching the session lock", async () => Keep(link, await _bus.WatchSessionLockAsync(sessionPath, OnLock).ConfigureAwait(false))).ConfigureAwait(false))
             {
-                session = await Attempt("watching the session lock", async () => Keep(await _bus.WatchSessionLockAsync(sessionPath, OnLock).ConfigureAwait(false))).ConfigureAwait(false);
+                works |= Part.Lock;
             }
 
-            sleep = await Attempt("watching sleep", async () => Keep(await _bus.WatchSleepAsync(OnPrepareForSleep).ConfigureAwait(false))).ConfigureAwait(false);
-            if (sleep)
+            if (await Attempt("watching sleep", async () => Keep(link, await _bus.WatchSleepAsync(OnPrepareForSleep).ConfigureAwait(false))).ConfigureAwait(false))
             {
-                delay = await TakeDelayAsync().ConfigureAwait(false);
+                works |= Part.Sleep | (await TakeDelayAsync().ConfigureAwait(false) ? Part.Delay : Part.None);
             }
         }
 
-        if (await Attempt("connecting to the session bus", _bus.ConnectSessionAsync).ConfigureAwait(false))
+        return works;
+    }
+
+    private async Task<Part> SetUpSessionAsync(Link link)
+    {
+        Part works = Part.None;
+        if (await Attempt("connecting to the session bus", async () => link.Ended = await _bus.ConnectSessionAsync().ConfigureAwait(false)).ConfigureAwait(false))
         {
             foreach (string name in ScreenSavers)
             {
-                session |= await Attempt("watching " + name, async () => Keep(await _bus.WatchScreenSaverAsync(name, OnScreenSaver).ConfigureAwait(false))).ConfigureAwait(false);
+                if (await Attempt("watching " + name, async () => Keep(link, await _bus.WatchScreenSaverAsync(name, OnScreenSaver).ConfigureAwait(false))).ConfigureAwait(false))
+                {
+                    works |= Part.Savers;
+                }
             }
         }
 
-        return new LinuxLockStatus(session, sleep, delay);
+        return works;
     }
 
     /// <summary>Returns the message for the user about what does not work, or null when everything does.</summary>
@@ -135,6 +306,21 @@ internal sealed class LinuxLockMonitor : IDisposable
             _ => "Xrypt could not reach logind or a screen saver service over D-Bus, so it cannot lock when the session locks or the computer sleeps. The idle lock still works, with its time set in Settings.",
         };
 
+    /// <summary>Returns the message for the user while a connection that worked is gone. It also holds once the connection is
+    /// back, because it may still be on the screen then.</summary>
+    internal static string DescribeLost(bool session, bool sleep, bool systemLost, bool sessionLost)
+    {
+        string bus = systemLost && sessionLost ? "D-Bus" : systemLost ? "the system bus" : "the session bus";
+        (string cannot, string still) = (session, sleep) switch
+        {
+            (false, false) => ("it cannot lock when the session locks or the computer sleeps", "The"),
+            (false, true) => ("it cannot lock when the session locks", "It still locks when the computer sleeps, and the"),
+            (true, false) => ("it cannot lock when the computer sleeps", "It still locks when the session locks, and the"),
+            (true, true) => ("it may not notice that the session locks", "It still locks when the computer sleeps, and the"),
+        };
+        return $"Xrypt lost its connection to {bus} and keeps trying to restore it. Until then {cannot}. {still} idle lock still works, with its time set in Settings.";
+    }
+
     private static string Refused(string what, string why, string still) =>
         $"Xrypt cannot lock when {what}, because {why}. It still locks when {still}, and the idle lock still works, with its time set in Settings.";
 
@@ -145,8 +331,9 @@ internal sealed class LinuxLockMonitor : IDisposable
         lock (_gate)
         {
             _disposed = true;
-            all = [.. _watches];
-            _watches.Clear();
+            all = [.. _system.Watches, .. _session.Watches];
+            _system.Watches.Clear();
+            _session.Watches.Clear();
             if (_delay is not null)
             {
                 all.Add(_delay);
@@ -154,11 +341,8 @@ internal sealed class LinuxLockMonitor : IDisposable
             }
         }
 
-        foreach (IDisposable item in all)
-        {
-            DisposeQuietly(item);
-        }
-
+        _stop.Cancel();
+        all.ForEach(DisposeQuietly);
         _bus.Dispose();
     }
 
@@ -232,23 +416,27 @@ internal sealed class LinuxLockMonitor : IDisposable
     private async Task<bool> TakeDelayAsync()
     {
         IDisposable? taken = null;
-        bool ok = await Attempt("taking the sleep delay lock", async () => taken = await _bus.TakeSleepDelayAsync().ConfigureAwait(false)).ConfigureAwait(false);
+        await Attempt("taking the sleep delay lock", async () => taken = await _bus.TakeSleepDelayAsync().ConfigureAwait(false)).ConfigureAwait(false);
         if (taken is null)
         {
             return false;
         }
 
+        // One held from before may belong to a logind that is gone, so the new one takes its place.
+        IDisposable? spare;
+        bool held;
         lock (_gate)
         {
-            if (!_disposed && _delay is null)
-            {
-                _delay = taken;
-                return ok;
-            }
+            held = !_disposed;
+            (spare, _delay) = held ? (_delay, taken) : (taken, _delay);
         }
 
-        DisposeQuietly(taken); // disposed meanwhile, or one is held already
-        return ok && !_disposed;
+        if (spare is not null)
+        {
+            DisposeQuietly(spare);
+        }
+
+        return held;
     }
 
     private void ReleaseDelay()
@@ -266,13 +454,13 @@ internal sealed class LinuxLockMonitor : IDisposable
         }
     }
 
-    private bool Keep(IDisposable watch)
+    private bool Keep(Link link, IDisposable watch)
     {
         lock (_gate)
         {
             if (!_disposed)
             {
-                _watches.Add(watch);
+                link.Watches.Add(watch);
                 return true;
             }
         }
@@ -290,8 +478,9 @@ internal sealed class LinuxLockMonitor : IDisposable
         }
         catch (Exception ex)
         {
-            // The exception type only: a D-Bus error text can carry names from the system.
-            Log.Warn("The lock watch failed while " + what + ": " + ex.GetType().Name);
+            // The exception type only: a D-Bus error text can carry names from the system. Once, because a connection that
+            // stays gone is tried again and again.
+            Log.WarnOnce("lock-watch-" + what, "The lock watch failed while " + what + ": " + ex.GetType().Name);
             return false;
         }
     }

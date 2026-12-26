@@ -25,7 +25,8 @@ internal static partial class ScreenLockMonitor
     public static event Action? SystemSleeping;
 
     /// <summary>Raised on the UI thread when a part that finishes starting after <see cref="Attach"/> returned (Linux,
-    /// which talks to D-Bus) found something that does not work. The message is the same as <see cref="Problem"/>.</summary>
+    /// which talks to D-Bus) found something that does not work, then or later. The message is the same as <see
+    /// cref="Problem"/>.</summary>
     public static event Action<string>? ProblemFound;
 
     /// <summary>Gets a message for the user about what does not work, or null. The system may refuse to report session
@@ -91,19 +92,26 @@ internal static partial class ScreenLockMonitor
     {
         try
         {
-            LinuxLockStatus status = await monitor.StartAsync().ConfigureAwait(false);
-            string? problem = status.Problem;
-            Report(status.Session, status.Sleep, problem);
-            if (problem is not null)
-            {
-                Log.Warn("Linux does not report all session locks or sleep (session " + (status.Session ? "ok" : "no") + ", sleep " + (status.Sleep ? "ok" : "no") + ", sleep delay lock " + (status.Delay ? "ok" : "no") + ").");
-                Dispatcher.UIThread.Post(() => ProblemFound?.Invoke(problem));
-            }
+            ReportLinux(await monitor.StartAsync().ConfigureAwait(false), notice: true);
+            monitor.Follow(ReportLinux); // only now, so that the first report cannot replace a later one
         }
         catch (Exception ex)
         {
             // StartAsync does not throw; this keeps a bug in it from ending the program.
             Log.Warn("Starting the lock watch failed: " + ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Takes over what the Linux watch does now, so Settings shows it, and raises <see cref="ProblemFound"/> when
+    /// something does not work and <paramref name="notice"/> says that the user is to hear of it.</summary>
+    internal static void ReportLinux(LinuxLockStatus status, bool notice)
+    {
+        string? problem = status.Problem;
+        Report(status.Session, status.Sleep, problem);
+        if (problem is not null && notice)
+        {
+            Log.Warn("Linux does not report all session locks or sleep (session " + (status.Session ? "ok" : "no") + ", sleep " + (status.Sleep ? "ok" : "no") + ", sleep delay lock " + (status.Delay ? "ok" : "no") + ").");
+            Dispatcher.UIThread.Post(() => ProblemFound?.Invoke(problem));
         }
     }
 
