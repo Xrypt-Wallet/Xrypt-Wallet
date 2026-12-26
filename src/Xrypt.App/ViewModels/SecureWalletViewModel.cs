@@ -513,6 +513,10 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
         {
             // the screen was left or the vault locked, so there is nothing to open or show
         }
+        catch (MoneroProcessManager.BackendNotClosedException ex)
+        {
+            Error = ex.Message; // no backend started, so the passphrase was never tried
+        }
         catch (Exception ex)
         {
             Error = "No wallet could be opened with that passphrase: " + ex.Message;

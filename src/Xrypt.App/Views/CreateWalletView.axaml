@@ -359,7 +359,7 @@
                                         <TextBlock Text="Erase the real wallet when the duress password is used" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     </CheckBox>
                                     <TextBlock Foreground="{DynamicResource TextOnDanger}" Margin="30,0,0,0"
-                                               Text="Using the duress password to unlock or change a password permanently deletes the real wallet on this computer, including local restore copies. Back up the real seed elsewhere first. Do not test the duress password with this option on."/>
+                                               Text="Using the duress password to unlock or change a password permanently deletes the real wallet on this computer, including local restore copies. Back up the real seed, and its passphrase if it has one, elsewhere first. Do not test the duress password with this option on."/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

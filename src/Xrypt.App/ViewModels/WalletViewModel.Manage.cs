@@ -616,15 +616,31 @@ public sealed partial class WalletViewModel
     /// character above U+FFFF, stored by Xrypt 1.0.2 or earlier). Backup then says so in place of "restores anywhere".</summary>
     public bool SeedRestoresOnlyHere => PassphrasePolicy.RestoresDifferentlyElsewhere(_secrets.SeedOffset);
 
-    /// <summary>Gets the short line of the backup note: the seed restores this wallet anywhere, or only here.</summary>
-    public string BackupNoteSummary => SeedRestoresOnlyHere
-        ? "The seed and passphrase restore this wallet only in Xrypt. Keep them offline."
-        : "The seed restores this wallet anywhere. Keep it offline.";
+    /// <summary>Gets whether the seed alone opens a different wallet.</summary>
+    private bool SeedNeedsPassphrase => _secrets.Kind == WalletKind.Seed && _secrets.SeedOffset.Length > 0;
+
+    /// <summary>Gets the short line of the backup note: what restores this wallet, by its kind, and whether that works
+    /// anywhere or only here.</summary>
+    public string BackupNoteSummary =>
+        SeedRestoresOnlyHere ? "The seed and passphrase restore this wallet only in Xrypt. Keep them offline."
+        : SeedNeedsPassphrase ? "The seed restores this wallet only together with its passphrase. Keep both offline."
+        : _secrets.Kind switch
+        {
+            WalletKind.Seed => "The seed restores this wallet anywhere. Keep it offline.",
+            WalletKind.Keys => "The main address and both private keys restore this wallet anywhere. Keep them offline.",
+            _ => "The main address and the private view key restore this watch-only wallet. They cannot spend.",
+        };
 
     /// <summary>Gets the explanation behind the backup note.</summary>
-    public string BackupNoteDetail => SeedRestoresOnlyHere
-        ? "Other Monero software restores a different wallet from this seed and passphrase. Move the funds to a new wallet. Write the seed down on paper and keep it offline; never enter it on a website or in a chat."
-        : "Any Monero wallet can restore this wallet from the seed. Write it down on paper and keep it offline; never enter it on a website or in a chat.";
+    public string BackupNoteDetail =>
+        SeedRestoresOnlyHere ? "Other Monero software restores a different wallet from this seed and passphrase. Move the funds to a new wallet. Write the seed down on paper and keep it offline; never enter it on a website or in a chat."
+        : SeedNeedsPassphrase ? "Any Monero wallet can restore this wallet from the seed and its passphrase. The seed alone opens a different wallet. Write both down on paper and keep them offline; never enter them on a website or in a chat."
+        : _secrets.Kind switch
+        {
+            WalletKind.Seed => "Any Monero wallet can restore this wallet from the seed. Write it down on paper and keep it offline; never enter it on a website or in a chat.",
+            WalletKind.Keys => "This wallet was added from its keys. Any Monero wallet can restore it from its main address, private view key and private spend key, which Show wallet info lists. Write them down on paper and keep them offline; never enter them on a website or in a chat.",
+            _ => "Any Monero wallet can watch the same payments with the main address and the private view key, which Show wallet info lists. Spending needs the seed or the spend key of this wallet, which this vault does not hold.",
+        };
 
     [ObservableProperty] private string _revealedViewKey = string.Empty;
     [ObservableProperty] private string _revealedSpendKey = string.Empty;
@@ -668,12 +684,11 @@ public sealed partial class WalletViewModel
         WipeRevealedSecrets();
         int epoch = _revealEpoch;
         bool StillWanted() => epoch == _revealEpoch && ShowManage && !_disposed;
-        PasswordCheck check = await _profile.CheckPasswordAsync(password);
-        if (!check.IsRight)
+        if (await WrongPasswords.ProblemAsync(() => _profile.CheckPasswordAsync(password)) is { } problem)
         {
             if (StillWanted())
             {
-                Notice(WrongPasswords.Refusal("Wrong password.", check), error: true);
+                Notice(problem, error: true);
             }
 
             return;
@@ -1193,20 +1208,30 @@ public sealed partial class WalletViewModel
 
     [ObservableProperty] private string _removeConfirmName = string.Empty;
 
-    /// <summary>Gets what removing the wallet loses. Its payment records go with it, and their proof keys cannot be
-    /// computed again from the seed, so the warning counts them, and the payments still waiting to be checked.</summary>
+    /// <summary>Gets what removing the wallet loses and what brings it back, by its kind. Its payment records go with it, and
+    /// their proof keys cannot be computed again from the seed or the keys, so the warning counts them, and the payments still
+    /// waiting to be checked.</summary>
     public string RemoveWarning
     {
         get
         {
-            string text = "The wallet is taken out of this vault. Its funds remain on the blockchain, but you can only reach them again with the seed written down.";
+            string text = "The wallet is taken out of this vault. " + (
+                SeedRestoresOnlyHere ? "Its funds remain on the blockchain, but you can only reach them again in Xrypt, with both the seed and its passphrase written down."
+                : SeedNeedsPassphrase ? "Its funds remain on the blockchain, but you can only reach them again with both the seed and its passphrase written down. The seed alone opens a different wallet."
+                : _secrets.Kind switch
+                {
+                    WalletKind.Seed => "Its funds remain on the blockchain, but you can only reach them again with the seed written down.",
+                    WalletKind.Keys => "Its funds remain on the blockchain, but you can only reach them again with its main address and both private keys written down, or with its seed if you have it.",
+                    _ => "It only watches, so its funds are not touched. To watch them here again you need its main address and private view key.",
+                });
+            string backup = _secrets.Kind == WalletKind.Seed ? "the seed" : "the keys";
             int records = _secrets.Payments.Count;
             int toCheck = _secrets.Payments.Values.Count(p => p.NeedsCheck);
             if (records > 0)
             {
                 text += records == 1
-                    ? " The proof key of the 1 payment it recorded goes with it, and the seed cannot recreate it."
-                    : $" The proof keys of the {records} payments it recorded go with it, and the seed cannot recreate them.";
+                    ? $" The proof key of the 1 payment it recorded goes with it, and {backup} cannot recreate it."
+                    : $" The proof keys of the {records} payments it recorded go with it, and {backup} cannot recreate them.";
             }
 
             if (toCheck > 0)
@@ -1221,7 +1246,7 @@ public sealed partial class WalletViewModel
     }
 
     /// <summary>Removes this wallet from the vault. It needs both the password and the typed name,
-    /// because the seed is lost for good unless it was written down somewhere.</summary>
+    /// because the seed or the keys are lost for good unless they were written down somewhere.</summary>
     [RelayCommand]
     private async Task RemoveWalletAsync()
     {

@@ -383,7 +383,7 @@ screen, the current password asked for a password change counts with the lock sc
   file another program holds open, is finished at the next start, and until then the lock screen stays
   grayed out and Settings cannot be opened. That takes a mark in `attempts.json`, written before the first file goes.
   A mark that cannot be written does not stop the destroy, but one that is then cut short is not finished by itself.
-  Funds can be recovered only from the seeds or an exported backup.
+  Funds can be recovered only from the seed (and passphrase) or the keys of each wallet, or from an exported backup.
 - **It is a hazard.** Anyone who can type at the lock screen (a child, a coworker, a script driving the
   window) can set it off. Keep the seeds on paper.
 
@@ -980,8 +980,9 @@ free, any program of the session can take it, but it can only make the wallet lo
 that does not carry one yes or no is ignored. Where there is no system bus, no logind, or no session bus (a container, a
 minimal desktop), the program says so with a notice and in Settings, naming which part does not work (the session lock, the
 sleep, or the sleep delay lock), and the idle lock still applies. A connection to a bus can also end while the program runs,
-when the bus restarts for example. The program notices that and connects again. Settings opened in the meantime say so, and
-a notice does when it takes longer than 5 seconds. A lock or a sleep announced while there is no connection is missed.
+when the bus restarts for example. The program notices that and connects again. Settings say so at once, and a notice does
+when it takes longer than 5 seconds. When a connection comes back after such a notice and ends again within a minute, the
+next notice comes after a minute without one. A lock or a sleep announced while there is no connection is missed.
 A session started by a service or a cron job is in no login session, so logind's `Lock` is not followed there, and the
 screen saver watch and the sleep watch still are.
 
@@ -2123,8 +2124,8 @@ the default of Ubuntu and others, only a program that started Xrypt can, but any
 full dump of Xrypt, or its own library loaded into it, through the .NET diagnostics port. With it on:
 
 - **Xrypt** starts itself again with the diagnostics port closed (`DOTNET_EnableDiagnostics=0`, which also turns the
-  profiler variables off), takes back the permission to trace it that something in the first start may have given
-  (`PR_SET_PTRACER`), and then marks itself non-dumpable (`PR_SET_DUMPABLE`) before anything secret is in memory.
+  profiler variables off), takes back a permission to trace it that something in the first start may have given and left
+  behind (`PR_SET_PTRACER`), and then marks itself non-dumpable (`PR_SET_DUMPABLE`) before anything secret is in memory.
   The kernel then refuses all of the above to every program but root, the one that started Xrypt included.
 - **monero-wallet-rpc** runs from a sealed copy in memory (`memfd`) that may be run and not read (mode `0100`). The kernel
   starts such a program non-dumpable, so it is closed from its first instruction. Its configuration, with the login, is
@@ -2136,7 +2137,7 @@ full dump of Xrypt, or its own library loaded into it, through the .NET diagnost
   [Browser link](#browser-link)).
 
 It takes effect at the next start, after Settings are saved. If the Browser link does not work, Xrypt says so in a notice at
-start and goes on. If Xrypt cannot close itself, because the system refuses or because it runs in a container of your own
+start and goes on. If Xrypt finds that it is not closed, because the system refuses or because it runs in a container of your own
 account (see below), it opens no wallet and the notice says so. Everything else still works, so you can turn the setting off in
 Settings and restart Xrypt. Started with `--no-enhanced-security`, Xrypt turns it off itself.
 
@@ -2161,7 +2162,9 @@ It does not stop:
   configuration files from which the system's libraries load code (`LD_PRELOAD`, for example);
 - a program that got into Xrypt in the moment between its start and its closing itself, for example as a debugger or by
   opening its memory. It keeps that access. Until Xrypt has started itself again its diagnostics port is open, so any
-  program running as you can get in then, whatever `ptrace_scope` says. `DOTNET_EnableDiagnostics=0` in the environment
+  program running as you can get in then, whatever `ptrace_scope` says. A library loaded that way that keeps working against
+  Xrypt until the restart, by giving the permission to trace it again and again, for example, is not stopped by taking the
+  permission back. `DOTNET_EnableDiagnostics=0` in the environment
   of your account closes that way in, because Xrypt then starts with the port closed. What is left is the time until
   Xrypt closes itself, in which only a program that started it can open its memory where `ptrace_scope` is 1.
   Xrypt reports a debugger that is still attached, and cannot see the rest. The backend has no such moment;

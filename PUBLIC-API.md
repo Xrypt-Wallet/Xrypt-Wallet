@@ -319,7 +319,7 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
   before gave. `SelfTraced` is true when a debugger was attached when the process was closed, and
   `InsideAccountNamespace` when the process runs in a container or sandbox of an ordinary account, whose programs
   outside may read it all the same. `SelfProtected` is false then, and while it is, no monero-wallet-rpc starts
-  (`InvalidOperationException`). On Windows `Enable()` gives this process, and every child passed
+  (`MoneroProcessManager.BackendNotClosedException`, an `InvalidOperationException` whose message is fit to show). On Windows `Enable()` gives this process, and every child passed
   to `Track(process)` (before or after), an access list that lets other programs of the user only query, wait for and end it, with no opening for
   memory access or remote threads and no changing the list back. Threads keep their default access, and window hooks
   still work. `Enabled`, `SelfProtected` (whether the system applied it to this process), `ChildRefused` and the
@@ -582,7 +582,9 @@ answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddre
 - Each probe above also takes a `pin` (`ProbeDaemonInfoAsync(daemonUrl, proxy, pin)` and the like). With one, the node
   is accepted only when its leaf certificate is the pinned one, whatever its chain or name (the rule wallet-rpc
   applies), and any other certificate raises `NodeCertificateChangedException` with the `Fingerprint` the node showed,
-  which `IsUnverifiedTls` never counts as an unverified certificate. `ReadCertificateAsync(daemonUrl, proxy)` runs the
+  which `IsUnverifiedTls` never counts as an unverified certificate. `IsUnverifiedTls` is true for any failed handshake, a
+  port that speaks plain HTTP included; `ShowsItsOwnCertificateAsync(failure, daemonUrl, proxy)` then reads the certificate
+  by the same route and is true only for a node that shows one no authority vouches for. `ReadCertificateAsync(daemonUrl, proxy)` runs the
   TLS handshake of an `https://` node only, refuses it, and returns the `NodeCertificate` it showed (`Fingerprint`,
   `IssuedTo`, `IssuedBy`, `ValidUntil`, `Vouched` when a trusted authority vouches for it and the name), so the node
   receives no request. None of these handshakes downloads a certificate or revocation data (the chain is built from

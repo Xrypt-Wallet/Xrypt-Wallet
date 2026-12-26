@@ -153,7 +153,7 @@
         <Grid Grid.Row="1">
             <!-- The sections stay in place while the page scrolls (above it in the stack, first in tab order) -->
             <Grid MaxWidth="1040" Margin="28,20,28,0" ColumnDefinitions="200,*" VerticalAlignment="Top" Panel.ZIndex="1">
-                <ListBox Grid.Column="0" Classes="rail" SelectedIndex="{Binding Section}"
+                <ListBox x:Name="Rail" Grid.Column="0" Classes="rail" SelectedIndex="{Binding Section}"
                          AutomationProperties.AutomationId="Settings.Sections" AutomationProperties.Name="Settings sections">
                     <ListBoxItem AutomationProperties.AutomationId="Settings.Section.Backend" AutomationProperties.Name="Backend">
                         <Grid ColumnDefinitions="Auto,10,*,Auto">
@@ -449,15 +449,15 @@
                                     <Grid ColumnDefinitions="*,Auto" AutomationProperties.AutomationId="Settings.SystemLockPanel">
                                         <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center"
                                                       AutomationProperties.AutomationId="Settings.LockWhenSystemLocks" AutomationProperties.Name="Lock when the system locks or goes to sleep"
-                                                      IsChecked="{Binding LockWhenSystemLocksShown}" IsEnabled="{x:Static vm:SettingsViewModel.SystemLockSupported}"/>
+                                                      IsChecked="{Binding LockWhenSystemLocksShown}" IsEnabled="{Binding SystemLockSupported}"/>
                                         <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="Lock when the system locks or goes to sleep" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <c:HelpNote InfoId="Settings.LockWhenSystemLocks.Info" Title="Lock when the system locks or goes to sleep"
                                                         Summary="Lock the vault when you lock or suspend your computer."
                                                         Detail="Enabled by default. Xrypt stops the wallet program and clears the vault key from memory when it receives a system lock or sleep notification."/>
                                             <TextBlock Classes="caption" TextWrapping="Wrap" AutomationProperties.AutomationId="Settings.SystemLockProblem"
-                                                       Text="{x:Static vm:SettingsViewModel.SystemLockProblem}"
-                                                       IsVisible="{x:Static vm:SettingsViewModel.SystemLockFailed}"/>
+                                                       Text="{Binding SystemLockProblem}"
+                                                       IsVisible="{Binding SystemLockFailed}"/>
                                         </StackPanel>
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" AutomationProperties.AutomationId="Settings.SyncPanel">
@@ -508,7 +508,7 @@
                                             <StackPanel Spacing="3" VerticalAlignment="Center" Margin="0,0,16,0">
                                                 <TextBlock Text="Destroy the vault after wrong passwords" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                                 <c:HelpNote InfoId="Settings.Lockout.DestroyToggle.Info" Title="Destroy the vault after wrong passwords"
-                                                            Summary="Recovery requires the seeds or an exported backup."
+                                                            Summary="Recovery requires the seed (and passphrase) or the keys of each wallet, or an exported backup."
                                                             Detail="Disabled by default. This deletes the vault and all copies Xrypt manages. External backups remain intact. Disabling this option or raising the limit takes effect after 24 hours."/>
                                             </StackPanel>
                                         </Grid>

@@ -309,6 +309,44 @@ public sealed class NodePinProbeTests
         Assert.Equal(0, node.Requests);
     }
 
+    /// <summary>Every failed handshake looks the same to the probe, so only a certificate that was read by the same route tells a node
+    /// that shows its own from one that shows none.</summary>
+    [Fact]
+    public async Task OnlyANodeThatShowsACertificateCountsAsOneWithItsOwn()
+    {
+        using X509Certificate2 cert = TestCertificates.Make("node.test");
+        await using var node = new TlsTestNode(cert);
+        await using var proxy = new Socks4aStandIn();
+        string address = $"https://node.test:{new Uri(node.Url).Port}";
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonInfoAsync(address, proxy.Address));
+        Assert.True(await MoneroDiagnostics.ShowsItsOwnCertificateAsync(refused, address, proxy.Address));
+        Assert.Equal(["node.test", "node.test"], proxy.Hosts); // the certificate came by the route of the probe
+        Assert.Equal(0, node.Requests);
+
+        // An https:// address whose port speaks plain HTTP.
+        using var plain = new TcpListener(IPAddress.Loopback, 0);
+        plain.Start();
+        Task serving = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                using TcpClient client = await plain.AcceptTcpClientAsync();
+                _ = await client.GetStream().ReadAsync(new byte[4096]);
+                await client.GetStream().WriteAsync("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"u8.ToArray());
+            }
+        });
+        address = $"https://node.test:{((IPEndPoint)plain.LocalEndpoint).Port}";
+        InvalidOperationException garbled = await Assert.ThrowsAsync<InvalidOperationException>(() => MoneroDiagnostics.ProbeDaemonInfoAsync(address, proxy.Address));
+        Assert.True(MoneroDiagnostics.IsUnverifiedTls(garbled));
+        Assert.False(await MoneroDiagnostics.ShowsItsOwnCertificateAsync(garbled, address, proxy.Address));
+        await serving;
+
+        // A failure that is none of TLS asks nothing more.
+        int asked = proxy.Hosts.Count;
+        Assert.False(await MoneroDiagnostics.ShowsItsOwnCertificateAsync(new IOException("no answer"), address, proxy.Address));
+        Assert.Equal(asked, proxy.Hosts.Count);
+    }
+
     [Fact]
     public async Task APinForANodeThatCannotBePinnedThrows()
     {

@@ -9,8 +9,6 @@ namespace Xrypt.App.Views;
 public partial class CreateWalletView : UserControl
 {
     private CreateWalletViewModel? _vm;
-    private readonly SheetFocus _verifyFocus = new();
-    private readonly SheetFocus _addressFocus = new();
 
     public CreateWalletView()
     {
@@ -18,6 +16,8 @@ public partial class CreateWalletView : UserControl
 
         // Esc closes the open sheet like its Cancel button and never confirms anything.
         AddHandler(KeyDownEvent, OnSheetKeyDown, RoutingStrategies.Tunnel);
+        SheetFocus.Follow(VerifyScrim, VerifyFirstInput);
+        SheetFocus.Follow(AddressScrim, AddressNo); // the answer that confirms nothing
     }
 
     private void OnSheetKeyDown(object? sender, KeyEventArgs e)
@@ -76,28 +76,10 @@ public partial class CreateWalletView : UserControl
             case nameof(CreateWalletViewModel.ShowVerifyOverlay) when _vm?.ShowVerifyOverlay == true:
                 _ = Motion.FadeInAsync(VerifyScrim, 180);
                 _ = Motion.RiseInAsync(VerifySheet, distance: 16, milliseconds: 300);
-
-                // Keyboard focus moves onto the sheet (its first field), where Tab then cycles, instead of staying on
-                // the form behind the scrim, and goes back where it was when the sheet closes.
-                _verifyFocus.Opening(VerifyScrim);
-                Avalonia.Threading.Dispatcher.UIThread.Post(
-                    () => VerifyFirstInput.Focus(NavigationMethod.Unspecified), Avalonia.Threading.DispatcherPriority.Loaded);
-                break;
-            case nameof(CreateWalletViewModel.ShowVerifyOverlay):
-                _verifyFocus.Closed(VerifyScrim);
                 break;
             case nameof(CreateWalletViewModel.ShowAddressConfirm) when _vm?.ShowAddressConfirm == true:
                 _ = Motion.FadeInAsync(AddressScrim, 180);
                 _ = Motion.RiseInAsync(AddressSheet, distance: 16, milliseconds: 300);
-
-                // Focus starts on the answer that confirms nothing, where a stray Enter should
-                // land.
-                _addressFocus.Opening(AddressScrim);
-                Avalonia.Threading.Dispatcher.UIThread.Post(
-                    () => AddressNo.Focus(NavigationMethod.Unspecified), Avalonia.Threading.DispatcherPriority.Loaded);
-                break;
-            case nameof(CreateWalletViewModel.ShowAddressConfirm):
-                _addressFocus.Closed(AddressScrim);
                 break;
             case nameof(CreateWalletViewModel.Error) when _vm is { Error.Length: > 0 }:
                 // The single error callout is at the end of the form and often scrolled past (a seed that could

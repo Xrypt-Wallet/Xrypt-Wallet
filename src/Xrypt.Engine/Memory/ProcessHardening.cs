@@ -74,6 +74,11 @@ public static class ProcessHardening
     /// backend starts after unlock, long after the start-up report, so the app needs its own word of it.</summary>
     public static event Action? ChildProtectionRefused;
 
+    /// <summary>Returns whether this process counts as closed (Linux): the kernel <paramref name="marked"/> it so, and it is
+    /// certain that its user namespace gives nobody a way around that. An owner the system does not name counts as one that
+    /// does.</summary>
+    internal static bool KeepsOthersOut(bool marked, NamespaceOwner owner) => marked && owner == NamespaceOwner.Root;
+
     /// <summary>Protects this process and every child it has started or will start. On Linux it covers this process
     /// and the backends started from then on, and is called at start only.</summary>
     public static void Enable()
@@ -82,7 +87,7 @@ public static class ProcessHardening
         {
             NamespaceOwner owner = LinuxHardening.OwnerOfNamespace();
             InsideAccountNamespace = owner == NamespaceOwner.Account;
-            SelfProtected = LinuxHardening.CloseSelf() && owner == NamespaceOwner.Root;
+            SelfProtected = KeepsOthersOut(LinuxHardening.CloseSelf(), owner);
             SelfTraced = LinuxHardening.IsTraced(Environment.ProcessId); // asked now, when nobody else can attach any more
             Enabled = true;
             if (!SelfProtected)

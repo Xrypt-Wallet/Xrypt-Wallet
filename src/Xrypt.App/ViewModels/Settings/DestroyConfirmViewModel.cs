@@ -43,8 +43,8 @@ public sealed partial class DestroyConfirmViewModel : ViewModelBase
         : $"After {DestroyAfter} failed attempts, Xrypt deletes the vault and all copies it manages. After the waiting period, one attempt expires every 10 minutes. A correct password does not reset the count.";
 
     public string Recovery => KeptCopies > 0
-        ? "A copy can hold wallets that this vault does not. Make sure you have their seeds or an exported backup."
-        : "Recovery requires your seeds or an exported backup.";
+        ? "A copy can hold wallets that this vault does not. Make sure you have the seed (and passphrase) or the keys of each, or an exported backup."
+        : "Recovery requires the seed (and passphrase) or the keys of each wallet, or an exported backup.";
 
     public string NotReached => "External copies remain intact.";
 

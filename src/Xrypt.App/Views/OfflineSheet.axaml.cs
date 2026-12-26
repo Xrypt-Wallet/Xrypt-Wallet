@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Xrypt.App.ViewModels;
 
@@ -12,7 +11,6 @@ namespace Xrypt.App.Views;
 /// confirmation: the focus lands on the heading, Esc cancels, and the button holds again when it moves.</summary>
 public partial class OfflineSheet : UserControl
 {
-    private readonly SheetFocus _focus = new();
     private bool _open;
     private Point? _confirmPlace;
 
@@ -20,6 +18,7 @@ public partial class OfflineSheet : UserControl
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        SheetFocus.Follow(Scrim, HeadingText);
         ConfirmButton.LayoutUpdated += (_, _) => NoteConfirmPlace();
     }
 
@@ -39,12 +38,6 @@ public partial class OfflineSheet : UserControl
         {
             _ = Motion.FadeInAsync(Scrim, 180);
             _ = Motion.RiseInAsync(Sheet, distance: 16, milliseconds: 300);
-            _focus.Opening(Scrim);
-            Dispatcher.UIThread.Post(() => HeadingText.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
-        }
-        else
-        {
-            _focus.Closed(Scrim);
         }
     }
 

@@ -16,8 +16,8 @@ namespace Xrypt.App;
 /// program act on the window (<see cref="InputTrust"/>). Input that another program injects or posts, the way hidden
 /// VNC malware drives a window, is dropped, and so is text placed into a field that way; typed characters pass when
 /// they come from a device or follow one of its key presses. Mouse moves are not dropped, but they count toward
-/// staying unlocked only when they come from a device. Moves of a pen or a finger are dropped, because the same message
-/// can carry a press.
+/// staying unlocked only when they come from a device. Moves of a pen or a finger that do not come from a device are dropped,
+/// because the same message can carry a press.
 ///
 /// The window answers no accessibility requests, so other programs can neither read its text nor press its buttons
 /// through UI Automation. Other programs cannot open its memory or that of the wallet backend (<see

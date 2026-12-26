@@ -1454,6 +1454,11 @@ public sealed partial class CreateWalletViewModel : ViewModelBase
                 : $"Tor is not installed or connected yet, so the {what} cannot be checked. {route.Message}";
             return (false, null);
         }
+        catch (MoneroProcessManager.BackendNotClosedException ex)
+        {
+            Error = ex.Message; // no backend started, so nothing is known about the seed
+            return (false, null);
+        }
         catch (Exception ex)
         {
             Error = $"That {what} does not look valid: {ex.Message}";

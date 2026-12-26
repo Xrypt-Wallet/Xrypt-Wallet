@@ -44,14 +44,33 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>Gets whether the switch works: unless the system refused both registrations (or this is a system the
     /// program has no part for), it still locks for the one that works.</summary>
-    public static bool SystemLockSupported => ScreenLockMonitor.Available && !ScreenLockMonitor.NothingWorks;
+    public bool SystemLockSupported => ScreenLockMonitor.Available && !ScreenLockMonitor.NothingWorks;
 
     /// <summary>Gets whether something does not work (the system refused to report session locks, sleep, or both);
     /// <see cref="SystemLockProblem"/> shows below the setting then.</summary>
-    public static bool SystemLockFailed => ScreenLockMonitor.Failed || !ScreenLockMonitor.Available;
+    public bool SystemLockFailed => ScreenLockMonitor.Failed || !ScreenLockMonitor.Available;
 
     /// <summary>Gets what the system refused, or on a system with no part for it, that only the idle time applies.</summary>
-    public static string SystemLockProblem => !ScreenLockMonitor.Available ? NoSystemLockText : ScreenLockMonitor.Problem ?? string.Empty;
+    public string SystemLockProblem => !ScreenLockMonitor.Available ? NoSystemLockText : ScreenLockMonitor.Problem ?? string.Empty;
+
+    /// <summary>Follows the watch while Settings are visible, because it can stop working, and work again, at any
+    /// time.</summary>
+    internal void WatchSystemLock()
+    {
+        UnwatchSystemLock();
+        ScreenLockMonitor.Changed += RefreshSystemLock;
+        RefreshSystemLock();
+    }
+
+    internal void UnwatchSystemLock() => ScreenLockMonitor.Changed -= RefreshSystemLock;
+
+    private void RefreshSystemLock()
+    {
+        OnPropertyChanged(nameof(SystemLockSupported));
+        OnPropertyChanged(nameof(LockWhenSystemLocksShown));
+        OnPropertyChanged(nameof(SystemLockFailed));
+        OnPropertyChanged(nameof(SystemLockProblem));
+    }
 
     /// <summary>Shown below the setting on a system the program has no lock watch for.</summary>
     internal const string NoSystemLockText = "This system does not report when it locks or sleeps. Xrypt locks only after the idle time set above.";
@@ -384,7 +403,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Bridges.Changed += RefreshChanges;
         Bridges.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(BridgeChoiceViewModel.ChoicePending) && !Bridges.ChoicePending && SavedMessage == SavedTorWaitsForBridges)
+            if (e.PropertyName == nameof(BridgeChoiceViewModel.ChoicePending) && !Bridges.ChoicePending && SavedMessage.StartsWith(SavedTorWaitsForBridges, StringComparison.Ordinal))
             {
                 SavedMessage = string.Empty; // the choice was made on this screen, and the panel says so
             }
@@ -505,6 +524,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Busy = true;
         DaemonTestOk = false;
         DaemonTestResult = "Reaching the node…";
+        string node = DefaultDaemonAddress;
+        string? proxy = null;
         try
         {
             if (NetworkMode == 3 || AppServices.Instance.Settings.StayOffline)
@@ -519,28 +540,25 @@ public sealed partial class SettingsViewModel : ViewModelBase
             // test must use the route the wallet will actually use: a node on this computer
             // directly, any other only through the chosen route, and not at all while the chosen
             // proxy is missing.
-            NodeProbe route = NodeProbe.ForUnsavedSettings(NetworkMode, ProxyAddress, DefaultDaemonAddress);
+            NodeProbe route = NodeProbe.ForUnsavedSettings(NetworkMode, ProxyAddress, node);
             if (route.StartBuiltInTor && _holdsTor() is { } waits)
             {
                 DaemonTestResult = waits; // the test would start Tor without the bridges on screen
                 return;
             }
 
-            string? proxy = route.StartBuiltInTor ? await Tor.EnsureStartedAsync() : route.Proxy;
-            ulong height = await MoneroDiagnostics.ProbeDaemonAsync(DefaultDaemonAddress, proxy);
+            proxy = route.StartBuiltInTor ? await Tor.EnsureStartedAsync() : route.Proxy;
+            ulong height = await MoneroDiagnostics.ProbeDaemonAsync(node, proxy);
             DaemonTestOk = true;
             DaemonTestResult = $"OK: the node is at height {height}.";
-        }
-        catch (Exception ex) when (MoneroDiagnostics.IsUnverifiedTls(ex))
-        {
-            DaemonTestOk = false;
-            DaemonTestResult = "The node answers with a certificate that no authority confirms, so nothing proves who is answering. " +
-                               "Wallets can still use it. Pin the certificate once a wallet is open, in Manage wallet, Name & node.";
         }
         catch (Exception ex)
         {
             DaemonTestOk = false;
-            DaemonTestResult = ex.Message;
+            DaemonTestResult = await MoneroDiagnostics.ShowsItsOwnCertificateAsync(ex, node, proxy)
+                ? "The node answers with a certificate that no authority confirms, so nothing proves who is answering. " +
+                  "Wallets can still use it. Pin the certificate once a wallet is open, in Manage wallet, Name & node."
+                : ex.Message;
         }
         finally
         {
@@ -746,16 +764,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
             bool bridgesPending = form.Route == 1 && s.BridgesUnknown;
             // Open wallets keep the route they started with (a restart could cut off a payment), in both directions:
             // one opened directly stays direct after Tor is chosen, so the user is told how to move them.
-            bool routeChanged = routeBefore != AppServices.Instance.SavedRoute;
-            SavedMessage = torMissing
-                ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy."
-                : bridgesPending
-                ? SavedTorWaitsForBridges
-                : routeChanged && s.StayOffline && _profile is not null
-                    ? "Settings are saved. Wallets that are open stay connected until you lock. Lock now to cut their connection."
-                    : routeChanged && _profile is not null
-                    ? "Settings are saved. Wallets that are open keep the connection they started with until you lock. Lock and unlock to move them to the new one."
-                    : "Settings are saved.";
+            // That holds also while Tor is missing or waits, which would otherwise read as if nothing were sent meanwhile.
+            bool walletsStay = _profile is not null && routeBefore != AppServices.Instance.SavedRoute;
+            const string Stay = " Wallets that are open keep the connection they started with until you lock.";
+            SavedMessage =
+                torMissing ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy." + (walletsStay ? Stay : string.Empty)
+                : bridgesPending ? SavedTorWaitsForBridges + (walletsStay ? Stay : string.Empty)
+                : walletsStay && s.StayOffline ? "Settings are saved. Wallets that are open stay connected until you lock. Lock now to cut their connection."
+                : walletsStay ? "Settings are saved." + Stay + " Lock and unlock to move them to the new one."
+                : "Settings are saved.";
             SavedMessageOk = !torMissing && !bridgesPending;
             Log.Info("Settings saved.");
         }

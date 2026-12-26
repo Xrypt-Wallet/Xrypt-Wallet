@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using Xrypt.Engine.Logging;
 using Xrypt.Engine.Vault;
 
 namespace Xrypt.App.ViewModels;
@@ -37,6 +38,28 @@ public static class WrongPasswords
     public static string Refusal(string wrong, PasswordCheck check) => check.Verdict == CheckVerdict.Waiting
         ? TooMany + " " + TryAgainIn(check.Wait)
         : check.Wait > TimeSpan.Zero ? wrong + " " + TryAgainIn(check.Wait) : wrong;
+
+    /// <summary>Runs a password check inside an open profile. Returns null when the password is right, and otherwise what to
+    /// say. A check that did not take place (the system refused the memory it needs, or the vault locked meanwhile) is a message
+    /// as well: thrown out of a command it would end the program.</summary>
+    internal static async Task<string?> ProblemAsync(Func<Task<PasswordCheck>> check)
+    {
+        try
+        {
+            PasswordCheck result = await check();
+            return result.IsRight ? null : Refusal("Wrong password.", result);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Checking a password failed", ex);
+            return "The password could not be checked: " + (ex switch
+            {
+                OutOfMemoryException => "there is not enough free memory. Close other programs and try again.",
+                ObjectDisposedException => "the vault locked.",
+                _ => ex.Message,
+            });
+        }
+    }
 
     /// <summary>Returns the message for a refused password checked against the count the lock screen and the Settings
     /// gate share (Settings opened from the lock screen): <paramref name="wrong"/>, or <see cref="TooMany"/> during a

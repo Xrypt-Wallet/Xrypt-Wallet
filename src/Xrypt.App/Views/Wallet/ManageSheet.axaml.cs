@@ -12,9 +12,8 @@ public partial class ManageSheet : UserControl
 
     public ManageSheet() => InitializeComponent();
 
-    /// <summary>Moves the keyboard focus onto the sheet (its Close button) as it opens, away from the screen under the
-    /// scrim.</summary>
-    internal void FocusClose() => CloseButton.Focus(Avalonia.Input.NavigationMethod.Unspecified);
+    /// <summary>Gets the control the keyboard focus starts on as the sheet opens.</summary>
+    internal Control FirstFocus => CloseButton;
 
     protected override void OnDataContextChanged(EventArgs e)
     {

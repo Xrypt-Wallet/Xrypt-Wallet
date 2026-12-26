@@ -1,7 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using Xrypt.App.ViewModels;
 
 namespace Xrypt.App.Views;
@@ -11,13 +10,13 @@ namespace Xrypt.App.Views;
 /// gives it back where it was, and closes on Esc like Cancel.</summary>
 public partial class EncryptedBackupSheet : UserControl
 {
-    private readonly SheetFocus _focus = new();
     private bool _open;
 
     public EncryptedBackupSheet()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        SheetFocus.Follow(Scrim, PassphraseBox);
     }
 
     protected override void OnDataContextChanged(System.EventArgs e)
@@ -35,12 +34,6 @@ public partial class EncryptedBackupSheet : UserControl
         {
             _ = Motion.FadeInAsync(Scrim, 180);
             _ = Motion.RiseInAsync(Sheet, distance: 16, milliseconds: 300);
-            _focus.Opening(Scrim);
-            Dispatcher.UIThread.Post(() => PassphraseBox.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
-        }
-        else
-        {
-            _focus.Closed(Scrim);
         }
     }
 

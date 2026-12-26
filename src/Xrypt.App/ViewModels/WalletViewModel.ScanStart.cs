@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Xrypt.Engine.Logging;
 using Xrypt.Engine.Money;
+using Xrypt.Engine.Vault;
 
 namespace Xrypt.App.ViewModels;
 
@@ -24,7 +25,7 @@ public sealed partial class WalletViewModel
     public bool HasFirstHeight => _secure is null && _secrets.RestoreHeight > _secrets.LowestRestoreHeight;
 
     public string FirstHeightText =>
-        $"First height: {_secrets.LowestRestoreHeight.ToString("N0", CultureInfo.InvariantCulture)}. Note it with your seed.";
+        $"First height: {_secrets.LowestRestoreHeight.ToString("N0", CultureInfo.InvariantCulture)}. Note it with your {(_secrets.Kind == WalletKind.Seed ? "seed" : "keys")}.";
 
     /// <summary>Changes with every look at the coins and whenever the box closes, so a slow answer for an earlier one is
     /// dropped.</summary>
@@ -188,6 +189,12 @@ public sealed partial class WalletViewModel
         string partly = _node.StillSyncing || scan.Height + 1 < DaemonHeight
             ? "The scan is not finished, so there can be more. " : string.Empty;
         return hides + "History, Coins and the balance leave them out until you lower it again. " + known + coins + partly +
-               "The funds remain yours, and the seed still restores them. Press Set again to raise it.";
+               (_secrets.Kind switch
+               {
+                   WalletKind.Seed when SeedNeedsPassphrase => "The funds remain yours, and the seed with its passphrase still restores them. ",
+                   WalletKind.Seed => "The funds remain yours, and the seed still restores them. ",
+                   WalletKind.Keys => "The funds remain yours, and the keys still restore them. ",
+                   _ => "The funds are not touched. ",
+               }) + "Press Set again to raise it.";
     }
 }

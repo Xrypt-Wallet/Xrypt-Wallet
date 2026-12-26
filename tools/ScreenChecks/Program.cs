@@ -316,6 +316,7 @@ internal static partial class Program
         CheckReview110();
         CheckLostSettings();
         CheckReview112Settings(outDir);
+        CheckReview112Screens(outDir);
         CheckSetupFlows(outDir);
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())

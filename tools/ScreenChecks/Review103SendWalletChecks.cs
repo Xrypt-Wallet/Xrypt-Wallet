@@ -707,7 +707,7 @@ internal static partial class Program
                 bool? isChecked = toggle?.IsChecked;
                 bool isEnabled = toggle?.IsEnabled ?? false;
                 vm.LockWhenSystemLocksShown = false; // a click on the switch: it reaches the setting only where the switch works
-                bool followed = SettingsViewModel.SystemLockSupported ? !vm.LockWhenSystemLocks : vm.LockWhenSystemLocks;
+                bool followed = vm.SystemLockSupported ? !vm.LockWhenSystemLocks : vm.LockWhenSystemLocks;
                 return (isChecked, isEnabled, captionShown, captionText, followed);
             }
             finally

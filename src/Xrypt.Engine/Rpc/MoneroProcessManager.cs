@@ -722,23 +722,27 @@ public sealed class MoneroProcessManager : IAsyncDisposable
     /// <summary>Signals that the backend could not be started closed (<see cref="ClosedBackend"/>). Nothing secret was
     /// handed to it. It is never started open instead: any program of the account can make the closed start fail (it can stop
     /// the child, or limit the files this process may open), and would then find an open backend that holds the seed.</summary>
-    internal sealed class BackendNotClosedException(string reason) : InvalidOperationException(reason +
-        " To open wallets without this protection, turn Enhanced Security off in Settings and restart Xrypt, or start Xrypt once with --no-enhanced-security.")
+    public sealed class BackendNotClosedException : InvalidOperationException
     {
-        public BackendNotClosedException()
+        internal BackendNotClosedException(string reason)
+            : base(reason + " To open wallets without this protection, turn Enhanced Security off in Settings and restart Xrypt, or start Xrypt once with --no-enhanced-security.")
+        {
+        }
+
+        internal BackendNotClosedException()
             : this("Enhanced Security could not keep other programs out of the wallet backend, so the backend was not used. Try again. If this keeps " +
                    "happening, another program may be interfering, or this system does not support it.")
         {
         }
 
         /// <summary>The program itself is open, so no backend was started (<see cref="Xrypt.Engine.Memory.ProcessHardening.RefusesBackends"/>).</summary>
-        public static BackendNotClosedException ForOpenProgram() => new(Xrypt.Engine.Memory.ProcessHardening.InsideAccountNamespace
+        internal static BackendNotClosedException ForOpenProgram() => new(Xrypt.Engine.Memory.ProcessHardening.InsideAccountNamespace
             ? "Enhanced Security is on, but Xrypt runs in a container or sandbox that does not keep programs outside it from reading its memory, " +
               "so no wallet opens. Start Xrypt outside of it."
             : "Enhanced Security is on, but Xrypt could not make sure that other programs are kept out of its memory, so no wallet opens.");
 
         /// <summary>The system hides the backend from this program.</summary>
-        public static BackendNotClosedException ForHiddenBackend() => new(
+        internal static BackendNotClosedException ForHiddenBackend() => new(
             "Enhanced Security could not check that other programs are kept out of the wallet backend, because this system hides processes " +
             "(/proc is mounted with the option hidepid), so the backend was not used.");
     }

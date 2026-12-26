@@ -157,14 +157,15 @@ public sealed partial class StartupViewModel : ViewModelBase
                 Log.Info($"Startup: node OK at height {height}");
                 return;
             }
-            catch (Exception ex) when (MoneroDiagnostics.IsUnverifiedTls(ex))
+            catch (Exception ex)
             {
-                Detail = $"The node at {daemon} answers with a certificate that no authority confirms.";
-                Log.Info("Startup: the node answers with a certificate that no authority confirms.");
-                return;
-            }
-            catch
-            {
+                if (await MoneroDiagnostics.ShowsItsOwnCertificateAsync(ex, daemon, proxy, _cts.Token))
+                {
+                    Detail = $"The node at {daemon} answers with a certificate that no authority confirms.";
+                    Log.Info("Startup: the node answers with a certificate that no authority confirms.");
+                    return;
+                }
+
                 Detail = $"Waiting for the node at {daemon}… (try {attempt + 1} of 5)";
                 CanContinue = true; // do not make the user wait through every retry
                 await Task.Delay(1500, _cts.Token);

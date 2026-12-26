@@ -19,6 +19,10 @@ public sealed partial class EncryptedBackupViewModel : ObservableObject
     internal const string NotSavedText =
         "The backup file could not be saved there. Choose another place: the drive may be full, read-only or unplugged.";
 
+    /// <summary>Said when the system refuses the memory that the key takes.</summary>
+    internal const string NeedsMemoryText =
+        "There is not enough free memory to encrypt the backup, so nothing was saved. Close other programs and try again.";
+
     private readonly Func<string?> _content;
     private readonly MoneroNetwork _network;
     private bool _closed;
@@ -40,6 +44,9 @@ public sealed partial class EncryptedBackupViewModel : ObservableObject
     /// <summary>Gets or sets what the view supplies: asked with a suggested file name, it shows the save dialog and returns a
     /// function that writes the bytes where the user chose, or null when the dialog was canceled.</summary>
     public Func<string, Task<Func<byte[], Task>?>>? PickWriter { get; set; }
+
+    /// <summary>Gets or sets what runs where the key is derived (for the checks: a system that refuses the memory).</summary>
+    internal Action? SealingForCheck { get; set; }
 
     /// <summary>Raised after the file is written.</summary>
     public event Action? Saved;
@@ -137,7 +144,11 @@ public sealed partial class EncryptedBackupViewModel : ObservableObject
             using PinnedSecret plaintext = new(Encoding.UTF8.GetByteCount(text));
             Encoding.UTF8.GetBytes(text, plaintext.Span);
             using PinnedSecret password = Passphrase.ToPassword();
-            byte[] file = await Task.Run(() => EncryptedSeedBackup.Seal(password, plaintext.Span, _network));
+            byte[] file = await Task.Run(() =>
+            {
+                SealingForCheck?.Invoke();
+                return EncryptedSeedBackup.Seal(password, plaintext.Span, _network);
+            });
             if (_closed)
             {
                 return; // the screen was left while the key was derived
@@ -147,9 +158,13 @@ public sealed partial class EncryptedBackupViewModel : ObservableObject
             Saved?.Invoke();
             Close();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (OutOfMemoryException)
         {
-            Error = NotSavedText;
+            Error = NeedsMemoryText;
+        }
+        catch (Exception)
+        {
+            Error = NotSavedText; // whatever it was, the sheet stays for another try
         }
         finally
         {

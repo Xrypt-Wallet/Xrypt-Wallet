@@ -253,9 +253,9 @@ internal static partial class Program
                         failed.Add($"emoji passphrase: notice shown={shown}, closable={close is not null}, closed={closed}, note '{summary}' / '{detail}'");
                     }
                 }
-                else if (shown || !summary.Contains("anywhere", StringComparison.Ordinal))
+                else if (shown || summary.Contains("only in Xrypt", StringComparison.Ordinal) || !detail.Contains("Any Monero wallet can restore this wallet from the seed and its passphrase", StringComparison.Ordinal))
                 {
-                    failed.Add($"plain passphrase: notice shown={shown}, note '{summary}'");
+                    failed.Add($"plain passphrase: notice shown={shown}, note '{summary}' / '{detail}'");
                 }
             }
             finally

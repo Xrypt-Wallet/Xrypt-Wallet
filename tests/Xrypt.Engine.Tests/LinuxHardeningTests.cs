@@ -50,6 +50,20 @@ public class LinuxHardeningTests
         Assert.Equal(NamespaceOwner.Unknown, LinuxHardening.OwnerOf(null, 65534, self));
     }
 
+    /// <summary>A program counts as closed only when the kernel took the mark and it is certain that nobody outside its namespace
+    /// has a way in. An owner that could not be read is no certainty.</summary>
+    [Fact]
+    public void OnlyAMarkedProgramInANamespaceOfRootCountsAsClosed()
+    {
+        Assert.True(ProcessHardening.KeepsOthersOut(marked: true, NamespaceOwner.Root));
+        foreach (NamespaceOwner owner in (NamespaceOwner[])[NamespaceOwner.Account, NamespaceOwner.Unknown])
+        {
+            Assert.False(ProcessHardening.KeepsOthersOut(marked: true, owner));
+        }
+
+        Assert.All(Enum.GetValues<NamespaceOwner>(), owner => Assert.False(ProcessHardening.KeepsOthersOut(marked: false, owner)));
+    }
+
     [Theory]
     [InlineData("rw", false)]
     [InlineData("rw,hidepid=0", false)]

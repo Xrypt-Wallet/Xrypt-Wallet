@@ -65,7 +65,7 @@ internal static partial class Program
                     string text = string.Join(" ", TextsUnder(view));
                     foreach (string must in new[]
                              {
-                                 "deletes the vault and all copies it manages", "Recovery requires your seeds or an exported backup",
+                                 "deletes the vault and all copies it manages", "Recovery requires the seed (and passphrase) or the keys of each wallet, or an exported backup",
                                  "External copies remain intact", "Anyone at the lock screen can trigger deletion by entering wrong passwords",
                              })
                     {

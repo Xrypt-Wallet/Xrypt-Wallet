@@ -129,7 +129,7 @@ wallet. On Linux it protects memory only. While it is on:
 | Screen capture | On Windows, screenshots, recordings, Windows Recall and screen sharing show nothing where Xrypt is (`WDA_EXCLUDEFROMCAPTURE`, the protection VeraCrypt uses). |
 | Input | Only key presses and clicks that Windows reports as coming from a device (keyboard, mouse, touchscreen or pen) act. Input injected with `SendInput`, and faked window messages, the way hidden-VNC malware drives a window, are dropped. |
 | Accessibility | On Windows, the window answers no UI Automation or MSAA requests, so other programs can neither read its text (an address, a balance, a seed being shown) nor press its buttons that way. |
-| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Linux, only root can take one of Xrypt or its monero-wallet-rpc, from the next start on. In a container of your own account (rootless podman, toolbox) that does not hold, so no wallet opens there. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
+| Memory | Windows seals the vault key between uses. Linux and macOS request locked memory, but a process capture can read the key. On Linux, only root can take one of Xrypt or its monero-wallet-rpc, from the next start on. In a container of your own account (rootless podman, toolbox) that does not hold, so no wallet opens where Xrypt can tell. [SECURITY.md](SECURITY.md#enhanced-security-on-linux) names the kind it cannot tell. On Windows, Xrypt and its monero-wallet-rpc get an access list that stops other programs of your account from opening them to read or write their memory, or to start a thread in them. |
 | Hidden desktops | On Windows, Xrypt refuses to start on a desktop other than the one you see, since hidden-VNC malware runs its programs on a desktop of its own. |
 
 On Windows, a green border around the window shows that it is on. Turning it on asks for one click within 20 seconds and
@@ -398,7 +398,7 @@ type the duress password instead of the real one.
 5. **Erase the real wallet from this computer when the duress password is used.** Read this twice before ticking it. Any use of the
    duress password (unlocking, or changing its password) overwrites the real wallet's slot with random data,
    permanently, on that device, and destroys the vault copies kept by Settings, Restore from backup. Enable it only if the real
-   seed is backed up elsewhere, and never use the duress password yourself.
+   seed (and its passphrase, if it has one) is backed up elsewhere, and never use the duress password yourself.
 
 The vault always holds two slots of equal size. Without a duress password the second slot is random filler,
 which cannot be told from an encrypted profile. The decrypted contents of both slots have the same fields, with no
@@ -494,7 +494,8 @@ Tools also offers the following.
   its first scan was not done) and pin the certificate of an `https://` node, create and name accounts (separate balances inside one wallet, picked next to the
   balance), show its seed and keys or its wallet info (address, public and private keys, kind, network, restore
   height; both after your password), or remove it from the vault (with your password and its name). The last wallet
-  cannot be removed. A removed wallet's money stays on the blockchain, reachable only with its seed.
+  cannot be removed. A removed wallet's money stays on the blockchain, reachable only with its seed (and the seed
+  passphrase, if it has one) or, for a wallet added from its keys, with its address and keys. Manage says which.
 
 ### How the node connection is protected
 
@@ -591,7 +592,8 @@ monero-wallet-rpc or tor also asks for that wallet's password.
 Settings, Security, Wrong passwords. Standard (the default) allows 3 free tries and then waits longer after each
 wrong password. Strict allows 2 and waits longer still. Off never waits. A correct password does not clear the
 count, and one wrong password is forgotten every 10 minutes. Auto-destroy (off by default) destroys the vault and
-every copy the program keeps after 5 to 100 wrong passwords, silently, and the seeds are then the only way back.
+every copy the program keeps after 5 to 100 wrong passwords, silently. The only way back is then the seed (and
+passphrase) or the keys of each wallet, or an exported backup.
 Turning either setting down takes effect after 24 hours and can be canceled in that time. The details and limits
 are in [SECURITY.md](SECURITY.md#wrong-passwords-and-auto-destroy).
 
@@ -722,7 +724,8 @@ signing. What the files reveal, and what a hostile online computer can do, is in
 | Ctrl+L | Lock the vault (every wallet) |
 | Ctrl+H | Show or hide amounts |
 
-They work wherever the focus is, a text box included. No key sends a payment. *Send now* on the confirmation takes
+They work wherever the focus is, a text box included: Ctrl+L on every screen while the vault is open (Settings, Add wallet
+and an open sheet too), the others on the wallet screen. No key sends a payment. *Send now* on the confirmation takes
 a click (mouse, touchpad, touchscreen or pen) and never takes the keyboard focus. The window reopens at the size it
 was left at, and while a wallet catches up, the sync line estimates the time left.
 
@@ -776,9 +779,9 @@ What it can and cannot do is in [SECURITY.md](SECURITY.md#enhanced-security).
 
 On Linux the setting protects memory only: from the next start, other programs of your account cannot read the
 memory of Xrypt or its wallet backend. It does not cover the screen or the keyboard, and Xrypt then shows its own
-window for choosing files instead of the desktop's. Where Xrypt cannot keep those programs out, as in a container of
-your own account, no wallet opens until you turn the setting off or start Xrypt outside of it. For a fraction of a second at
-each start they can still get in through the diagnostics port of .NET, and `DOTNET_EnableDiagnostics=0` in the
+window for choosing files instead of the desktop's. Where Xrypt can tell that it does not keep those programs out, as in most
+containers of your own account, no wallet opens until you turn the setting off or start Xrypt outside of it. For a fraction of a
+second at each start they can still get in through the diagnostics port of .NET, and `DOTNET_EnableDiagnostics=0` in the
 environment of your account closes that
 ([SECURITY.md](SECURITY.md#enhanced-security-on-linux)).
 
@@ -895,7 +898,8 @@ local data folder.
 A public node's operator can see your IP address and the transactions you broadcast (not the balance or history)
 and, with several wallets open, that the same computer is syncing all of them. For privacy, run your own node, or
 turn on the built-in Tor (or your own SOCKS proxy) in Settings, so the node sees a Tor exit and not your address.
-Deleting `wallets.dat` without a seed backup means the funds are gone, because the seed is the wallet.
+Deleting `wallets.dat` without a backup of each wallet (its seed, with the passphrase if it has one, or its keys) means
+the funds are gone.
 
 ## Project layout
 
@@ -980,7 +984,7 @@ the published exe. A release is drafted only after that Windows test passes on t
 | Send fails with "The spendable balance does not cover the amount and the network fee" | The amount plus the exact fee exceeds what is unlocked. Lower the amount or wait for funds to mature. |
 | A broadcast failed or was interrupted | The message shows the transaction id. Check History (or an explorer) before trying again, so you do not pay twice. |
 | History shows a payment as "Not seen" | This wallet sent it and does not see it at its node: the node dropped it, never got it, or hides it. It may still arrive, so look up the transaction id in a block explorer, or switch to another node, before you pay again. |
-| A forgotten vault password | It cannot be recovered by design. Restore from the 25-word seed into a fresh vault. |
+| A forgotten vault password | It cannot be recovered by design. Restore each wallet into a fresh vault from its 25-word seed (with the passphrase, if it has one) or its keys. |
 | A forgotten seed offset passphrase | It cannot be recovered, and the 25 words alone open a different wallet. That is Monero's design. |
 | Log files (`.../Xrypt/logs`) | Safe to share in a bug report, since they hold no seeds, passwords, keys, nodes or per-wallet details. Read them through before posting anyway. |
 

@@ -18,6 +18,7 @@ public partial class MainWindow : Window
         PointerPressedEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
         PointerWheelChangedEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
         KeyDownEvent.AddClassHandler<Window>(OnUserActivity, RoutingStrategies.Tunnel);
+        KeyDownEvent.AddClassHandler<Window>(OnLockKey, RoutingStrategies.Tunnel);
     }
 
     public MainWindow()
@@ -147,14 +148,33 @@ public partial class MainWindow : Window
             return; // while it is on, only device input keeps the wallet unlocked
         }
 
+        ShellOf(window)?.NotifyActivity();
+    }
+
+    /// <summary>Ctrl+L (Cmd+L on macOS) locks from every screen, wherever the focus is, for as long as a vault is
+    /// open.</summary>
+    private static void OnLockKey(Window window, KeyEventArgs e)
+    {
+        KeyModifiers command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if (e.Key == Key.L && e.KeyModifiers == command && ShellOf(window) is { } shell)
+        {
+            e.Handled = shell.LockNow();
+        }
+    }
+
+    /// <summary>Returns the shell of the program that <paramref name="window"/> belongs to: its own, or that of the window
+    /// that owns it.</summary>
+    private static ViewModels.MainWindowViewModel? ShellOf(Window window)
+    {
         for (WindowBase? at = window; at is not null; at = at.Owner)
         {
             if (at is MainWindow { DataContext: ViewModels.MainWindowViewModel shell })
             {
-                shell.NotifyActivity();
-                return;
+                return shell;
             }
         }
+
+        return null;
     }
 
     private bool _maximizeOnOpen;

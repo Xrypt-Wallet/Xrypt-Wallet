@@ -22,8 +22,6 @@ public partial class WalletView : UserControl
     private bool _balanceShown;
     private int _toastSequence;
     private System.Threading.CancellationTokenSource? _toastMotion;
-    private readonly SheetFocus _reviewFocus = new();
-    private readonly SheetFocus _manageFocus = new();
 
     public WalletView()
     {
@@ -73,6 +71,11 @@ public partial class WalletView : UserControl
         // Send now holds again whenever it moves in the window while the review shows: a callout above it closed (the
         // second click of a double-click on its X would otherwise land on Send now), a late notice, a resize or a scroll.
         ConfirmSend.LayoutUpdated += (_, _) => NoteSendNowPlace();
+
+        // The review starts on its heading, so a screen reader reads on in order from the top (Tab then reaches the address,
+        // the notices and Cancel, never Send now, which takes no focus).
+        SheetFocus.Follow(ConfirmScrim, ConfirmHeading);
+        SheetFocus.Follow(ManageScrim, ManageSheet.FirstFocus);
 
         // A selection copied with Ctrl+C or the context menu (an address, a transaction ID or key, a proof) takes the
         // guarded path of the Copy buttons instead of going to the clipboard directly: kept out of clipboard history,
@@ -206,9 +209,9 @@ public partial class WalletView : UserControl
     /// window.</summary>
     private TopLevel? _shortcutHost;
 
-    /// <summary>Ctrl (Cmd on macOS) plus 1 to 6 picks a tab, plus R refreshes, plus L locks, and plus H hides amounts.
-    /// While the send review or the Manage sheet is open the first two wait, because the screen under the sheet is not
-    /// the one in use.</summary>
+    /// <summary>Ctrl (Cmd on macOS) plus 1 to 6 picks a tab, plus R refreshes, and plus H hides amounts (plus L locks, on
+    /// every screen: see <see cref="MainWindow"/>). While the send review or the Manage sheet is open the first two wait,
+    /// because the screen under the sheet is not the one in use.</summary>
     private void OnShortcutKeyDown(object? sender, KeyEventArgs e)
     {
         // Esc closes the send review (Cancel) or the Manage sheet, like their buttons, or otherwise the contact or
@@ -264,7 +267,6 @@ public partial class WalletView : UserControl
         System.Windows.Input.ICommand? action = e.Key switch
         {
             Key.R when !underSheet => vm.RefreshCommand,
-            Key.L => vm.LockCommand,
             Key.H => vm.ToggleBalancesCommand,
             _ => null,
         };
@@ -434,27 +436,10 @@ public partial class WalletView : UserControl
                 _sendNowPlace = null; // the first layout of a new review is where Send now starts, not a move
                 _ = Motion.FadeInAsync(ConfirmScrim, 180);
                 _ = Motion.RiseInAsync(ConfirmSheet, distance: 16, milliseconds: 300);
-
-                // Keyboard focus moves to the heading of the review instead of staying on the form behind the scrim, so a
-                // screen reader starts at the top and reads on in order (Tab then reaches the address, the notices and
-                // Cancel). Where it was is noted, and it goes back there when the review closes (never to Send now, which
-                // takes no focus).
-                _reviewFocus.Opening(ConfirmScrim);
-                Dispatcher.UIThread.Post(() => ConfirmHeading.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
-                break;
-            case nameof(WalletViewModel.ShowSendConfirm):
-                _reviewFocus.Closed(ConfirmScrim);
                 break;
             case nameof(WalletViewModel.ShowManage) when _vm.ShowManage:
                 _ = Motion.FadeInAsync(ManageScrim, 180);
                 _ = Motion.RiseInAsync(ManageSheet, distance: 16, milliseconds: 300);
-
-                // As with the review, focus moves to the sheet, where Tab then cycles, and back when it closes.
-                _manageFocus.Opening(ManageScrim);
-                Dispatcher.UIThread.Post(ManageSheet.FocusClose, DispatcherPriority.Loaded);
-                break;
-            case nameof(WalletViewModel.ShowManage):
-                _manageFocus.Closed(ManageScrim);
                 break;
         }
     }

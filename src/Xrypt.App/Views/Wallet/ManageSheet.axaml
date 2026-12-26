@@ -213,8 +213,8 @@
                         <!-- ===== Accounts ===== -->
                         <StackPanel Spacing="7">
                             <TextBlock Text="ACCOUNTS" Classes="eyebrow"/>
-                            <c:HelpNote InfoId="Manage.Accounts.Info" Title="Accounts" Summary="Track separate balances under one seed."
-                                        Detail="The same seed restores every account. Switch accounts beside the balance."/>
+                            <c:HelpNote InfoId="Manage.Accounts.Info" Title="Accounts" Summary="Track separate balances in one wallet."
+                                        Detail="The backup of this wallet restores every account. Switch accounts beside the balance."/>
                             <Grid ColumnDefinitions="*,8,Auto">
                                 <TextBox MaxLength="40" PlaceholderText="Account name (optional)" AutomationProperties.AutomationId="Manage.NewAccountLabel"
                                          AutomationProperties.Name="Name of the new account" Text="{Binding NewAccountLabel}"/>

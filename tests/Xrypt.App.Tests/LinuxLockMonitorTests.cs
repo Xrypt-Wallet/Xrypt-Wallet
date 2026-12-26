@@ -37,7 +37,7 @@ public sealed class LinuxLockMonitorTests
         Assert.Null(status.Problem);
         Assert.Equal(1, bus.Held);
         Assert.Equal(
-            ["connect-system", "watch-lock /org/freedesktop/login1/session/_31", "watch-sleep", "take", "connect-session", "watch-saver " + FreeDesktop, "watch-saver " + Gnome],
+            ["connect-system", "watch-lock /org/freedesktop/login1/session/_31", "watch-sleep", "take 1", "connect-session", "watch-saver " + FreeDesktop, "watch-saver " + Gnome],
             bus.Calls);
     }
 
@@ -99,8 +99,8 @@ public sealed class LinuxLockMonitorTests
         Assert.True(Wait.Until(() => bus.Held == 0));
         Assert.Equal(1, probe.Sleeps);
         string[] calls = bus.Calls;
-        Assert.Equal("release", calls[^1]);
-        Assert.Equal(1, calls.Count(c => c == "take"));
+        Assert.Equal("release 1", calls[^1]);
+        Assert.DoesNotContain("take 2", calls);
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class LinuxLockMonitorTests
         Assert.True(Wait.Until(() => bus.Held == 0));
         bus.RaisePrepareForSleep(false);
         Assert.True(Wait.Until(() => bus.Held == 1));
-        Assert.Equal(["take", "release", "take"], bus.Calls.Where(c => c is "take" or "release").ToArray());
+        Assert.Equal(["take 1", "release 1", "take 2"], DelayLocks(bus));
 
         // A second wake notice, or one while the lock is held, takes nothing more.
         bus.RaisePrepareForSleep(false);
@@ -280,14 +280,18 @@ public sealed class LinuxLockMonitorTests
     }
 
     /// <summary>A watch that tries again every few milliseconds and tells the user after <paramref name="noticeAfter"/>.</summary>
-    private static LinuxLockMonitor MakeQuick(FakeLockBus bus, Probe probe, TimeSpan noticeAfter) =>
+    private static LinuxLockMonitor MakeQuick(FakeLockBus bus, Probe probe, TimeSpan noticeAfter, TimeSpan? settled = null) =>
         new(bus, work => probe.RunOnUi(work), () => Interlocked.Increment(ref probe.Locks), () => Interlocked.Increment(ref probe.Sleeps), TimeSpan.FromSeconds(4))
         {
             Pauses = [TimeSpan.Zero, TimeSpan.FromMilliseconds(5)],
             NoticeAfter = noticeAfter,
+            Settled = settled ?? TimeSpan.FromMinutes(1),
         };
 
     private static readonly TimeSpan Never = TimeSpan.FromHours(1), AtOnce = TimeSpan.Zero;
+
+    /// <summary>Returns which delay locks were taken and released, in order.</summary>
+    private static string[] DelayLocks(FakeLockBus bus) => bus.Calls.Where(c => c.StartsWith("take", StringComparison.Ordinal) || c.StartsWith("release", StringComparison.Ordinal)).ToArray();
 
     [Fact]
     public async Task ASessionBusThatEndsIsReportedAndConnectedAgain()
@@ -328,15 +332,17 @@ public sealed class LinuxLockMonitorTests
         bus.EndSystem();
         Assert.True(Wait.Until(() => heard.All.Length == 2), "it did not connect again");
         Assert.True(heard.All[0].SystemLost && heard.All[0].Session && !heard.All[0].Sleep && !heard.All[0].Delay);
-        Assert.Contains("cannot lock when the computer sleeps", heard.All[0].Problem, StringComparison.Ordinal);
+        Assert.Contains("cannot lock when the computer sleeps, and may not notice that the session locks", heard.All[0].Problem, StringComparison.Ordinal);
+        Assert.DoesNotContain("still locks", heard.All[0].Problem, StringComparison.Ordinal); // a screen saver service may not exist, and nothing says so
         Assert.Null(heard.All[1].Problem);
 
-        Assert.Equal(["take", "take", "release"], bus.Calls.Where(c => c is "take" or "release").ToArray()); // the old one belongs to the bus before
+        Assert.Equal(["take 1", "take 2", "release 1"], DelayLocks(bus)); // the old one belongs to a logind that is gone, and holds nothing back
         Assert.Equal(1, bus.Held);
         bus.RaiseLock();
         Assert.True(Wait.Until(() => probe.Locks == 1));
         bus.RaisePrepareForSleep(true);
         Assert.True(Wait.Until(() => probe.Sleeps == 1 && bus.Held == 0));
+        Assert.Equal("release 2", DelayLocks(bus)[^1]);
     }
 
     [Fact]
@@ -386,6 +392,30 @@ public sealed class LinuxLockMonitorTests
         bus.SessionBusWorks = true;
         Assert.True(Wait.Until(() => !heard.All[^1].SessionLost));
         Assert.Equal(2, heard.Notices);
+    }
+
+    /// <summary>A bus that comes back and ends again within the minute is announced later than the first time, but it is: the user
+    /// may have closed the first notice, and nothing else says that the watch is gone.</summary>
+    [Fact]
+    public async Task ABusThatEndsAgainSoonAndStaysGoneIsToldAgain()
+    {
+        var bus = new FakeLockBus();
+        var heard = new Heard();
+        using LinuxLockMonitor monitor = MakeQuick(bus, new Probe(), AtOnce, settled: TimeSpan.FromSeconds(1.5));
+        await monitor.StartAsync();
+        monitor.Follow(heard.Add);
+
+        bus.SessionBusWorks = false;
+        bus.EndSession();
+        Assert.True(Wait.Until(() => heard.Notices == 1), "the user was not told");
+        bus.SessionBusWorks = true;
+        Assert.True(Wait.Until(() => !heard.All[^1].SessionLost));
+
+        bus.SessionBusWorks = false;
+        bus.EndSession();
+        Assert.True(Wait.Until(() => heard.Notices == 2), "the user was not told of the second end");
+        Assert.True(heard.All[^1].SessionLost);
+        Assert.Contains("lost its connection to the session bus", heard.All[^1].Problem, StringComparison.Ordinal);
     }
 
     [Fact]

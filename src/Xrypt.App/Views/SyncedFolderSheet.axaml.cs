@@ -1,7 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using Xrypt.App.ViewModels;
 
 namespace Xrypt.App.Views;
@@ -12,13 +11,13 @@ namespace Xrypt.App.Views;
 public partial class SyncedFolderSheet : UserControl
 {
     private SyncPrompt? _prompt;
-    private readonly SheetFocus _focus = new();
     private bool _open;
 
     public SyncedFolderSheet()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        SheetFocus.Follow(Scrim, ChooseButton); // the answer that writes nothing
     }
 
     protected override void OnDataContextChanged(System.EventArgs e)
@@ -78,12 +77,6 @@ public partial class SyncedFolderSheet : UserControl
         {
             _ = Motion.FadeInAsync(Scrim, 180);
             _ = Motion.RiseInAsync(Sheet, distance: 16, milliseconds: 300);
-            _focus.Opening(Scrim);
-            Dispatcher.UIThread.Post(() => ChooseButton.Focus(NavigationMethod.Unspecified), DispatcherPriority.Loaded);
-        }
-        else
-        {
-            _focus.Closed(Scrim);
         }
     }
 

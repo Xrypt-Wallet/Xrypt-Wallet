@@ -955,7 +955,7 @@ internal static partial class Program
                 ? settings.DaemonTestOk && settings.DaemonTestResult.Contains("3300000", StringComparison.Ordinal) && startup.Detail.StartsWith("Node answered", StringComparison.Ordinal)
                 : !settings.DaemonTestOk && settings.DaemonTestResult.StartsWith("The node answers with a certificate that no authority confirms", StringComparison.Ordinal)
                   && startup.Detail.EndsWith("answers with a certificate that no authority confirms.", StringComparison.Ordinal);
-            if (!said || node.Handshakes != before + 1)
+            if (!said || node.Handshakes != before + (address == Onion ? 1 : 2)) // one question, and one more that reads the certificate nobody confirms
             {
                 failed.Add($"{address}: Test '{settings.DaemonTestResult}', startup '{startup.Detail}' after {node.Handshakes - before} tries");
             }

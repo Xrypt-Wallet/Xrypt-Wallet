@@ -15,9 +15,9 @@ internal sealed class FakeLockBus : ILockBus
     private Action? _onLock;
     private Action<bool>? _onSleep;
     private readonly Dictionary<string, Action<bool>> _savers = [];
-    private int _held;
+    private int _held, _taken;
 
-    /// <summary>Gets what was asked, in order (for example "take", "release").</summary>
+    /// <summary>Gets what was asked, in order (for example "take 1", "release 1": each delay lock has its number).</summary>
     public string[] Calls
     {
         get
@@ -93,9 +93,10 @@ internal sealed class FakeLockBus : ILockBus
             throw new InvalidOperationException("inhibit refused");
         }
 
-        Record("take");
+        int number = Interlocked.Increment(ref _taken);
+        Record("take " + number);
         Interlocked.Increment(ref _held);
-        return Task.FromResult<IDisposable>(new Release(this, "release", countsAsHeld: true));
+        return Task.FromResult<IDisposable>(new Release(this, "release " + number, countsAsHeld: true));
     }
 
     public Task<IDisposable> WatchScreenSaverAsync(string interfaceName, Action<bool> onActiveChanged)

@@ -368,6 +368,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         Controls.DrawnText.ClearSoon(collect: _profile is null); // an open profile is collected once its lock has ended
     }
 
+    /// <summary>Locks as the Lock button of the wallet screen does, from whatever screen shows (Ctrl+L). Returns false when no
+    /// vault is open, a lock under way included.</summary>
+    internal bool LockNow()
+    {
+        if (_profile is not { } profile)
+        {
+            return false;
+        }
+
+        profile.LockCommand.Execute(null);
+        return true;
+    }
+
     /// <summary>Locks now, as Ctrl+L would, because the system locked the session. The computer keeps running, so
     /// the lock takes as long as it needs (backends stopped, files shredded, sync progress kept when
     /// enabled).</summary>

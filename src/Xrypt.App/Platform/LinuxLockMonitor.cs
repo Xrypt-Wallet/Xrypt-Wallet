@@ -84,7 +84,9 @@ internal sealed class LinuxLockMonitor : IDisposable
     /// <summary>How long a connection may be gone before the user is told.</summary>
     internal TimeSpan NoticeAfter { get; init; } = TimeSpan.FromSeconds(5);
 
-    private static readonly TimeSpan Settled = TimeSpan.FromMinutes(1);
+    /// <summary>How long a connection has to last to count as back for good, and how long the user is not told again when one
+    /// that was announced comes back and ends before that.</summary>
+    internal TimeSpan Settled { get; init; } = TimeSpan.FromMinutes(1);
 
     /// <summary>The parts of the watch, each on one of the two connections.</summary>
     [Flags]
@@ -153,8 +155,8 @@ internal sealed class LinuxLockMonitor : IDisposable
 
     /// <summary>Keeps up what <see cref="StartAsync"/> set up, for as long as this object lives: when a connection ends, it
     /// connects again until everything that worked over it works again. <paramref name="changed"/> hears each change of the
-    /// status, in order, with true when the user is to be told: a connection stays gone, and that was not said a moment
-    /// ago.</summary>
+    /// status, in order, with true when the user is to be told: a connection stays gone for <see cref="NoticeAfter"/>, or for
+    /// <see cref="Settled"/> when that was said a moment ago.</summary>
     public void Follow(Action<LinuxLockStatus, bool> changed)
     {
         foreach (Link link in (Link[])[_system, _session])
@@ -188,7 +190,7 @@ internal sealed class LinuxLockMonitor : IDisposable
             Tell(link, lost: true, changed, notice: false);
 
             Task<int> back = RestoreAsync(link, tries);
-            if (!told && await Task.WhenAny(back, Task.Delay(NoticeAfter, _stop.Token)).ConfigureAwait(false) != back)
+            if (await Task.WhenAny(back, Task.Delay(told ? Settled : NoticeAfter, _stop.Token)).ConfigureAwait(false) != back)
             {
                 told = true;
                 Tell(link, lost: true, changed, notice: true);
@@ -315,7 +317,7 @@ internal sealed class LinuxLockMonitor : IDisposable
         {
             (false, false) => ("it cannot lock when the session locks or the computer sleeps", "The"),
             (false, true) => ("it cannot lock when the session locks", "It still locks when the computer sleeps, and the"),
-            (true, false) => ("it cannot lock when the computer sleeps", "It still locks when the session locks, and the"),
+            (true, false) => ("it cannot lock when the computer sleeps, and may not notice that the session locks", "The"), // whether a screen saver service is there is not known
             (true, true) => ("it may not notice that the session locks", "It still locks when the computer sleeps, and the"),
         };
         return $"Xrypt lost its connection to {bus} and keeps trying to restore it. Until then {cannot}. {still} idle lock still works, with its time set in Settings.";

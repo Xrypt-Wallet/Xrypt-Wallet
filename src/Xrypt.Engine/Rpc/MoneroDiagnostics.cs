@@ -124,8 +124,8 @@ public static class MoneroDiagnostics
 
     /// <summary>Returns whether <paramref name="ex"/>, from <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/>,
     /// means a node checked without a pin answered over TLS with a certificate this check does not accept (self-signed,
-    /// or not for that name). That happens to a node not pinned yet, which only the two Test buttons and the startup screen
-    /// ask this way. A wallet that meets it anyway takes it for no sign that the node is silent. A pinned node that shows another certificate is refused by the backend too, so that case
+    /// or not for that name), or ended the handshake in another way (<see cref="ShowsItsOwnCertificateAsync"/> tells these
+    /// apart). That happens to a node not pinned yet, which only the two Test buttons and the startup screen ask this way. A wallet that meets it anyway takes it for no sign that the node is silent. A pinned node that shows another certificate is refused by the backend too, so that case
     /// (<see cref="NodeCertificateChangedException"/>) never counts here.</summary>
     public static bool IsUnverifiedTls(Exception ex)
     {
@@ -143,6 +143,27 @@ public static class MoneroDiagnostics
         }
 
         return false;
+    }
+
+    /// <summary>Returns whether a probe that failed with <paramref name="failure"/> met a node that shows a certificate no
+    /// authority confirms. Any failed TLS handshake raises the same exception (a plain-HTTP port or a server that ends the
+    /// handshake, for example), so the certificate is read by the same route: only a node that shows one can be used by a
+    /// wallet. Never throws.</summary>
+    public static async Task<bool> ShowsItsOwnCertificateAsync(Exception failure, string daemonAddress, string? proxyAddress, CancellationToken ct = default)
+    {
+        if (!IsUnverifiedTls(failure))
+        {
+            return false;
+        }
+
+        try
+        {
+            return !(await ReadCertificateAsync(daemonAddress, proxyAddress, ct).ConfigureAwait(false)).Vouched;
+        }
+        catch (Exception)
+        {
+            return false; // none was read, whatever stopped it
+        }
     }
 
     /// <summary>Works like <see cref="ProbeDaemonInfoAsync(string, string?, string?, CancellationToken)"/> for a node

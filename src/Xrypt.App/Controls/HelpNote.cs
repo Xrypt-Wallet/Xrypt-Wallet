@@ -40,7 +40,9 @@ public sealed class HelpNote : Control
     public HelpNote()
     {
         _button = new HelpButton(this) { Content = new Icon { Width = 16, Height = 16 } };
-        _flyout = new Flyout { Content = _flyoutText, Placement = PlacementMode.BottomEdgeAlignedLeft };
+        // Transient, so the focus stays on the button: the text takes none, and any other flyout then puts it on the first control
+        // of the window, which may lie behind an open sheet.
+        _flyout = new Flyout { Content = _flyoutText, Placement = PlacementMode.BottomEdgeAlignedLeft, ShowMode = FlyoutShowMode.Transient };
         _flyout.FlyoutPresenterClasses.Add("helpNote");
         _flyout.Opened += (_, _) => OnFlyoutOpened();
         _flyout.Closed += (_, _) => StopWatchingKeys();

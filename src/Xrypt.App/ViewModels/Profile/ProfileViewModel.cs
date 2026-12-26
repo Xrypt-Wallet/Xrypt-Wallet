@@ -575,10 +575,9 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
                 return SendingWhileRemoving;
             }
 
-            PasswordCheck check = await CheckPasswordAsync(password);
-            if (!check.IsRight)
+            if (await WrongPasswords.ProblemAsync(() => CheckPasswordAsync(password)) is { } problem)
             {
-                return WrongPasswords.Refusal("Wrong password.", check);
+                return problem;
             }
 
             // The check took a moment, so look again. Another removal may have made this one the

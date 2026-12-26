@@ -26,6 +26,7 @@ public partial class SettingsView : UserControl
         // Esc closes Settings like the sheets close on Esc. Close keeps its two-step guard for unsaved changes, and the
         // destroy question over this screen answers Esc itself first.
         AddHandler(KeyDownEvent, OnSettingsKeyDown, RoutingStrategies.Bubble);
+        SheetFocus.FollowScreen(this, () => Rail.SelectedItem as Control); // so Esc and Tab work from the start
     }
 
     private void OnSettingsKeyDown(object? sender, KeyEventArgs e)
@@ -76,6 +77,7 @@ public partial class SettingsView : UserControl
         vm.PropertyChanged += OnViewModelChanged;
         vm.ConfirmRefused += OnConfirmRefused;
         vm.WatchRates();
+        vm.WatchSystemLock();
     }
 
     private void Unwatch()
@@ -85,6 +87,7 @@ public partial class SettingsView : UserControl
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.ConfirmRefused -= OnConfirmRefused;
             _vm.UnwatchRates();
+            _vm.UnwatchSystemLock();
             _vm = null;
         }
     }

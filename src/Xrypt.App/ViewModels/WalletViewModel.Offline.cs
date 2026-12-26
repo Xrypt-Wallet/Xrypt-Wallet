@@ -510,8 +510,7 @@ public sealed partial class WalletViewModel
 
         char[] password = typed.ToPinnedArray();
         typed.Clear();
-        PasswordCheck check = await _profile.CheckPasswordAsync(password);
-        return check.IsRight ? null : WrongPasswords.Refusal("Wrong password.", check);
+        return await WrongPasswords.ProblemAsync(() => _profile.CheckPasswordAsync(password));
     }
 
     [RelayCommand]

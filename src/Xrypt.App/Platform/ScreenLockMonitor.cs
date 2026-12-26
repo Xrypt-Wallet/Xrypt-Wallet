@@ -29,6 +29,9 @@ internal static partial class ScreenLockMonitor
     /// cref="Problem"/>.</summary>
     public static event Action<string>? ProblemFound;
 
+    /// <summary>Raised on the UI thread after what works has changed, for a Settings screen that is open.</summary>
+    public static event Action? Changed;
+
     /// <summary>Gets a message for the user about what does not work, or null. The system may refuse to report session
     /// locks, sleep, or both; the idle lock works regardless.</summary>
     public static string? Problem { get; private set; }
@@ -76,6 +79,10 @@ internal static partial class ScreenLockMonitor
     {
         (_sessionWorks, _sleepWorks) = (session, sleep);
         Problem = problem;
+        if (Changed is not null)
+        {
+            Dispatcher.UIThread.Post(() => Changed?.Invoke());
+        }
     }
 
     // Linux: the watch lives for the whole program.

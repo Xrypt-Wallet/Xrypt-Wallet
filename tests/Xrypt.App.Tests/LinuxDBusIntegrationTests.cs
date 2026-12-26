@@ -25,6 +25,7 @@ public sealed class LinuxDBusIntegrationTests
         int locks = 0, sleeps = 0;
         bool delayHeldWhenWorkEnded = true;
         var workRunning = new ManualResetEventSlim();
+        var workMayEnd = new ManualResetEventSlim(); // the test says when, so no look at the lock comes too late on a busy computer
 
         using var monitor = new LinuxLockMonitor(
             new DBusLockBus(daemon.Address, daemon.Address),
@@ -34,10 +35,10 @@ public sealed class LinuxDBusIntegrationTests
             {
                 Interlocked.Increment(ref sleeps);
                 workRunning.Set();
-                Thread.Sleep(400); // the urgent work: backends stopped, key zeroed
+                workMayEnd.Wait(TimeSpan.FromMinutes(1)); // the urgent work: backends stopped, key zeroed
                 delayHeldWhenWorkEnded = !logind.LastInhibitReleased;
             },
-            TimeSpan.FromSeconds(4));
+            TimeSpan.FromMinutes(2)); // the watch lets logind go on after this, finished or not, so it is longer than the work may take here
         LinuxLockStatus status = await monitor.StartAsync();
 
         Assert.True(status.Session && status.Sleep && status.Delay, "Problem: " + status.Problem);
@@ -48,18 +49,15 @@ public sealed class LinuxDBusIntegrationTests
         Assert.Equal(["sleep", "Xrypt", "Lock the wallet before sleep", "delay"], logind.Inhibits[0]);
         Assert.False(logind.LastInhibitReleased);
 
-        // logind's Lock signal, for this session only.
-        logind.Emit(SessionPath, SessionInterface, "Lock");
-        Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 1), "Lock did not lock");
+        // logind's Lock signal, for this session only. The bus keeps the order of one sender, so whatever a signal that must not
+        // lock did is counted by the time the ones after it have been, and the count at the end is exact.
         logind.Emit("/org/freedesktop/login1/session/_999", SessionInterface, "Lock"); // another session's Lock
-        await Task.Delay(300);
-        Assert.Equal(1, Volatile.Read(ref locks));
+        logind.Emit(SessionPath, SessionInterface, "Lock");
+        Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 1), "Lock did not lock, or that of another session did");
 
         // A screen saver that goes inactive does not lock; going active locks, for each of the interfaces and paths in use.
         logind.EmitBool("/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged", false);
         logind.EmitBool("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged", false);
-        await Task.Delay(300);
-        Assert.Equal(1, Volatile.Read(ref locks));
         logind.EmitBool("/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged", true);
         Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 2), "org.freedesktop.ScreenSaver did not lock");
         logind.EmitBool("/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged", true);
@@ -67,13 +65,16 @@ public sealed class LinuxDBusIntegrationTests
         logind.EmitBool("/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged", true); // KDE's older path
         Assert.True(await Wait.UntilAsync(() => Volatile.Read(ref locks) == 4), "the /ScreenSaver path did not lock");
 
-        // Sleep: the work runs while logind is still held back, and the lock is released after it.
+        // Sleep: logind is held back for as long as the work runs, and the lock is released after it.
         logind.EmitBool(LogindPath, Manager, "PrepareForSleep", true);
         Assert.True(await Wait.UntilAsync(() => workRunning.IsSet), "PrepareForSleep(true) did not start the work");
+        await Task.Delay(300); // so that a release that came too early is seen
         Assert.False(logind.LastInhibitReleased, "the delay lock was released before the work finished");
+        workMayEnd.Set();
         Assert.True(await Wait.UntilAsync(() => logind.LastInhibitReleased), "the delay lock was never released");
         Assert.True(delayHeldWhenWorkEnded);
         Assert.Equal(1, Volatile.Read(ref sleeps));
+        Assert.Equal(4, Volatile.Read(ref locks));
 
         // Wake: the lock is taken again.
         logind.EmitBool(LogindPath, Manager, "PrepareForSleep", false);

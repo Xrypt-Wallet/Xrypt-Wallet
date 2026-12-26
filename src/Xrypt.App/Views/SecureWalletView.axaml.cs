@@ -9,7 +9,6 @@ namespace Xrypt.App.Views;
 public partial class SecureWalletView : UserControl
 {
     private SecureWalletViewModel? _vm;
-    private readonly SheetFocus _sheetFocus = new();
 
     public SecureWalletView()
     {
@@ -17,6 +16,7 @@ public partial class SecureWalletView : UserControl
 
         // Esc closes the sheet like its No, back button and never opens anything.
         AddHandler(KeyDownEvent, OnSheetKeyDown, RoutingStrategies.Tunnel);
+        SheetFocus.Follow(ConfirmScrim, ConfirmNo); // the answer that opens nothing
     }
 
     private void OnSheetKeyDown(object? sender, KeyEventArgs e)
@@ -96,15 +96,6 @@ public partial class SecureWalletView : UserControl
             case nameof(SecureWalletViewModel.ShowConfirm) when _vm?.ShowConfirm == true:
                 _ = Motion.FadeInAsync(ConfirmScrim, 180);
                 _ = Motion.RiseInAsync(ConfirmSheet, distance: 16, milliseconds: 300);
-
-                // Focus starts on the answer that opens nothing, where a stray Enter should land. Where it was is noted, and
-                // it goes back there when the sheet closes.
-                _sheetFocus.Opening(ConfirmScrim);
-                Avalonia.Threading.Dispatcher.UIThread.Post(
-                    () => ConfirmNo.Focus(NavigationMethod.Unspecified), Avalonia.Threading.DispatcherPriority.Loaded);
-                break;
-            case nameof(SecureWalletViewModel.ShowConfirm):
-                _sheetFocus.Closed(ConfirmScrim);
                 break;
             case nameof(SecureWalletViewModel.Error) when _vm is { Error.Length: > 0 }:
                 Avalonia.Threading.Dispatcher.UIThread.Post(

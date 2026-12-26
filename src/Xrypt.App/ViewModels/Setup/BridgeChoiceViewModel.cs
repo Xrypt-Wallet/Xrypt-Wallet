@@ -283,11 +283,13 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         ResultOk = true;
         if (binary.Length == 0)
         {
-            Result = choice.Mode.Length > 0 ? "Saved. Tor starts through these bridges once it is installed." : "Saved. Tor starts without bridges.";
+            Result = choice.Mode.Length == 0 ? "Saved. Tor starts without bridges."
+                : s.StayOffline ? "Saved. Tor starts through these bridges once it is installed and Built-in Tor is saved."
+                : "Saved. Tor starts through these bridges once it is installed.";
             return;
         }
 
-        bool restart = s.UseBuiltInTor;
+        bool restart = s.UseBuiltInTor && !s.StayOffline; // No connection keeps Tor off, whatever was saved under it
         string count = choice.Count is not { } bridges ? string.Empty
             : bridges.ToString(CultureInfo.InvariantCulture) + (bridges == 1 ? " bridge" : " bridges");
         Result = (choice.Count is null, restart) switch

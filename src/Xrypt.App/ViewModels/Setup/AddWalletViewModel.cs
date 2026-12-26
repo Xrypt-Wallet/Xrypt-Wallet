@@ -830,6 +830,10 @@ public sealed partial class AddWalletViewModel : ViewModelBase
         {
             // the screen was left or the vault locked, so there is nothing to add or show
         }
+        catch (MoneroProcessManager.BackendNotClosedException ex)
+        {
+            Error = ex.Message; // no backend started, so nothing is known about the wallet
+        }
         catch (Exception ex)
         {
             Error = $"That {(isSeedImport ? "seed" : "address and key combination")} does not open a wallet: {ex.Message}";
