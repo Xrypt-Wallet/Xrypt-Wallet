@@ -196,6 +196,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// <summary>What Save says while the built-in Tor waits for a bridge choice; it goes once the choice is made.</summary>
     private const string SavedTorWaitsForBridges = "Settings are saved. Tor waits until you choose your bridges, or Not used, under Network & privacy.";
 
+    /// <summary>Follows a saved route while a wallet is open. A restart could cut off a payment, so it keeps the route it started
+    /// with, also while Tor is missing or waits, which would otherwise read as if nothing were sent meanwhile.</summary>
+    private const string OpenWalletsStay = " Wallets that are open keep the connection they started with until you lock.";
+
+    private const string LockToMove = " Lock and unlock to move them to the new one.";
+
     /// <summary>Gets the bridge panel of the Tor panel, which saves and applies its choice on its own; Save changes takes a
     /// choice left there along.</summary>
     public BridgeChoiceViewModel Bridges { get; } = new("Settings");
@@ -405,7 +411,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
         {
             if (e.PropertyName == nameof(BridgeChoiceViewModel.ChoicePending) && !Bridges.ChoicePending && SavedMessage.StartsWith(SavedTorWaitsForBridges, StringComparison.Ordinal))
             {
-                SavedMessage = string.Empty; // the choice was made on this screen, and the panel says so
+                // The choice was made on this screen, and the panel says so. An open wallet still does not go through Tor.
+                (SavedMessage, SavedMessageOk) = SavedMessage.EndsWith(OpenWalletsStay, StringComparison.Ordinal)
+                    ? ("Settings are saved." + OpenWalletsStay + LockToMove, true) : (string.Empty, false);
             }
         };
         TorSetup.Installed += installed =>
@@ -762,16 +770,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
             RefreshChanges(); // what is on screen is now what is saved
             bool torMissing = form.Route == 1 && TorInstalledOrOnPath().Length == 0 && torPath.Length == 0;
             bool bridgesPending = form.Route == 1 && s.BridgesUnknown;
-            // Open wallets keep the route they started with (a restart could cut off a payment), in both directions:
-            // one opened directly stays direct after Tor is chosen, so the user is told how to move them.
-            // That holds also while Tor is missing or waits, which would otherwise read as if nothing were sent meanwhile.
-            bool walletsStay = _profile is not null && routeBefore != AppServices.Instance.SavedRoute;
-            const string Stay = " Wallets that are open keep the connection they started with until you lock.";
+            bool walletsStay = _profile is not null && routeBefore != AppServices.Instance.SavedRoute; // in both directions
             SavedMessage =
-                torMissing ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy." + (walletsStay ? Stay : string.Empty)
-                : bridgesPending ? SavedTorWaitsForBridges + (walletsStay ? Stay : string.Empty)
+                torMissing ? "Settings are saved. Tor is not installed yet: use Download & install under Network & privacy." + (walletsStay ? OpenWalletsStay : string.Empty)
+                : bridgesPending ? SavedTorWaitsForBridges + (walletsStay ? OpenWalletsStay : string.Empty)
                 : walletsStay && s.StayOffline ? "Settings are saved. Wallets that are open stay connected until you lock. Lock now to cut their connection."
-                : walletsStay ? "Settings are saved." + Stay + " Lock and unlock to move them to the new one."
+                : walletsStay ? "Settings are saved." + OpenWalletsStay + LockToMove
                 : "Settings are saved.";
             SavedMessageOk = !torMissing && !bridgesPending;
             Log.Info("Settings saved.");

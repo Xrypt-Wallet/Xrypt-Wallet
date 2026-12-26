@@ -283,22 +283,15 @@ public sealed partial class BridgeChoiceViewModel : ViewModelBase
         ResultOk = true;
         if (binary.Length == 0)
         {
-            Result = choice.Mode.Length == 0 ? "Saved. Tor starts without bridges."
-                : s.StayOffline ? "Saved. Tor starts through these bridges once it is installed and Built-in Tor is saved."
-                : "Saved. Tor starts through these bridges once it is installed.";
+            Result = "Saved. Tor starts " + (choice.Mode.Length == 0 ? "without bridges" : "through these bridges") + " once it is installed"
+                + (s.StayOffline ? " and Built-in Tor is saved." : ".");
             return;
         }
 
         bool restart = s.UseBuiltInTor && !s.StayOffline; // No connection keeps Tor off, whatever was saved under it
-        string count = choice.Count is not { } bridges ? string.Empty
-            : bridges.ToString(CultureInfo.InvariantCulture) + (bridges == 1 ? " bridge" : " bridges");
-        Result = (choice.Count is null, restart) switch
-        {
-            (false, true) => $"Saved. Tor restarts through {count}.",
-            (false, false) => $"Saved. Tor starts through {count} once Built-in Tor is saved.",
-            (true, true) => "Saved. Tor restarts without bridges.",
-            (true, false) => "Saved. Tor starts without bridges.",
-        };
+        string how = choice.Count is not { } bridges ? "without bridges"
+            : "through " + bridges.ToString(CultureInfo.InvariantCulture) + (bridges == 1 ? " bridge" : " bridges");
+        Result = restart ? $"Saved. Tor restarts {how}." : $"Saved. Tor starts {how} once Built-in Tor is saved.";
 
         if (restart)
         {

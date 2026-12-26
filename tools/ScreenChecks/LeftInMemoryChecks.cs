@@ -312,8 +312,13 @@ internal static partial class Program
             }
         }
 
+        // Without a vault, whatever an earlier check left: with one, the password is asked for first.
+        AppServices app = AppServices.Instance;
+        string vaultPath = app.VaultPath;
+        app.VaultPath = Path.Combine(Path.GetTempPath(), "xrypt-no-vault-" + Guid.NewGuid().ToString("N"), "wallets.dat");
         var shell = new MainWindowViewModel(new UnlockViewModel());
         Must(ClearsThePools(() => shell.OpenSettingsCommand.Execute(null)) && shell.Current is SettingsViewModel, "a screen that is left");
+        app.VaultPath = vaultPath;
 
         // The frame drawn before still held arrays, which come back to the pools after the first clearing.
         Must(ClearsThePools(() =>
@@ -577,7 +582,7 @@ internal static partial class Program
     private static void CheckRemovedWalletIsOverwritten()
     {
         var failed = new List<string>();
-        foreach (string end in new[] { "closed", "lock", "sleep", "sleep during a lock" })
+        foreach (string end in new[] { "closed", "lock", "sleep", "sleep during a lock", "lock during a close", "sleep during a close" })
         {
             ProfileViewModel profile = ProfileViewModel.ForPreview(SampleProfile());
             profile.Start();
@@ -604,7 +609,8 @@ internal static partial class Program
 
             string[] held = [ofRemoved.Mnemonic, ofStored.Mnemonic];
             WalletViewModel shown = profile.Active!;
-            Task? locking = null;
+            Task? locking = null, closing = null;
+            bool underWay = true;
             switch (end)
             {
                 case "closed":
@@ -617,6 +623,21 @@ internal static partial class Program
                 case "sleep":
                     profile.StopForSleep();
                     break;
+                case "lock during a close":
+                case "sleep during a close":
+                    shown.RelayingForCheck(true); // the close waits for a payment being broadcast
+                    closing = profile.CloseSessionWalletAsync(shown.WalletId);
+                    if (end.StartsWith("lock", StringComparison.Ordinal))
+                    {
+                        Run(profile.LockAsync());
+                    }
+                    else
+                    {
+                        profile.StopForSleep();
+                    }
+
+                    underWay = !closing.IsCompleted;
+                    break;
                 default:
                     shown.RelayingForCheck(true); // the lock waits for a payment being broadcast
                     locking = profile.LockAsync();
@@ -624,12 +645,13 @@ internal static partial class Program
                     break;
             }
 
-            if (!Overwritten(held) || stays.Mnemonic != keptBefore)
+            if (!Overwritten(held) || stays.Mnemonic != keptBefore || !underWay)
             {
-                failed.Add($"{end}: secure wallets' seeds overwritten={Overwritten(held)}, the stored wallet's whole={stays.Mnemonic == keptBefore}");
+                failed.Add($"{end}: close under way={underWay}, secure wallets' seeds overwritten={Overwritten(held)}, the stored wallet's whole={stays.Mnemonic == keptBefore}");
             }
 
             shown.RelayingForCheck(false);
+            Run(closing ?? Task.CompletedTask, 60);
             Run(locking ?? profile.LockAsync(), 60);
         }
 

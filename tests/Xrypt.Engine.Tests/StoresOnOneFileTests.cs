@@ -117,6 +117,17 @@ public sealed class StoresOnOneFileTests : IDisposable
         Assert.True(Opens(New));
     }
 
+    /// <summary>An exported backup is read when no save is at work, so it cannot miss a wipe which that save writes.</summary>
+    [Fact]
+    public void ABackupIsTheVaultAfterTheSaveUnderWay()
+    {
+        CreateVault();
+        using OpenVault session = Open(PendingDuressWork.Real);
+        byte[] exported = [];
+        InOrder(session.Save, () => exported = VaultStore.ReadForBackup(VaultPath));
+        Assert.Equal(File.ReadAllBytes(VaultPath), exported);
+    }
+
     /// <summary>A restore that fails rewrites the slot it wipes in the file that is there. That must never be a vault which another
     /// restore, or a setup, put there in the meantime.</summary>
     [Theory]

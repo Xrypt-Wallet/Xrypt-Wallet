@@ -361,6 +361,8 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        _closingSecure.Add(wallet);
+
         if (Active?.WalletId == walletId && (Profile.ActiveWallet ?? Profile.Wallets.FirstOrDefault()) is { } stored)
         {
             Switch(stored.Id); // already the vault choice, so nothing to save
@@ -383,14 +385,19 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         }
 
         wallet.WipeSecrets();
+        _closingSecure.Remove(wallet);
         ReleaseFreedMemory();
     }
 
-    /// <summary>Overwrites the seeds of the open secure wallets, which no save holds. Call it once their backends have
-    /// ended.</summary>
+    /// <summary>The secure wallets that are being closed. A payment on its way or a slow drive can hold a close up, and a lock or a
+    /// sleep that comes meanwhile does not wait for it.</summary>
+    private readonly List<WalletCredentials> _closingSecure = [];
+
+    /// <summary>Overwrites the seeds of the secure wallets that are open or being closed, which no save holds and no close reads.
+    /// Call it once the backends of the open ones have ended.</summary>
     private void WipeSecureWallets()
     {
-        foreach (WalletCredentials wallet in _sessionOnly.Values)
+        foreach (WalletCredentials wallet in _sessionOnly.Values.Concat(_closingSecure))
         {
             wallet.WipeSecrets();
         }

@@ -793,7 +793,7 @@ internal static partial class Program
             }
         }
 
-        // The message about the bridges goes with the choice, with or without the sentence about the wallets.
+        // The message about the bridges goes with the choice. What it said about the open wallet stays, since that is still so.
         (s.UseBuiltInTor, s.BridgesUnknown, s.TorBridgeMode) = (false, true, string.Empty);
         var waits = new SettingsViewModel(SecureDemoProfile()) { NetworkMode = 1, Section = SettingsSection.Network };
         Run(waits.SaveCommand.ExecuteAsync(null));
@@ -801,7 +801,8 @@ internal static partial class Program
         waits.Bridges.ModeIndex = 0;
         waits.Bridges.ApplyCommand.Execute(null);
         TorSettles();
-        if (!before.Contains(Stay, StringComparison.Ordinal) || waits.SavedMessage.Length > 0)
+        if (!before.Contains(Stay, StringComparison.Ordinal) || !waits.SavedMessageOk
+            || waits.SavedMessage != "Settings are saved. " + Stay + " Lock and unlock to move them to the new one.")
         {
             failed.Add($"after the choice: '{before}' became '{waits.SavedMessage}'");
         }
@@ -816,23 +817,26 @@ internal static partial class Program
                     RemoveSampleTor();
                 }
 
-                (s.StayOffline, s.UseBuiltInTor, s.BridgesUnknown, s.TorBridgeMode, s.TorBridges) = (offline, true, false, string.Empty, []);
-                starts.Clear();
-                var panel = new SettingsViewModel { NetworkMode = 1, Section = SettingsSection.Network };
-                panel.Bridges.ModeIndex = 4;
-                panel.Bridges.PastedText = "192.0.2.50:9001";
-                panel.Bridges.ApplyCommand.Execute(null);
-                TorSettles();
-                string says = (offline, installed) switch
+                foreach (bool bridges in new[] { true, false })
                 {
-                    (true, true) => "Saved. Tor starts through 1 bridge once Built-in Tor is saved.",
-                    (true, false) => "Saved. Tor starts through these bridges once it is installed and Built-in Tor is saved.",
-                    (false, true) => "Saved. Tor restarts through 1 bridge.",
-                    _ => "Saved. Tor starts through these bridges once it is installed.",
-                };
-                if (panel.Bridges.Result != says || (offline && starts.Count > 0))
-                {
-                    failed.Add($"bridges with No connection={offline}, tor installed={installed}: '{panel.Bridges.Result}', starts {starts.Count}");
+                    (s.StayOffline, s.UseBuiltInTor, s.BridgesUnknown, s.TorBridgeMode, s.TorBridges) = (offline, true, !bridges, string.Empty, []);
+                    starts.Clear();
+                    var panel = new SettingsViewModel { NetworkMode = 1, Section = SettingsSection.Network };
+                    panel.Bridges.ModeIndex = bridges ? 4 : 0;
+                    panel.Bridges.PastedText = bridges ? "192.0.2.50:9001" : string.Empty;
+                    panel.Bridges.ApplyCommand.Execute(null);
+                    TorSettles();
+                    string says = (offline, installed) switch
+                    {
+                        (true, true) => $"Saved. Tor starts {(bridges ? "through 1 bridge" : "without bridges")} once Built-in Tor is saved.",
+                        (true, false) => $"Saved. Tor starts {(bridges ? "through these bridges" : "without bridges")} once it is installed and Built-in Tor is saved.",
+                        (false, true) => $"Saved. Tor restarts {(bridges ? "through 1 bridge" : "without bridges")}.",
+                        _ => $"Saved. Tor starts {(bridges ? "through these bridges" : "without bridges")} once it is installed.",
+                    };
+                    if (panel.Bridges.Result != says || (offline && starts.Count > 0))
+                    {
+                        failed.Add($"No connection={offline}, tor installed={installed}, bridges={bridges}: '{panel.Bridges.Result}', starts {starts.Count}");
+                    }
                 }
             }
         }

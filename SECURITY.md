@@ -598,7 +598,7 @@ garbage collections. What a lock, a sleep, a new vault and a hidden seed leave w
   captured, and it is not locked in RAM. A pinned buffer
   that a future fault leaves undisposed is zeroed when the runtime collects it, rather than kept until its
   memory is reused.
-- **On the way to wallet-rpc and back.** A seed, a private key or a file password also passes through buffers of the
+- **On the way to wallet-rpc and back.** A seed, a private key of a wallet or a file password also passes through buffers of the
   runtime's HTTP client and of the system's TLS library, which the program cannot clear. Up to Xrypt 1.1.1 they kept it
   until something longer went the same way, and a private key that had been shown was still there after most locks. Now
   each such call has a connection of its own. Before that one closes, a call that does nothing and is longer in both
@@ -606,7 +606,8 @@ garbage collections. What a lock, a sleep, a new vault and a hidden seed leave w
   cleared. In captures of the program on Linux, six locks each, the shown key was in the buffers after five locks
   before this change and after none with it, nor was it there while the wallet was open. It is not certain in every
   case. The runtime can move a buffer in those few milliseconds and leave the old place as it was, and a call that is
-  cut off is not followed by another. Windows and macOS were not measured.
+  cut off is not followed by another. The key that proves a single payment (its transaction key) goes the ordinary way
+  and can stay in those buffers. Windows and macOS were not measured.
 - **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
   wallets' file passwords) are ordinary strings in the program while it is unlocked, and the seed or keys are
   shown as text on Show seed and on Wallet info. The seed shown is the vault's own string, never asked of

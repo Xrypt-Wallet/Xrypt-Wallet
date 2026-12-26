@@ -12,21 +12,24 @@ public sealed partial class VaultStore
     public static byte[] ReadForBackup(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        byte[] bytes = VaultImage.ReadFile(path);
-        VaultImage image = VaultImage.Deserialize(bytes);
-        var store = new VaultStore(path, image);
-        PendingWipes.TryGetValue(store.Key, out PendingWipe? pending);
-        if (!store.ApplyPendingWipe(image))
+        lock (TurnAt(path)) // a save that writes the wipe between the two steps would leave nothing to apply to the older file
         {
-            return bytes;
-        }
+            byte[] bytes = VaultImage.ReadFile(path);
+            VaultImage image = VaultImage.Deserialize(bytes);
+            var store = new VaultStore(path, image);
+            PendingWipes.TryGetValue(store.Key, out PendingWipe? pending);
+            if (!store.ApplyPendingWipe(image))
+            {
+                return bytes;
+            }
 
-        if (pending is not null && image.GetSlotBytes(OtherSlot(pending.Slot)).AsSpan().SequenceEqual(pending.AsOpened))
-        {
-            image.SetResealedSlot(OtherSlot(pending.Slot), pending.Resealed);
-        }
+            if (pending is not null && image.GetSlotBytes(OtherSlot(pending.Slot)).AsSpan().SequenceEqual(pending.AsOpened))
+            {
+                image.SetResealedSlot(OtherSlot(pending.Slot), pending.Resealed);
+            }
 
-        return image.Serialize();
+            return image.Serialize();
+        }
     }
 
     /// <summary>
