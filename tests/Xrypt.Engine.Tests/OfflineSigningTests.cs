@@ -339,7 +339,7 @@ public sealed class OfflineSigningTests
         await using MoneroWalletService wallet = backend.Open(offline: false);
         var refused = await Assert.ThrowsAsync<OfflineSigningException>(() => new OfflineSigning(wallet, MoneroNetwork.Mainnet).ImportKeyImagesAsync(file));
         Assert.Equal(OfflineProblem.NotAllowedHere, refused.Problem);
-        Assert.Equal(["query_key"], backend.Asked);
+        Assert.Equal(["query_key", "get_version"], backend.Asked);
     }
 
     [Fact]

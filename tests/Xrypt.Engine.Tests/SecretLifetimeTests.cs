@@ -42,8 +42,8 @@ public sealed class SecretLifetimeTests : IDisposable
             duress, new WalletCredentials { Mnemonic = "charlie delta", EphemeralWalletPassword = "two" }, FastArgon);
     }
 
-    /// <summary>A vault that is made, opened with each password and a wrong one, saved, given another password and closed, and the
-    /// file password of a secure wallet: every key, password and decrypted slot on the way is disposed where it was used, the one
+    /// <summary>A vault that is made, opened with each password and a wrong one, saved, given another password and closed, one
+    /// whose password is changed on the lock screen, also when that fails, and the file password of a secure wallet: every key, password and decrypted slot on the way is disposed where it was used, the one
     /// of the slot that did not open included.</summary>
     [Fact]
     public void NoSecretIsLeftToTheCollector()
@@ -79,6 +79,15 @@ public sealed class SecretLifetimeTests : IDisposable
             Assert.True(session.CheckPassword(current));
             Assert.True(session.ChangePassword(current, next));
             Assert.Equal(FinalSave.Saved, session.SaveThenDispose(TimeSpan.FromSeconds(30)));
+        }
+
+        using (PinnedSecret current = Pw("lifetime-main-2"), next = Pw("lifetime-main-3"))
+        {
+            var limiter = new AttemptLimiter(Path.Combine(_dir, "attempts.json"));
+            Directory.CreateDirectory(_path + ".tmp"); // makes every write fail
+            Assert.NotNull(Record.Exception(() => VaultStore.Load(_path).ChangePassword(current, next, limiter)));
+            Directory.Delete(_path + ".tmp");
+            Assert.True(VaultStore.Load(_path).ChangePassword(current, next, limiter).IsRight);
         }
 
         KeptWalletFiles.KdfForTesting.Value = FastArgon;

@@ -63,7 +63,8 @@ public sealed partial class FileStepsTests : IDisposable
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]
-    public void AWipingPasswordChangeTakesTheStepsOfANormalOne(bool hasCopy, bool canWrite)
+    [InlineData(true, true, true)]
+    public void AWipingPasswordChangeTakesTheStepsOfANormalOne(bool hasCopy, bool canWrite, bool isCopyHeld = false)
     {
         Compare(
             vault =>
@@ -76,33 +77,41 @@ public sealed partial class FileStepsTests : IDisposable
                 using PinnedSecret current = PendingDuressWork.Pw(password);
                 using PinnedSecret next = PendingDuressWork.Pw("a-new-password-789");
                 AttemptLimiter limiter = Limiter(vault);
-                if (canWrite)
+                if (canWrite && !isCopyHeld)
                 {
                     Assert.True(VaultStore.Load(vault).ChangePassword(current, next, limiter).IsRight);
+                    return;
                 }
-                else
-                {
-                    Assert.NotNull(Record.Exception(() => VaultStore.Load(vault).ChangePassword(current, next, limiter)));
-                }
+
+                AtomicReplace.CopyHeldForTesting.Value = path => isCopyHeld && path == VaultStore.RecoveryPath(vault);
+                Assert.NotNull(Record.Exception(() => VaultStore.Load(vault).ChangePassword(current, next, limiter)));
+                AtomicReplace.CopyHeldForTesting.Value = null;
             },
             steps => Assert.Equal(canWrite, steps.Contains("moved to wallets.dat")));
     }
 
+    /// <summary>The restore fails as it begins to write, or with a whole vault under the temporary name, which must not
+    /// stay.</summary>
     [Theory]
-    [InlineData("damaged")]
-    [InlineData("missing")]
-    public void AFailedRestoreTakesTheSameStepsWithEitherPassword(string vaultIs)
+    [InlineData("damaged", false)]
+    [InlineData("missing", false)]
+    [InlineData("damaged", true)]
+    [InlineData("missing", true)]
+    public void AFailedRestoreTakesTheSameStepsWithEitherPassword(string vaultIs, bool isWritten)
     {
         Compare(
             vault =>
             {
                 Lose(vault, vaultIs);
-                Block(vault, true);
+                Block(vault, !isWritten);
             },
             (vault, password) =>
             {
                 using PinnedSecret pw = PendingDuressWork.Pw(password);
+                VaultStore.BeforeCreatePlacedForTesting.Value = _ => throw new IOException("the disk went away");
                 Assert.NotNull(Record.Exception(() => VaultStore.RecoverSession(vault, pw, Limiter(vault))));
+                VaultStore.BeforeCreatePlacedForTesting.Value = null;
+                Assert.False(File.Exists(vault + ".tmp"));
             },
             steps =>
             {

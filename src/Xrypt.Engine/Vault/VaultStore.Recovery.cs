@@ -326,6 +326,16 @@ public sealed partial class VaultStore
         OpenVault? session = null;
         PasswordCheck check = limiter.Check(password, pw =>
         {
+            lock (store._turn)
+            {
+                source = LoadRecovery(path); // again: an unlock that ended meanwhile may have restored the vault
+                return Restore(pw);
+            }
+        });
+        return (check, session);
+
+        bool Restore(PinnedSecret pw)
+        {
             VaultImage restored = source.Copy();
             store.ApplyPendingWipe(restored); // a profile wiped earlier in this run never reaches the disk again
             Opened? match = store.OpenWithPolicy(pw, out VaultImage candidate, source.Copy());
@@ -346,6 +356,7 @@ public sealed partial class VaultStore
                 }
 
                 ReadImage(tmp);
+                BeforeCreatePlacedForTesting.Value?.Invoke(path);
                 RequireLostVault(path);
                 if (IsNameTaken(path))
                 {
@@ -376,7 +387,7 @@ public sealed partial class VaultStore
                     store.TrySaveRecovery(wiped); // without a copy the lock screen would no longer offer to restore one
                 }
 
-                match.Slot.Dispose();
+                match.Dispose();
                 throw;
             }
 
@@ -388,16 +399,16 @@ public sealed partial class VaultStore
             try
             {
                 store._image = restored;
+                store._writesSeen = ++store._turn.Writes;
                 store.StoreOpened(match, candidate);
                 session = new OpenVault(store, match.Slot, match.Profile, match.Wiped) { IsRestoredFromCopy = true };
                 return true;
             }
             catch
             {
-                match.Slot.Dispose();
+                match.Dispose();
                 throw;
             }
-        });
-        return (check, session);
+        }
     }
 }

@@ -37,6 +37,7 @@ public sealed partial class ProfileViewModel
         }
 
         MoneroWalletService.KillAllBackendsNow();
+        WipeSecureWallets();
 
         if (_session is null)
         {

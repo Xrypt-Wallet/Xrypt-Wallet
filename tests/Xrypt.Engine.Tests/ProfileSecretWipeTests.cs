@@ -123,6 +123,49 @@ public sealed class ProfileSecretWipeTests : IDisposable
         Assert.True(SpinWait.SpinUntil(() => AllOverwritten(held), TimeSpan.FromSeconds(30)));
     }
 
+    /// <summary>A password change on the lock screen, and a restore that cannot be written, open a profile that nobody gets. Its
+    /// texts are overwritten once the work is over, however it ends.</summary>
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("refused")] // the new password opens the other slot
+    [InlineData("not written")]
+    [InlineData("not restored")]
+    public void AProfileOpenedForNobodyIsOverwritten(string outcome)
+    {
+        File.Delete(_path);
+        var limiter = new AttemptLimiter(Path.Combine(_dir, "attempts.json"));
+        using PinnedSecret pw = Pw(), next = PinnedSecret.FromPassword("next-password-456".ToCharArray());
+        VaultStore.Create(_path, pw, New(), outcome == "refused" ? next : null, outcome == "refused" ? new WalletCredentials { Mnemonic = "decoy" } : null,
+            new VaultCipher.Argon2Parameters(19_456, 2, 1));
+        Open().Dispose(); // makes the recovery copy
+        if (outcome == "not restored")
+        {
+            File.Delete(_path);
+        }
+
+        WalletProfile? opened = null;
+        VaultStore.OpenedForTesting.Value = profile => opened = profile;
+        if (outcome.StartsWith("not", StringComparison.Ordinal))
+        {
+            Directory.CreateDirectory(_path + ".tmp"); // makes every write fail
+        }
+
+        Exception? failed = Record.Exception(() => outcome == "not restored"
+            ? VaultStore.RecoverSession(_path, pw, limiter).Check
+            : VaultStore.Load(_path).ChangePassword(pw, next, limiter));
+        VaultStore.OpenedForTesting.Value = null;
+
+        Assert.Equal(outcome == "changed", failed is null);
+        Assert.True(AllOverwritten(Secrets(opened!.Wallets[0])));
+        if (outcome.StartsWith("not", StringComparison.Ordinal))
+        {
+            Directory.Delete(_path + ".tmp");
+        }
+
+        using OpenVault again = VaultStore.Load(outcome == "not restored" ? VaultStore.RecoveryPath(_path) : _path).OpenSession(outcome == "changed" ? next : pw)!;
+        AssertWhole(Secrets(again.Profile.Wallets[0]));
+    }
+
     /// <summary>A removed wallet loses its own texts only: the seed a secure wallet took from it stays, and so do texts the runtime
     /// shares, which other code would find changed.</summary>
     [Fact]

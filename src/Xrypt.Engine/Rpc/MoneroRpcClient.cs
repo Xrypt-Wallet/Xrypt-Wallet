@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -23,6 +24,8 @@ public sealed class MoneroRpcClient : IDisposable
 
     private readonly HttpClient _http;
     private readonly PinCheck? _serverCheck;
+    private readonly Func<MoneroRpcClient> _another;
+    private readonly CancellationTokenSource _ended = new(); // canceled by Dispose
     private int _id;
 
     /// <summary>Gets whether a handshake refused the server's certificate (another certificate than the pinned one, or
@@ -50,6 +53,7 @@ public sealed class MoneroRpcClient : IDisposable
         System.Security.Cryptography.X509Certificates.X509Certificate2? clientCertificate = null)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
+        _another = () => new MoneroRpcClient(endpoint, credential, serverPin, clientCertificate) { CalledForTesting = CalledForTesting };
         var handler = new SocketsHttpHandler
         {
             // Loopback traffic that can carry a seed is never sent through a system or environment proxy.
@@ -201,14 +205,72 @@ public sealed class MoneroRpcClient : IDisposable
         }
     }
 
-    private async Task<T> CallCoreAsync<T>(string method, object? @params, int maxResponseBytes, int resends, CancellationToken ct)
+    /// <summary>The length of the id that <see cref="CoverAsync"/> sends: with the header of the request and of the answer, more
+    /// than the buffers of a connection hold (4096 bytes each in .NET).</summary>
+    internal const int CoverLength = 4096;
+
+    /// <summary>How long <see cref="CoverAsync"/> may keep the caller waiting.</summary>
+    private static readonly TimeSpan CoverTime = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Makes a call whose request or answer carries a seed, a private key or a wallet password. On the way it passes through
+    /// buffers of the HTTP connection and of the system's TLS library. They are not cleared, and keep it until something at least
+    /// as long takes the same way, which after a lock nothing does. So the call has a connection of its own, which no other call
+    /// can take in between, and something longer follows over it before it is closed. Nothing is overwritten from here, since
+    /// a buffer may still be in use.
+    /// </summary>
+    private async Task<T> CallWithSecretAsync<T>(string method, object? @params, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_ended.IsCancellationRequested, this);
+        using var until = CancellationTokenSource.CreateLinkedTokenSource(ct, _ended.Token);
+        using MoneroRpcClient own = _another();
+        try
+        {
+            return await own.CallAsync<T>(method, @params, until.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            await own.CoverAsync(until.Token).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Asks for the version with a long id, which wallet-rpc repeats in its answer. A failure changes nothing for the
+    /// call before it.</summary>
+    private async Task CoverAsync(CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(CoverTime);
+        try
+        {
+            await CallCoreAsync<RpcAck>("get_version", null, MaxVersionResponseBytes, MaxResends, limit.Token, new string('0', CoverLength)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or MoneroRpcException)
+        {
+            // The connection is gone, and what it left stays until its memory is used again.
+        }
+    }
+
+    /// <summary>Clears the array of each size that the shared pool would hand to this thread next. The TLS stream decrypts an
+    /// answer in such an array and returns it as it is, on the thread that then goes on here. One in use elsewhere is not in the
+    /// pool.</summary>
+    private static void ClearPooledAnswer()
+    {
+        for (int size = 4096; size <= 65536; size *= 2)
+        {
+            byte[] array = ArrayPool<byte>.Shared.Rent(size);
+            Array.Clear(array);
+            ArrayPool<byte>.Shared.Return(array);
+        }
+    }
+
+    private async Task<T> CallCoreAsync<T>(string method, object? @params, int maxResponseBytes, int resends, CancellationToken ct, string? id = null)
     {
         // The JSON-RPC envelope is written by hand so the bytes on the wire are exactly the ones wallet-rpc accepts.
         // Requests carry seeds, keys and wallet passwords, and responses can carry a seed, so both live in memory
         // that this client owns and zeroes after the call. They never become strings and never use a pooled buffer,
         // which the runtime returns to the pool without clearing.
         CalledForTesting?.Invoke(method);
-        string id = Interlocked.Increment(ref _id).ToString(CultureInfo.InvariantCulture);
+        id ??= Interlocked.Increment(ref _id).ToString(CultureInfo.InvariantCulture);
         using var request = new SensitiveWriter();
         WriteRequest(request, id, method, @params);
 
@@ -236,6 +298,7 @@ public sealed class MoneroRpcClient : IDisposable
         {
             isComplete = reply.Content.Headers.ContentLength is not { } declared || declared <= maxResponseBytes;
             isComplete = isComplete && await ReadBodyAsync(reply.Content, response, maxResponseBytes, ct).ConfigureAwait(false);
+            ClearPooledAnswer();
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not HttpRequestException)
         {
@@ -641,14 +704,14 @@ public sealed class MoneroRpcClient : IDisposable
     /// <summary>Creates a new deterministic wallet and leaves it open. The server has to run with --wallet-dir and no
     /// open wallet.</summary>
     public Task CreateWalletAsync(string filename, string password, string language = "English", CancellationToken ct = default) =>
-        CallAsync<RpcAck>("create_wallet", new { filename, password, language }, ct);
+        CallWithSecretAsync<RpcAck>("create_wallet", new { filename, password, language }, ct);
 
     /// <summary>Restores a wallet from a 25-word seed on the running server. No daemon is needed, since scanning
     /// happens in the background afterwards, so opening a wallet does not depend on the node connection.</summary>
     public Task RestoreDeterministicWalletAsync(
         string filename, string password, string seed, ulong restoreHeight,
         string seedOffset = "", CancellationToken ct = default) =>
-        CallAsync<RpcAck>("restore_deterministic_wallet", new
+        CallWithSecretAsync<RpcAck>("restore_deterministic_wallet", new
         {
             filename,
             password,
@@ -664,7 +727,7 @@ public sealed class MoneroRpcClient : IDisposable
     public Task RestoreDeterministicWalletAsync(
         string filename, CharSecret password, string seed, ulong restoreHeight,
         CharSecret seedOffset, CancellationToken ct = default) =>
-        CallAsync<RpcAck>("restore_deterministic_wallet", new
+        CallWithSecretAsync<RpcAck>("restore_deterministic_wallet", new
         {
             filename,
             password,
@@ -678,7 +741,7 @@ public sealed class MoneroRpcClient : IDisposable
     /// restore_deterministic_wallet, it needs no daemon.</summary>
     public Task<GenerateFromKeysResult> GenerateFromKeysAsync(
         string filename, string password, string address, string viewKey, string spendKey, ulong restoreHeight, CancellationToken ct = default) =>
-        CallAsync<GenerateFromKeysResult>("generate_from_keys", new
+        CallWithSecretAsync<GenerateFromKeysResult>("generate_from_keys", new
         {
             filename,
             password,
@@ -691,7 +754,7 @@ public sealed class MoneroRpcClient : IDisposable
 
     /// <summary>Returns a key of the open wallet, where key_type is "mnemonic", "view_key" or "spend_key".</summary>
     public Task<QueryKeyResult> QueryKeyAsync(string keyType, CancellationToken ct = default) =>
-        CallAsync<QueryKeyResult>("query_key", new { key_type = keyType }, ct);
+        CallWithSecretAsync<QueryKeyResult>("query_key", new { key_type = keyType }, ct);
 
     public Task CloseWalletAsync(CancellationToken ct = default) =>
         CallAsync<RpcAck>("close_wallet", null, ct);
@@ -699,11 +762,11 @@ public sealed class MoneroRpcClient : IDisposable
     /// <summary>Opens a wallet file from --wallet-dir. Loading verifies that the secret keys belong to the address
     /// (wallet2::load_keys), a check that generating from keys skips.</summary>
     public Task OpenWalletAsync(string filename, string password, CancellationToken ct = default) =>
-        CallAsync<RpcAck>("open_wallet", new { filename, password }, ct);
+        CallWithSecretAsync<RpcAck>("open_wallet", new { filename, password }, ct);
 
     /// <summary>Works like <see cref="OpenWalletAsync(string, string, CancellationToken)"/> with a password that never becomes a string.</summary>
     public Task OpenWalletAsync(string filename, CharSecret password, CancellationToken ct = default) =>
-        CallAsync<RpcAck>("open_wallet", new { filename, password }, ct);
+        CallWithSecretAsync<RpcAck>("open_wallet", new { filename, password }, ct);
 
     /// <summary>Writes the open wallet file to --wallet-dir immediately, after any scan step in progress.</summary>
     public Task StoreAsync(CancellationToken ct = default) =>
@@ -731,7 +794,11 @@ public sealed class MoneroRpcClient : IDisposable
         return (ulong)decimal.Round(xmr * AtomicUnitsPerXmr, 0);
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _ended.Cancel();
+        _http.Dispose();
+    }
 }
 
 // Result types read from wallet-rpc responses.

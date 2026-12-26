@@ -33,8 +33,9 @@ public sealed class PoolReadTests
 
             await wallet.ReadPoolAgainAsync();
 
-            // The timed refresh rests until the node is set again, because open_wallet goes back to the first one.
-            Assert.Equal(["auto_refresh", "store", "close_wallet", "open_wallet", "set_daemon", "auto_refresh", "refresh"], server.Calls.Select(c => c.Method));
+            // The timed refresh rests until the node is set again, because open_wallet goes back to the first one. get_version
+            // passes through the buffers that held the password.
+            Assert.Equal(["auto_refresh", "store", "close_wallet", "open_wallet", "get_version", "set_daemon", "auto_refresh", "refresh"], server.Calls.Select(c => c.Method));
             Assert.Contains("false", server.Calls.First().ParamsJson, StringComparison.Ordinal);
             Assert.Contains(Password, server.Calls.Single(c => c.Method == "open_wallet").ParamsJson, StringComparison.Ordinal);
             Assert.Contains("node.example.org", server.Calls.Single(c => c.Method == "set_daemon").ParamsJson, StringComparison.Ordinal);
@@ -42,7 +43,7 @@ public sealed class PoolReadTests
             Assert.False(wallet.PoolReadDue);
 
             await wallet.ReadPoolAgainAsync(); // once is enough
-            Assert.Equal(7, server.Calls.Count);
+            Assert.Equal(8, server.Calls.Count);
         }
     }
 

@@ -114,7 +114,9 @@ internal static class DrawnText
                 var waited = Stopwatch.StartNew();
                 while (!drawn.IsCompleted && waited.Elapsed < SleepRedrawWait)
                 {
-                    Dispatcher.UIThread.RunJobs(DispatcherPriority.Render); // layout and drawing only, nothing the handler left for later
+                    // Layout and drawing, and with them everything else that waits at their priority or above: what was
+                    // posted plainly, and the rest of a method after its await.
+                    Dispatcher.UIThread.RunJobs(DispatcherPriority.Render);
                     ForCheck?.DrawFrame();
                     Thread.Sleep(2);
                 }

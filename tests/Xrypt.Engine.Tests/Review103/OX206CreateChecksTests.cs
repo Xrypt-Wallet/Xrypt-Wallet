@@ -90,4 +90,22 @@ public class OX206CreateChecksTests : IDisposable
         Assert.Null(VaultStore.Load(VaultPath).Unlock(main)); // the real slot is gone
         Assert.NotNull(VaultStore.Load(VaultPath).Unlock(duress));
     }
+
+    /// <summary>The slot cannot be sealed under the new password, so the change fails before it writes anything. The wipe is
+    /// written all the same.</summary>
+    [Fact]
+    public void ARefusedPasswordChangeWritesTheWipe()
+    {
+        using PinnedSecret main = Pw("main-password-123"), duress = Pw("duress-password-456"), next = Pw("another-duress-789");
+        VaultImage image = VaultImage.CreateEmpty(FastArgon);
+        image.WriteSlot(0, main, SlotContent.Serialize(WalletProfile.OfOne(Wallet("real seed words"))));
+        image.WriteSlot(1, duress, SlotContent.Serialize(DecoyOfSize(VaultImage.MaxPayloadBytes)));
+        File.WriteAllBytes(VaultPath, image.Serialize());
+
+        Assert.Throws<VaultFullException>(() => VaultStore.Load(VaultPath).ChangePassword(duress, next, new AttemptLimiter(VaultPath + ".attempts.json")));
+
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath); // the program was stopped
+        Assert.Null(VaultStore.Load(VaultPath).Unlock(main));
+        Assert.NotNull(VaultStore.Load(VaultPath).Unlock(duress));
+    }
 }

@@ -40,6 +40,12 @@ public static class VaultEraser
             // Only the resume after a crash is lost; the vault is still destroyed.
         }
 
+        VaultStore.DestroyInTurn(full, () => Erase(full));
+        complete();
+    }
+
+    private static void Erase(string full)
+    {
         for (int pass = 0; pass < 2; pass++)
         {
             foreach (string name in NamesOf(full))
@@ -50,7 +56,6 @@ public static class VaultEraser
 
             if (!NamesOf(full).Any(Exists))
             {
-                complete();
                 return;
             }
         }

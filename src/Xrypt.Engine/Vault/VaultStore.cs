@@ -33,8 +33,14 @@ public sealed partial class VaultStore
     internal const string LinkMessage = "The vault file is a link, which Xrypt does not open. Close Xrypt, put the vault file itself in its place, " +
         "and link the whole data folder instead.";
 
-    /// <summary>Test hook run after a new vault's keys are derived and just before the file is put in place.</summary>
+    private const string MissingMessage = "The vault file does not exist.";
+
+    /// <summary>Test hook run just before the file of a new vault, whose keys are derived by then, or of a restored one is put
+    /// in place.</summary>
     internal static readonly AsyncLocal<Action<string>?> BeforeCreatePlacedForTesting = new();
+
+    /// <summary>Test hook called with each profile that a password opened.</summary>
+    internal static readonly AsyncLocal<Action<WalletProfile>?> OpenedForTesting = new();
 
     private const string ReplacedSuffix = ".replaced-";
 
@@ -59,15 +65,52 @@ public sealed partial class VaultStore
     /// restore keeps is left alone. The lifetime and the reason are those of <see cref="PendingWipes"/>.</summary>
     private static readonly ConcurrentDictionary<string, LeftCopies> PendingShreds = new(PathKeys);
 
+    /// <summary>
+    /// The turns at each vault file, for all stores of it in this process. An unlock, a password change, a save and a restore
+    /// each read the file, work on what they read (an unlock for seconds) and write the whole of it back. Only one at a time
+    /// does that, from the read to the write: the app can leave an unlock behind that is still at work when the next one
+    /// starts, and an older image written last would undo the newer one, the wipe of a duress unlock or a password change.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, Turn> Turns = new(PathKeys);
+
     private readonly string _path;
+    private readonly Turn _turn; // taken before _sync
     private readonly object _sync = new();
     private VaultImage _image;
+    private int _writesSeen; // Turn.Writes when _image was read or written
 
-    private VaultStore(string path, VaultImage image)
+    private VaultStore(string path, VaultImage image, int? writesSeen = null)
     {
         _path = path;
         _image = image;
+        _turn = TurnAt(path);
+        _writesSeen = writesSeen ?? _turn.Writes;
     }
+
+    /// <summary>The lock of one vault file, and how often the file was written or destroyed.</summary>
+    private sealed class Turn
+    {
+        public int Writes;
+    }
+
+    /// <summary>Returns the lock under which the vault file at <paramref name="path"/> is read, changed and written.</summary>
+    private static Turn TurnAt(string path) => Turns.GetOrAdd(Path.GetFullPath(path), static _ => new Turn());
+
+    /// <summary>Runs <paramref name="destroy"/>, which removes the vault at <paramref name="path"/>, when no store is at work on
+    /// it. A store loaded before does not write it back afterwards.</summary>
+    internal static void DestroyInTurn(string path, Action destroy)
+    {
+        Turn turn = TurnAt(path);
+        lock (turn)
+        {
+            turn.Writes++;
+            destroy();
+        }
+    }
+
+    /// <summary>Gets whether another store wrote the vault, or it was destroyed, after this one read it. The image in memory must
+    /// not take the place of the file then.</summary>
+    private bool IsOutdated => _writesSeen != _turn.Writes;
 
     /// <summary>Compares vault paths the way the file system does: Linux is case-sensitive, Windows and macOS are not.</summary>
     private static StringComparer PathKeys => OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
@@ -142,38 +185,41 @@ public sealed partial class VaultStore
         ArgumentException.ThrowIfNullOrEmpty(vaultPath);
         string full = Path.GetFullPath(vaultPath);
         string tmp = full + ".tmp";
-        try
+        lock (TurnAt(full)) // a store at work has a temporary file as well, which is not a leftover
         {
-            if (IsNameTaken(full))
+            try
             {
-                if (IsNameTaken(AtomicReplace.PreviousPath(full)))
+                if (IsNameTaken(full))
                 {
-                    ReadImage(full); // throws for a damaged vault, whose displaced version may be the last good one
-                    AtomicReplace.DiscardPrevious(full);
+                    if (IsNameTaken(AtomicReplace.PreviousPath(full)))
+                    {
+                        ReadImage(full); // throws for a damaged vault, whose displaced version may be the last good one
+                        AtomicReplace.DiscardPrevious(full);
+                    }
+
+                    return;
                 }
 
-                return;
-            }
+                if (!File.Exists(tmp) || SecureDelete.IsLink(new FileInfo(tmp)))
+                {
+                    return;
+                }
 
-            if (!File.Exists(tmp) || SecureDelete.IsLink(new FileInfo(tmp)))
+                bool displacedWaits = File.Exists(AtomicReplace.PreviousPath(full))
+                    || Directory.EnumerateFiles(Path.GetDirectoryName(full)!, Path.GetFileName(full) + ReplacedSuffix + "*").Any();
+                if (!displacedWaits && !loneTemporary)
+                {
+                    return;
+                }
+
+                ReadImage(tmp); // throws unless it is a whole vault
+                File.Move(tmp, full, overwrite: false);
+                AtomicReplace.DiscardPrevious(full);
+            }
+            catch
             {
-                return;
+                // Nothing is lost: the files stay as they were, and a later start tries again.
             }
-
-            bool displacedWaits = File.Exists(AtomicReplace.PreviousPath(full))
-                || Directory.EnumerateFiles(Path.GetDirectoryName(full)!, Path.GetFileName(full) + ReplacedSuffix + "*").Any();
-            if (!displacedWaits && !loneTemporary)
-            {
-                return;
-            }
-
-            ReadImage(tmp); // throws unless it is a whole vault
-            File.Move(tmp, full, overwrite: false);
-            AtomicReplace.DiscardPrevious(full);
-        }
-        catch
-        {
-            // Nothing is lost: the files stay as they were, and a later start tries again.
         }
     }
 
@@ -374,7 +420,11 @@ public sealed partial class VaultStore
 
         var store = new VaultStore(path, image);
         BeforeCreatePlacedForTesting.Value?.Invoke(path);
-        store.PersistNew(image);
+        lock (store._turn)
+        {
+            store.PersistNew(image);
+        }
+
         return store;
     }
 
@@ -396,10 +446,11 @@ public sealed partial class VaultStore
 
         if (!File.Exists(path))
         {
-            throw new FileNotFoundException("The vault file does not exist.", path);
+            throw new FileNotFoundException(MissingMessage, path);
         }
 
-        return new VaultStore(path, ReadImage(path));
+        int writes = Volatile.Read(ref TurnAt(path).Writes); // before the file, so that a write in between counts as a later one
+        return new VaultStore(path, ReadImage(path), writes);
     }
 
     /// <summary>
@@ -440,7 +491,7 @@ public sealed partial class VaultStore
         }
         catch
         {
-            match.Slot.Dispose();
+            match.Dispose();
             throw;
         }
     }
@@ -468,6 +519,7 @@ public sealed partial class VaultStore
 
     private bool ChangePasswordCore(PinnedSecret currentPassword, PinnedSecret newPassword)
     {
+        lock (_turn)
         lock (_sync)
         {
             Opened? match = OpenWithPolicy(currentPassword, out VaultImage candidate);
@@ -476,7 +528,7 @@ public sealed partial class VaultStore
                 return false;
             }
 
-            using (match.Slot)
+            using (match)
             {
                 // The pending wipe is armed and the kept copies shredded as soon as the duress password is proven,
                 // before validation or the disk write can throw and lose them. The recovery copy goes with the write, at the
@@ -485,29 +537,35 @@ public sealed partial class VaultStore
                 ArmPendingWipe(match);
                 ClearSiblingCopies(match.Wiped, keepRecovery: true);
                 VaultImage unlocked = candidate.Copy(); // what an unlock with the current password writes
-                RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
-                using PinnedSecret newKey = SealUnderNewPassword(candidate, match.Slot.SlotIndex, newPassword, match.Profile);
+                PinnedSecret? newKey = null;
                 try
                 {
+                    RejectCollision(candidate, newPassword, match.Slot.SlotIndex);
+                    newKey = SealUnderNewPassword(candidate, match.Slot.SlotIndex, newPassword, match.Profile);
                     Persist(candidate, wipes: match.Wiped, passwordChange: true);
                 }
                 catch
                 {
-                    // The password stays, and the vault gets the wipe with its next write.
-                    bool copied = TryPutRecoveryBack(match.Wiped, unlocked);
-                    ClearSiblingCopies(match.Wiped, keepRecovery: copied);
+                    // The password stays. The one typed was right all the same, so the files are left as an unlock with it
+                    // leaves them, in the same steps for every password. A wipe that only waited in memory would be lost
+                    // with the process.
+                    newKey?.Dispose();
+                    StoreOpened(match, unlocked);
                     throw;
                 }
 
-                _image = candidate;
-                SettlePendingWipe(candidate);
-                ClearSiblingCopies(match.Wiped); // the version a wipe displaced still holds the profile it destroyed
+                using (newKey)
+                {
+                    _image = candidate;
+                    SettlePendingWipe(candidate);
+                    ClearSiblingCopies(match.Wiped); // the version a wipe displaced still holds the profile it destroyed
 
-                // The slot now has a new key, so what Keep sync progress stored for this profile is sealed again under
-                // it, as an open session's password change does; otherwise every wallet would rescan once without
-                // explanation. When a duress wipe just destroyed the other profile, its region goes as well.
-                ScanCache.Rekey(ScanCache.PathFor(_path), match.Slot.SlotIndex, match.Slot.Key, newKey, match.Profile.Wallets, discardOther: match.Wiped);
-                return true;
+                    // The slot now has a new key, so what Keep sync progress stored for this profile is sealed again under
+                    // it, as an open session's password change does; otherwise every wallet would rescan once without
+                    // explanation. When a duress wipe just destroyed the other profile, its region goes as well.
+                    ScanCache.Rekey(ScanCache.PathFor(_path), match.Slot.SlotIndex, match.Slot.Key, newKey, match.Profile.Wallets, discardOther: match.Wiped);
+                    return true;
+                }
             }
         }
     }
@@ -552,6 +610,7 @@ public sealed partial class VaultStore
     /// <summary>Seals an already serialized profile into its slot. The caller zeroes the payload.</summary>
     internal void SaveSlotPayload(int slotIndex, PinnedSecret key, byte[] salt, byte[] payload)
     {
+        lock (_turn)
         lock (_sync)
         {
             VaultImage current = CurrentImageForWrite(slotIndex, salt, out bool appliedPendingWipe);
@@ -590,6 +649,7 @@ public sealed partial class VaultStore
     /// <exception cref="IOException">The vault could not be written, or was replaced in the meantime.</exception>
     internal void CommitSlotPassword(int slotIndex, byte[] sessionSalt, PinnedSecret sessionKey, PinnedSecret newKey, byte[] newSalt, byte[]? payload)
     {
+        lock (_turn)
         lock (_sync)
         {
             VaultImage current = CurrentImageForWrite(slotIndex, sessionSalt, out bool appliedPendingWipe);
@@ -741,6 +801,7 @@ public sealed partial class VaultStore
             }
 
             File.Move(tmp, _path, overwrite: false);
+            _writesSeen = ++_turn.Writes;
             AtomicReplace.DiscardPrevious(_path, requireDurable: false); // clears an earlier vault's leftover from an interrupted write; nothing newer than it is lost
         }
         catch (IOException) when (IsNameTaken(_path))
@@ -761,6 +822,7 @@ public sealed partial class VaultStore
     /// the comment inside).</summary>
     private Opened? OpenAndApplyPolicy(PinnedSecret password)
     {
+        lock (_turn)
         lock (_sync)
         {
             RetryPendingShreds();
@@ -836,6 +898,11 @@ public sealed partial class VaultStore
     private VaultImage CurrentImageForWrite(int ownSlot, ReadOnlySpan<byte> ownSalt, out bool appliedPendingWipe)
     {
         VaultImage current = _image; // if the file was deleted under an open session, the copy in memory is written back
+        if (IsOutdated && !File.Exists(_path))
+        {
+            throw new IOException("The vault file was replaced while it was open. Lock the vault and unlock it again.");
+        }
+
         if (File.Exists(_path))
         {
             try
@@ -885,12 +952,17 @@ public sealed partial class VaultStore
             {
                 return ReadImage(_path);
             }
-            catch (IOException)
+            catch (IOException) when (!IsOutdated)
             {
                 // The file is briefly unreadable, for instance locked by antivirus or backup software after Load.
                 // The copy in memory is used instead, so a duress unlock still succeeds indistinguishably, while
-                // ChangePassword still arms the pending wipe, shreds the copies and then fails at Persist.
+                // ChangePassword still arms the pending wipe, shreds the copies and then fails at Persist. A copy that is out
+                // of date is not used: no password is tried then, whichever it is.
             }
+        }
+        else if (IsOutdated)
+        {
+            throw new FileNotFoundException(MissingMessage, _path); // destroyed since
         }
 
         return _image.Copy();
@@ -925,6 +997,7 @@ public sealed partial class VaultStore
         try
         {
             WalletProfile profile = SlotContent.Deserialize(slot.Plaintext.Span, out _);
+            OpenedForTesting.Value?.Invoke(profile);
 
             bool hasWipeFlag = profile.WipeOtherSlotOnUnlock;
             if (hasWipeFlag)
@@ -1129,13 +1202,22 @@ public sealed partial class VaultStore
         }
 
         AtomicReplace.Replace(tmp, _path, requireDurable: !wipes);
+        _writesSeen = ++_turn.Writes; // the caller holds this image from here on
     }
 
     /// <summary>Holds a slot opened by a password after its policy ran in memory. <paramref name="WipedSalt"/> is the
     /// salt the wiped slot had when this open is the duress unlock that wipes it, and null otherwise.
     /// <paramref name="AsOpened"/> and <paramref name="Resealed"/> are the bytes of the opened slot before and after its
     /// re-seal.</summary>
-    private sealed record Opened(OpenedSlot Slot, WalletProfile Profile, bool Wiped, int WipedSlot, byte[]? WipedSalt, byte[] AsOpened, byte[] Resealed);
+    private sealed record Opened(OpenedSlot Slot, WalletProfile Profile, bool Wiped, int WipedSlot, byte[]? WipedSalt, byte[] AsOpened, byte[] Resealed) : IDisposable
+    {
+        /// <summary>Clears the slot, and the secrets of a profile that stays open for nobody.</summary>
+        public void Dispose()
+        {
+            Slot.Dispose();
+            Profile.WipeSecrets();
+        }
+    }
 
     /// <summary>Holds a wipe that could not be written yet: the slot, and the salt it had when the wipe was made. The slot
     /// of the password that wiped is held too (both as ciphertext): <paramref name="AsOpened"/> still has the wipe flag, and
@@ -1209,25 +1291,28 @@ public sealed partial class VaultStore
     internal static void FinishPendingDuressWork(string path)
     {
         string full = Path.GetFullPath(path);
-        try
+        lock (TurnAt(full))
         {
-            if (PendingWipes.ContainsKey(full))
+            try
             {
-                WritePendingWipe(full);
+                if (PendingWipes.ContainsKey(full))
+                {
+                    WritePendingWipe(full);
+                }
             }
-        }
-        catch
-        {
-            // Silent, like the wipe itself.
-        }
+            catch
+            {
+                // Silent, like the wipe itself.
+            }
 
-        try
-        {
-            RetryPendingShreds(full);
-        }
-        catch
-        {
-            // Silent, like the wipe itself.
+            try
+            {
+                RetryPendingShreds(full);
+            }
+            catch
+            {
+                // Silent, like the wipe itself.
+            }
         }
     }
 

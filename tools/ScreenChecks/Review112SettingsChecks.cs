@@ -10,6 +10,8 @@ using Xrypt.App;
 using Xrypt.App.ViewModels;
 using Xrypt.App.Views;
 using Xrypt.Engine.Memory;
+using Xrypt.Engine.Provisioning;
+using Xrypt.Engine.Rpc;
 using Xrypt.Engine.Tor;
 using Xrypt.Engine.Vault;
 
@@ -745,11 +747,16 @@ internal static partial class Program
         AppServices app = AppServices.Instance;
         string path = app.VaultPath = Path.Combine(root, "wallets.dat");
         CreateKeptVault(path, wipes: false);
+        KeyValuePair<string, string>[] pins = [.. s.PinnedPrograms];
+        s.PinnedPrograms.Clear(); // lost with the rest
+        using var onPath = new WalletRpcOnPath(root);
         s.RequireReview("settings.json is missing, so the way Xrypt connects (Tor, proxy) is unknown.");
         (s.RouteUnknown, s.BridgesUnknown) = (true, true);
         Task<Xrypt.Engine.Rpc.MoneroWalletService> beside = app.CreateHelperServiceAsync(Remote, CancellationToken.None);
         bool held = Finished(beside, 15) && beside.Exception?.InnerException is TorNotReadyException; // Settings are one password away
+        bool refused = !onPath.MayRun();
         File.Delete(path);
+        bool runs = onPath.MayRun() && s.PinnedPrograms.Count == 0;
 
         var shell = new MainWindowViewModel(new UnlockViewModel());
         shell.ShowUnlockForCheck(new AttemptLimiter(Path.Combine(root, "attempts.json")));
@@ -757,6 +764,7 @@ internal static partial class Program
         var create = shell.Current as CreateWalletViewModel;
         Task<Xrypt.Engine.Rpc.MoneroWalletService> helper = app.CreateHelperServiceAsync(Remote, CancellationToken.None);
         bool made = Finished(helper, 15) && helper.IsCompletedSuccessfully && helper.Result.IsOffline;
+        string? seedProblem = onPath.MakeSeed(app, Remote);
         if (create is not null)
         {
             Run(create.SealVaultAsync(new WalletCredentials { Network = MoneroNetwork.Stagenet, Mnemonic = "words", DaemonAddress = Remote, EphemeralWalletPassword = "secret" },
@@ -767,6 +775,7 @@ internal static partial class Program
         if (shell.Current is UnlockViewModel unlock)
         {
             unlock.Password.Set("a-new-vault-password-1");
+            refused &= !onPath.MayRun(); // Settings open with the new password now, and the review comes first
             Run(unlock.UnlockCommand.ExecuteAsync(null), 60);
             var wallet = shell.Current as WalletViewModel;
             shell.OpenSettingsCommand.Execute(null);
@@ -775,7 +784,7 @@ internal static partial class Program
                 settingsOpen = settings.CanSave && settings.NetworkMode == 1 && s.NeedsReview;
                 Run(settings.SaveCommand.ExecuteAsync(null));
                 TorSettles();
-                ended = !s.NeedsReview && s.BridgesUnknown && starts.Count == 0;
+                ended = !s.NeedsReview && s.BridgesUnknown && starts.Count == 0 && onPath.MayRun() && s.PinnedPrograms.Count == 1;
             }
 
             if (wallet is not null)
@@ -784,11 +793,69 @@ internal static partial class Program
             }
         }
 
-        Expect(held && create is not null && made && settingsOpen && ended && VaultStore.KeptCopies(path).Count == 1,
+        s.PinnedPrograms.Clear();
+        foreach ((string program, string hash) in pins)
+        {
+            s.PinnedPrograms[program] = hash;
+        }
+
+        Expect(held && create is not null && made && refused && runs && seedProblem is null && settingsOpen && ended && VaultStore.KeptCopies(path).Count == 1,
             "Lost settings and vault ok: a new vault is set up without the lost one's password, and leads to the review in Settings.",
-            $"Lost settings and vault: node held beside a vault={held}, create screen={create is not null}, made without a node={made}, Settings to review={settingsOpen}, " +
-            $"review ended and Tor waits for bridges={ended}, copies kept {VaultStore.KeptCopies(path).Count}");
+            $"Lost settings and vault: node held beside a vault={held}, create screen={create is not null}, made without a node={made}, monero-wallet-rpc on PATH refused beside a vault={refused}, " +
+            $"runs without one={runs}, seed: {seedProblem ?? "made"}, Settings to review={settingsOpen}, " +
+            $"review ended, the program recorded and Tor waits for bridges={ended}, copies kept {VaultStore.KeptCopies(path).Count}");
     });
+
+    /// <summary>Puts a stand-in for monero-wallet-rpc on PATH, where it is found when none was chosen or installed. A real one, where
+    /// PATH had it, starts for <see cref="MakeSeed"/>.</summary>
+    private sealed class WalletRpcOnPath : IDisposable
+    {
+        private readonly string? _path = Environment.GetEnvironmentVariable("PATH");
+        private readonly string _standIn;
+
+        public WalletRpcOnPath(string root)
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+            _standIn = Path.Combine(folder, ExecutableLocator.WalletRpcFileName);
+            File.WriteAllText(_standIn, "#!/bin/sh");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(_standIn, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            Environment.SetEnvironmentVariable("PATH", folder);
+        }
+
+        public bool MayRun() => AppServices.Instance.WalletRpcBinaryPath == _standIn && ReleaseVerifier.Policy!.PinnedHash(_standIn) == ReleaseVerifier.Sha256Hex(_standIn);
+
+        /// <summary>Returns what kept the real program from making a seed, or null.</summary>
+        public string? MakeSeed(AppServices app, string daemon)
+        {
+            string? standIn = Environment.GetEnvironmentVariable("PATH");
+            Environment.SetEnvironmentVariable("PATH", _path);
+            try
+            {
+                if (app.WalletRpcBinaryPath.Length == 0)
+                {
+                    Console.WriteLine("  (monero-wallet-rpc is not on PATH, so no seed was made)");
+                    return null;
+                }
+
+                Task<string> made = Task.Run(async () =>
+                {
+                    await using MoneroWalletService service = await app.CreateHelperServiceAsync(daemon, CancellationToken.None);
+                    return (await service.GenerateNewWalletAsync(MoneroNetwork.Stagenet, daemon)).Mnemonic;
+                });
+                return !Finished(made, 120) ? "not finished" : made.IsCompletedSuccessfully ? (made.Result.Split(' ').Length == 25 ? null : "no seed") : made.Exception!.InnerException!.Message;
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("PATH", standIn);
+            }
+        }
+
+        public void Dispose() => Environment.SetEnvironmentVariable("PATH", _path);
+    }
 
     /// <summary>Stands in for the user's SOCKS proxy and for every node behind it: it answers TLS with a certificate no authority
     /// vouches for, and get_info with a height.</summary>

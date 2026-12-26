@@ -361,7 +361,7 @@ public sealed class WalletCredentials
     /// <summary>Overwrites the seed, its passphrase, the private keys and the file password of this wallet where they lie, since
     /// the runtime frees a string without clearing it. The texts keep their length and hold only zero characters afterwards, so
     /// call it only once nothing reads or saves this wallet any more. A text that one of <paramref name="kept"/> holds too
-    /// stays (a secure wallet shares the seed of the wallet it was made from), and so does one the runtime shares with other
+    /// stays (a secure wallet being set up shares the seed of the wallet it comes from), and so does one the runtime shares with other
     /// code: the empty string and every literal.</summary>
     public void WipeSecrets(params IEnumerable<WalletCredentials> kept)
     {

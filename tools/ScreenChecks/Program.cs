@@ -274,6 +274,7 @@ internal static partial class Program
         CheckTheme();
         CheckVaultMemoryAndPorts();
         CheckWhatIsLeftInMemory();
+        CheckUnlockLeftForSettings();
         CheckSeedCheckEndsWithItsScreen();
         CheckTypingGoesOnAfterARefusal();
         CheckSupplyChainAndSettings();

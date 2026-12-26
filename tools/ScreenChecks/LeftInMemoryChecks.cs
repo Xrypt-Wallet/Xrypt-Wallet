@@ -9,6 +9,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using Avalonia.Threading;
 using SkiaSharp;
 using Xrypt.App;
 using Xrypt.App.Controls;
@@ -37,6 +38,7 @@ internal static partial class Program
         {
             CheckDrawnTextIsCleared();
             CheckHiddenSecretsLeaveThePools();
+            CheckEachWayOutClears();
             CheckLockAndSleepLeaveNoSecrets();
             CheckSleepDuringALock();
             CheckVaultCreationLeavesNoSecrets();
@@ -275,6 +277,101 @@ internal static partial class Program
             "Hidden secrets: " + string.Join("; ", failed));
     }
 
+    /// <summary>Puts a mark into the shared pools, in an array longer than any text of a screen takes, and returns whether
+    /// <paramref name="act"/> has them cleared.</summary>
+    private static bool ClearsThePools(Action act)
+    {
+        Settle(); // nothing asked for earlier clears them
+        MarkThePools();
+        bool marked = IsMarked();
+        act();
+        Settle();
+        return marked && !IsMarked();
+    }
+
+    private static void MarkThePools()
+    {
+        ushort[] array = ArrayPool<ushort>.Shared.Rent(DrawnText.Longest / 2);
+        Array.Fill(array, (ushort)0xF1F2);
+        ArrayPool<ushort>.Shared.Return(array);
+    }
+
+    private static bool IsMarked() => PooledArrays<ushort>().Any(a => a.Contains((ushort)0xF1F2));
+
+    /// <summary>Checks the clearing that no secret on the screen asks for: a screen that is left, an Add wallet screen that is
+    /// scrubbed, the frame after a clearing, and the collections once Add wallet is left, a vault is created and a wallet that
+    /// showed nothing has locked.</summary>
+    private static void CheckEachWayOutClears()
+    {
+        var failed = new List<string>();
+        void Must(bool ok, string what)
+        {
+            if (!ok)
+            {
+                failed.Add(what);
+            }
+        }
+
+        var shell = new MainWindowViewModel(new UnlockViewModel());
+        Must(ClearsThePools(() => shell.OpenSettingsCommand.Execute(null)) && shell.Current is SettingsViewModel, "a screen that is left");
+
+        // The frame drawn before still held arrays, which come back to the pools after the first clearing.
+        Must(ClearsThePools(() =>
+        {
+            DrawnText.ClearSoon();
+            Dispatcher.UIThread.RunJobs(DispatcherPriority.Send);
+            Must(!IsMarked(), "the clearing before the next layout");
+            MarkThePools();
+        }), "the clearing after the next frame");
+
+        ProfileViewModel profile = ProfileViewModel.ForPreview(SampleProfile());
+        profile.Start();
+        var add = new AddWalletViewModel(profile);
+        Must(ClearsThePools(add.ScrubForLock), "Add wallet at a lock");
+        Must(Collects(add.Leave), "the collection after Add wallet");
+
+        string path = Path.Combine(Directory.CreateTempSubdirectory("xrt-left-").FullName, "wallets.dat");
+        var create = new CreateWalletViewModel { VaultPathForCheck = path };
+        var made = new WalletCredentials { Network = MoneroNetwork.Stagenet, Mnemonic = LeftSeed(), RestoreHeight = 1, DaemonAddress = "http://127.0.0.1:9", EphemeralWalletPassword = LeftKey(), Address = "5" };
+        Must(Collects(() => Run(create.SealVaultAsync(made, null, LeftPassword.ToCharArray(), null), 120)), "the collection after a vault is created");
+
+        (OpenVault session, WeakReference locked) = LockWithNothingShown(path);
+        bool collected = false;
+        Collected = () => collected |= Closed(session) && !locked.IsAlive;
+        PumpUntil(() => Closed(session), 30);
+        Settle();
+        Collected = null;
+        Must(collected, "the collection after the lock of a wallet that showed nothing");
+        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+
+        Expect(failed.Count == 0, "Every way out ok: a screen that is left, Add wallet, a created vault and a lock clear the memory of drawn texts, whatever was shown.",
+            "Not cleared: " + string.Join("; ", failed));
+
+        static bool Collects(Action act)
+        {
+            Settle();
+            bool collected = false;
+            Collected = () => collected = true;
+            act();
+            Settle();
+            Collected = null;
+            return collected;
+        }
+    }
+
+    /// <summary>Opens the vault and tells the lock. Nothing here keeps the profile once it has returned.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (OpenVault Session, WeakReference Profile) LockWithNothingShown(string path)
+    {
+        OpenVault session = LeftSession(path);
+        var profile = new ProfileViewModel(session);
+        var shell = new MainWindowViewModel(new UnlockViewModel());
+        shell.AttachProfile(profile);
+        Settle();
+        shell.LockForSystem();
+        return (session, new WeakReference(profile));
+    }
+
     // ------------------------------------------------------------------ lock and sleep
 
     private static string LeftKey() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -475,25 +572,69 @@ internal static partial class Program
     }
 
     /// <summary>Checks that removing a wallet overwrites its texts and nothing of the others: not the wallet that stays, and not the
-    /// seed that an open secure wallet shares with the removed one.</summary>
+    /// seed of an open secure wallet made from the removed one. That seed is overwritten as the secure wallet closes, at a lock and
+    /// at a sleep, and the stored wallet that another one was made from keeps its own, which the next save writes.</summary>
     private static void CheckRemovedWalletIsOverwritten()
     {
-        ProfileViewModel profile = ProfileViewModel.ForPreview(SampleProfile());
-        profile.Start();
-        profile.PasswordCheckForCheck = _ => true;
-        WalletCredentials stays = profile.Profile.Wallets[0], goes = profile.Profile.Wallets.First(w => w.Name == "Reserve"), secure = SecureSecretsFor(stays);
-        (string seed, string kept) = (LeftSeed(), LeftSeed());
-        (goes.Mnemonic, goes.EphemeralWalletPassword, stays.Mnemonic) = (seed, LeftKey(), kept);
-        (goes.SeedOffset, secure.Mnemonic) = (LeftKey(), goes.Mnemonic);
-        string[] own = [goes.SeedOffset, goes.EphemeralWalletPassword];
-        string before = new(seed.AsSpan()), keptBefore = new(kept.AsSpan());
-        profile.OpenSessionWallet(secure, new SecureWalletSession(SecureKeys(), null, null, secure.Name, stays.Name), startBackend: false);
-        Task<string?> removed = profile.RemoveAsync(goes.Id, "any".ToCharArray());
-        Run(removed);
-        bool ok = removed.Result is null && Overwritten(own) && secure.Mnemonic == before && stays.Mnemonic == keptBefore;
-        Run(profile.LockAsync());
-        Expect(ok, "Removed wallet ok: its own texts are overwritten, and what another wallet uses stays.",
-            $"Removed wallet: removed={removed.Result is null}, own overwritten={Overwritten(own)}, secure wallet's seed whole={secure.Mnemonic == before}, other wallet whole={stays.Mnemonic == keptBefore}");
+        var failed = new List<string>();
+        foreach (string end in new[] { "closed", "lock", "sleep", "sleep during a lock" })
+        {
+            ProfileViewModel profile = ProfileViewModel.ForPreview(SampleProfile());
+            profile.Start();
+            profile.PasswordCheckForCheck = _ => true;
+            WalletCredentials stays = profile.Profile.Wallets[0], goes = profile.Profile.Wallets.First(w => w.Name == "Reserve");
+            WalletCredentials ofRemoved = SecureSecretsFor(stays), ofStored = SecureSecretsFor(stays);
+            (string seed, string kept) = (LeftSeed(), LeftSeed());
+            (goes.Mnemonic, goes.EphemeralWalletPassword, goes.SeedOffset, stays.Mnemonic) = (seed, LeftKey(), LeftKey(), kept);
+            (ofRemoved.Mnemonic, ofStored.Mnemonic) = (goes.Mnemonic, stays.Mnemonic);
+            string[] own = [goes.Mnemonic, goes.SeedOffset, goes.EphemeralWalletPassword];
+            string before = new(seed.AsSpan()), keptBefore = new(kept.AsSpan());
+            foreach (WalletCredentials secure in new[] { ofRemoved, ofStored })
+            {
+                profile.OpenSessionWallet(secure, new SecureWalletSession(SecureKeys(), null, null, secure.Name, stays.Name), startBackend: false);
+            }
+
+            Task<string?> removed = profile.RemoveAsync(goes.Id, "any".ToCharArray());
+            Run(removed);
+            if (removed.Result is not null || !Overwritten(own) || ofRemoved.Mnemonic != before || ofStored.Mnemonic != keptBefore || stays.Mnemonic != keptBefore)
+            {
+                failed.Add($"removal: removed={removed.Result is null}, own overwritten={Overwritten(own)}, secure wallets' seeds whole={ofRemoved.Mnemonic == before}/{ofStored.Mnemonic == keptBefore}, " +
+                    $"other wallet whole={stays.Mnemonic == keptBefore}");
+            }
+
+            string[] held = [ofRemoved.Mnemonic, ofStored.Mnemonic];
+            WalletViewModel shown = profile.Active!;
+            Task? locking = null;
+            switch (end)
+            {
+                case "closed":
+                    Run(profile.CloseSessionWalletAsync(ofRemoved.Id));
+                    Run(profile.CloseSessionWalletAsync(ofStored.Id));
+                    break;
+                case "lock":
+                    Run(profile.LockAsync());
+                    break;
+                case "sleep":
+                    profile.StopForSleep();
+                    break;
+                default:
+                    shown.RelayingForCheck(true); // the lock waits for a payment being broadcast
+                    locking = profile.LockAsync();
+                    profile.StopForSleep();
+                    break;
+            }
+
+            if (!Overwritten(held) || stays.Mnemonic != keptBefore)
+            {
+                failed.Add($"{end}: secure wallets' seeds overwritten={Overwritten(held)}, the stored wallet's whole={stays.Mnemonic == keptBefore}");
+            }
+
+            shown.RelayingForCheck(false);
+            Run(locking ?? profile.LockAsync(), 60);
+        }
+
+        Expect(failed.Count == 0, "Removed wallet ok: its own texts are overwritten, and what another wallet uses stays until that one closes, locks or sleeps.",
+            "Removed wallet: " + string.Join("; ", failed));
     }
 
     /// <summary>Checks that a lock empties every password field of the program, whichever screen it is on: the lock the shell is told

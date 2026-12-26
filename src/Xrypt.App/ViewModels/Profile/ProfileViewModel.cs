@@ -332,6 +332,9 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        // It came with the text of the wallet it was made from. With one of its own, each is overwritten when its wallet goes,
+        // whichever goes first, and the text that a save writes never is.
+        wallet.Mnemonic = new string(wallet.Mnemonic.AsSpan());
         _sessionOnly[wallet.Id] = wallet;
         _open[wallet.Id] = WalletViewModel.ForSecure(this, wallet, secure, startBackend: startBackend ?? _session is not null); // no backend, for previews and checks
         Wallets.Add(new WalletChoice(wallet, secure: true));
@@ -379,7 +382,18 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             SessionNotice?.Invoke(problem ?? $"Secure wallet “{wallet.Name}” is now closed.");
         }
 
+        wallet.WipeSecrets();
         ReleaseFreedMemory();
+    }
+
+    /// <summary>Overwrites the seeds of the open secure wallets, which no save holds. Call it once their backends have
+    /// ended.</summary>
+    private void WipeSecureWallets()
+    {
+        foreach (WalletCredentials wallet in _sessionOnly.Values)
+        {
+            wallet.WipeSecrets();
+        }
     }
 
     /// <summary>Gets what failed for a secure wallet while this profile locked (its files were not written to its
@@ -614,7 +628,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             }
 
             await DropFromSyncAsync(); // its stored history goes now, not at some later lock
-            wallet.WipeSecrets([.. Profile.Wallets, .. _sessionOnly.Values]); // its backend has ended, and a secure wallet may share its seed
+            wallet.WipeSecrets(Profile.Wallets); // its backend has ended
             return null;
         }
         finally
@@ -1162,8 +1176,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             // progress on, each one first hands over its files, which are stored below with the session key.
             string? activeId = Active?.WalletId;
             WalletViewModel[] open = _open.Values.ToArray();
-            _open.Clear();
-            _sessionOnly.Clear(); // a secure wallet goes with its screen: its files to its folder, if it has one, then its backend
+            _open.Clear(); // a secure wallet goes with its screen: its files to its folder, if it has one, then its backend
             await WaitForBroadcastsAsync(open);
             await Task.WhenAll(open.Select(vm => vm.DisposeAsync().AsTask())
                 .Append(AppServices.Instance.ScratchBackends.WhenEndedAsync(_lockToken)));
@@ -1185,6 +1198,9 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             {
                 _saveGate.Release();
             }
+
+            WipeSecureWallets();
+            _sessionOnly.Clear();
         }
 
         _cts.Dispose();

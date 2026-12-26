@@ -222,6 +222,10 @@ The kept copies are shredded before the wiped vault is written. If the program i
 due, and the next use of the duress password completes it. If it is stopped just after, before the version it replaced is
 overwritten, that version stays as `wallets.dat.prev` until the next start, which overwrites it.
 
+An unlock that is left behind, because the computer locked or Settings were opened while the password was being
+checked, still finishes. Whatever comes next at the vault waits for it, so an older version of the file never takes the
+place of a newer one, and nothing brings back a profile that a wipe destroyed.
+
 A wipe that cannot be written at once (another program holds the vault, or the disk is full) still holds in the
 running program: every later password test, also after a lock, treats the destroyed profile's password as wrong,
 every later save writes the wipe again, and the program writes it as it closes. A kept copy that another program
@@ -427,10 +431,14 @@ have put it there. A program in those two folders whose `install.json` is missin
 reinstalled from Settings. A download is checked the same way before it is first run, and a staging folder at least
 an hour old, left by an install that crashed, is removed by the next install.
 
-A copy of monero-wallet-rpc or tor that you brought is held to the file you chose instead. The program
-records its SHA-256 when you save its path in Settings (or, for one found on `PATH` or saved without a hash,
-the first time it is used), and starts it only while the file still has that hash. After updating it
-yourself, enter its full path in Settings again and save with your password.
+A copy of monero-wallet-rpc or tor that you brought is held to the file you chose instead. The program records its
+SHA-256 when you save its path in Settings (or, for one found on `PATH` or saved without a hash, the first time it is
+used), and starts it only while the file still has that hash. After updating it yourself, enter its full path in
+Settings again and save with your password. When `settings.json` is lost, the hashes are lost with it, and such a copy
+does not start until you have reviewed the settings. There is one exception. When the vault is missing as well and only
+its recovery copy is left, Settings ask for the password of that vault, which you may not have. Your copy of
+monero-wallet-rpc then starts without a recorded hash, as on a new install, so that you can make a new vault. As soon
+as there is a vault again, the new one or the restored one, it waits for the review.
 
 Such a copy is also refused from a folder, or from below a folder, that another account could change, and
 from a network share. On Windows that means write, delete or take-ownership rights. Rights given to one packaged app (a long
@@ -575,7 +583,8 @@ garbage collections. What a lock, a sleep, a new vault and a hidden seed leave w
   text-editing buffer behind the other fields that take a secret (a seed passphrase, a key). That buffer is
   also zeroed when such a field is cleared or leaves the screen. Once the key is gone, the lock overwrites the
   seeds, seed passphrases, private keys and file passwords of the profile where they lie. The same happens
-  before a sleep is answered, to a wallet that is removed, and to what a new vault was made from. Requests to monero-wallet-rpc (the seed and
+  before a sleep is answered, to a wallet that is removed, to the seed of a secure wallet that closes, to a profile that a
+  password change on the lock screen opened for a moment, and to what a new vault was made from. Requests to monero-wallet-rpc (the seed and
   the wallet file's password go to it at every unlock), its answers, and the JSON sealed in a slot are built
   and read in pinned buffers that the program owns and zeroes after use, never in the shared pools that the
   runtime hands back uncleared. That covers text JSON must escape (a seed passphrase with a quote, a label, a
@@ -589,6 +598,15 @@ garbage collections. What a lock, a sleep, a new vault and a hidden seed leave w
   captured, and it is not locked in RAM. A pinned buffer
   that a future fault leaves undisposed is zeroed when the runtime collects it, rather than kept until its
   memory is reused.
+- **On the way to wallet-rpc and back.** A seed, a private key or a file password also passes through buffers of the
+  runtime's HTTP client and of the system's TLS library, which the program cannot clear. Up to Xrypt 1.1.1 they kept it
+  until something longer went the same way, and a private key that had been shown was still there after most locks. Now
+  each such call has a connection of its own. Before that one closes, a call that does nothing and is longer in both
+  directions goes over it and overwrites those buffers, and the shared array in which the answer was decrypted is
+  cleared. In captures of the program on Linux, six locks each, the shown key was in the buffers after five locks
+  before this change and after none with it, nor was it there while the wallet was open. It is not certain in every
+  case. The runtime can move a buffer in those few milliseconds and leave the old place as it was, and a call that is
+  cut off is not followed by another. Windows and macOS were not measured.
 - **Not encrypted while a wallet is open.** The open profile's secrets (seeds, seed passphrases, keys, the
   wallets' file passwords) are ordinary strings in the program while it is unlocked, and the seed or keys are
   shown as text on Show seed and on Wallet info. The seed shown is the vault's own string, never asked of
@@ -602,8 +620,7 @@ garbage collections. What a lock, a sleep, a new vault and a hidden seed leave w
 - **Left in freed memory.** Text typed into an ordinary field exists as strings (the field's text, a new one
   per keystroke) that .NET cannot wipe. They stay in freed memory until it is reused, and a collection does
   not clear them. That applies to a seed, a seed passphrase or a key typed or pasted while creating or adding
-  a wallet (they become strings in the wallet anyway), to a password while it is shown, to the HTTP
-  connection's own buffers to wallet-rpc (dropped, not zeroed, when the backend stops at lock), and to the
+  a wallet (they become strings in the wallet anyway), to a password while it is shown, and to the
   wallet-rpc login of the session, a string while it runs. To shorten that time, every key derivation (an
   unlock, a password check or change, a new vault) ends with the runtime returning to the system all the memory
   it can (a full, compacting collection that releases what is free), and so does every lock. The program's own
@@ -1752,7 +1769,7 @@ or a stolen seed, does not reach it without the passphrase.
   stops answering. Then it goes on and zeroes the vault's key, and the copy of the files in memory is zeroed when the
   drive ends the write. Two open secure wallets cannot save under one name in one folder. Closing
   is refused while a payment is being confirmed or sent, and asks once more when a payment may be unchecked.
-- **Copies Xrypt cannot wipe** are the HTTP write buffer, wallet-rpc's own memory, strings made while the
+- **Copies Xrypt cannot wipe** are wallet-rpc's own memory, strings made while the
   passphrase is shown, and a passphrase pasted or set through UI Automation.
 - **Restore height.** It cannot be changed while a secure wallet is open. Close the wallet and open it again with
   the new height.

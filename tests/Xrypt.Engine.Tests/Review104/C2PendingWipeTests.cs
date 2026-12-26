@@ -1,3 +1,4 @@
+using Xrypt.Engine.Files;
 using Xrypt.Engine.Memory;
 using Xrypt.Engine.Money;
 using Xrypt.Engine.Vault;
@@ -126,6 +127,64 @@ public class C2PendingWipeTests : IDisposable
         VaultStore.ForgetPendingDuressWorkForTesting(VaultPath);
         Assert.False(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
         Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+    }
+
+    /// <summary>A password change needs the recovery copy gone, and fails while another program holds it. The current password
+    /// was right all the same: a duress password has wiped then, on disk and not in memory alone, and any other password
+    /// leaves both profiles as they were.</summary>
+    [Theory]
+    [InlineData(PendingDuressWork.Duress)]
+    [InlineData(PendingDuressWork.Real)]
+    public void AChangeThatFailsLeavesTheVaultAsAnUnlockDoes(string password)
+    {
+        bool wipes = password == PendingDuressWork.Duress;
+        PendingDuressWork.CreateVault(VaultPath);
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real)); // makes the recovery copy
+        string copy = VaultStore.RecoveryPath(VaultPath), dated = VaultStore.UnusedReplacedPath(VaultPath);
+        File.Copy(VaultPath, dated);
+        AtomicReplace.CopyHeldForTesting.Value = path => path == copy;
+        try
+        {
+            using PinnedSecret current = PendingDuressWork.Pw(password), next = PendingDuressWork.Pw("a-new-password-789");
+            Assert.Equal("Close other programs using the recovery copy and try again.", Assert.Throws<IOException>(
+                () => VaultStore.Load(VaultPath).ChangePassword(current, next, new AttemptLimiter(VaultPath + ".attempts.json"))).Message);
+        }
+        finally
+        {
+            AtomicReplace.CopyHeldForTesting.Value = null;
+        }
+
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Wipe);
+        Assert.Equal(!wipes, PendingDuressWork.HoldsWipeFlag(VaultPath));
+        Assert.Equal(!wipes, File.Exists(dated));
+        VaultStore.FinishPendingDuressWork(VaultPath); // takes the copy that was held
+        Assert.Equal(!wipes, File.Exists(copy));
+        VaultStore.ForgetPendingDuressWorkForTesting(VaultPath); // the program was stopped
+        Assert.Equal(!wipes, PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Real));
+        Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+    }
+
+    /// <summary>A copy that another program lets go of while the unlock still runs is gone at its end, not at some later
+    /// one.</summary>
+    [Fact]
+    public void ACopyHeldForAMomentGoesWithTheSameUnlock()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        string dated = VaultStore.UnusedReplacedPath(VaultPath);
+        File.Copy(VaultPath, dated);
+        int asked = 0;
+        AtomicReplace.CopyHeldForTesting.Value = path => path == dated && asked++ == 0;
+        try
+        {
+            Assert.True(PendingDuressWork.Opens(VaultStore.Load(VaultPath), PendingDuressWork.Duress));
+        }
+        finally
+        {
+            AtomicReplace.CopyHeldForTesting.Value = null;
+        }
+
+        Assert.False(File.Exists(dated));
+        Assert.False(VaultStore.PendingDuressWorkForTesting(VaultPath).Shreds);
     }
 
     /// <summary>Another copy of the program saved the opener's slot while the wipe waited. The wipe then takes the other slot

@@ -756,6 +756,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         // the next unlock, so they open only after one of the vault passwords.
         if (_profile is null && VaultStore.IsLockedHere(AppServices.Instance.VaultPath))
         {
+            NextUnlockWaitsFor((Current as UnlockViewModel)?.UnderWay); // the gear works while a password is being checked
             var gate = new SettingsGateViewModel(AppServices.Instance.VaultPath, _closing);
             gate.DestroyDue += DestroyNow; // whatever is on screen at that moment; a destroy is never dropped
             gate.Opened += () =>

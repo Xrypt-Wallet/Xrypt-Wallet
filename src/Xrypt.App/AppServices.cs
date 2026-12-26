@@ -389,7 +389,10 @@ public sealed class AppServices
 
     /// <summary>Returns the hash a program (a monero-wallet-rpc or tor the installer did not place) was
     /// chosen with. A program in use without a recorded hash (found on PATH, or chosen before hashes were
-    /// recorded) is recorded once as it is now, and any later change is refused.</summary>
+    /// recorded) is recorded once as it is now, and any later change is refused. Lost settings no longer hold what was
+    /// recorded, so nothing is recorded anew until they are reviewed. With the vault gone as well, Settings ask for the
+    /// password of that vault, so a new one can only be made first: until there is one, monero-wallet-rpc runs as on a new
+    /// install. A vault that is restored instead still waits for the review.</summary>
     private string? PinnedHashFor(string path)
     {
         lock (Settings.PinGate)
@@ -400,8 +403,10 @@ public sealed class AppServices
             }
         }
 
-        bool inUse = !Settings.NeedsReview && (SamePath(path, WalletRpcBinaryPath) || SamePath(path, Tor.ResolveBinary()));
-        if (!inUse)
+        bool review = Settings.NeedsReview, isWalletRpc = SamePath(path, WalletRpcBinaryPath);
+        bool inUse = !review && (isWalletRpc || SamePath(path, Tor.ResolveBinary()));
+        bool forNewVault = review && isWalletRpc && VaultStore.IsMissingWithRecovery(VaultPath);
+        if (!inUse && !forNewVault)
         {
             return null;
         }
@@ -414,6 +419,11 @@ public sealed class AppServices
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
+        }
+
+        if (forNewVault)
+        {
+            return hash;
         }
 
         lock (Settings.PinGate)

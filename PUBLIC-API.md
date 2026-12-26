@@ -53,7 +53,8 @@ which slot opened.
   refused with `InvalidDataException`.
 - `OpenSession(password)` returns an `OpenVault` for whichever slot opens (with the same policy as `Unlock`), or null.
   Changes are saved through it.
-- `ChangePassword(current, new, limiter)` re-seals whichever slot `current` opens under `new`.
+- `ChangePassword(current, new, limiter)` re-seals whichever slot `current` opens under `new`. When it fails after `current`
+  was found right, the files are left as an unlock with it leaves them, a wipe included.
   Supply the same persistent limiter used for unlock. The result is a `PasswordCheck`. Handle `DestroyDue` as
   at unlock. An empty new password or one that opens the other slot raises `ArgumentException`. The test of
   `current` runs inside `limiter.Check`, so this call cannot be used as an uncounted password test. A vault whose
@@ -98,6 +99,11 @@ every public method of the assembly that takes a vault password, so a new one fa
 one group or the other.
 
 `VaultFullException` (an `IOException`) means the profile no longer fits. Nothing is written in that case.
+
+The stores and sessions of one vault file in a process take turns. An unlock, a password change on the store, a save, a
+restore, the creation of a vault and `VaultEraser.Destroy` each run from the first read to the last write before the
+next one starts, so a call can wait for the key derivation of another. A store goes by the image it holds when the file
+cannot be read or is gone, but throws `IOException` when the file was written or destroyed since it read it.
 
 ### OpenVault
 
@@ -540,7 +546,10 @@ A thin JSON-RPC client with a hand-built envelope that omits null `params`. Cred
 challenge and never through a proxy. Errors are `MoneroRpcException`, with `Code`, a `Message` (the method and the
 backend error, safe to show and log) and `Diagnostics` (the redacted request and response, kept out of logs because it
 can identify a wallet). A call answered 401 is sent again up to twice, since wallet-rpc checks the login before it runs a call and
-refuses a right one now and then when calls overlap; `GetVersionAsync`, the readiness probe, is not. A call that runs into the client's time limit throws `TimeoutException`; only the caller's own token ends one with an
+refuses a right one now and then when calls overlap; `GetVersionAsync`, the readiness probe, is not. The calls that carry a
+seed, a private key or a wallet password (`QueryKeyAsync`, `OpenWalletAsync`, `CreateWalletAsync`,
+`RestoreDeterministicWalletAsync`, `GenerateFromKeysAsync`) use a connection of their own and are followed by a longer `get_version`
+over it, which overwrites the buffers they passed through. A call that runs into the client's time limit throws `TimeoutException`; only the caller's own token ends one with an
 `OperationCanceledException`. `AtomicToXmr` and `XmrToAtomic` are range-checked. The result records mirror the wallet-rpc
 answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddressResult`, `GetAccountsResult` with
 `AccountInfo`, `CreateAccountResult`, `SignResult`, `VerifyResult`, `CheckReserveProofResult`, `GetTransferByTxidResult`,
@@ -813,6 +822,7 @@ The Browser link and `monero:` links ([docs/BROWSER-LINK.md](docs/BROWSER-LINK.m
 - `MoneroWalletService` and `MoneroProcessManager` own a child process. Always dispose them (`await using`), including
   on failure paths, or an RPC process and its session directory leak.
 - Every async method accepts a `CancellationToken`. Cancellation stops calls in flight but still cleans up on dispose.
-- The vault file is written atomically (a temporary file, fsync, rename). One process should own a vault at a time.
+- The vault file is written atomically (a temporary file, fsync, rename). One process should own a vault at a time. Within
+  it, any number of stores can (see `VaultFullException` above for how they take turns).
 - The library needs the external, user-verified `monero-wallet-rpc` binary and a reachable `monerod`. Nothing
   Monero-cryptographic is reimplemented here, by design.
