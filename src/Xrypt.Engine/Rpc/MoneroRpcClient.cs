@@ -981,7 +981,8 @@ public sealed class GetTransfersResult
     [JsonPropertyName("pending")] public List<TransferEntry> Pending { get; set; } = new();
     [JsonPropertyName("pool")] public List<TransferEntry> Pool { get; set; } = new();
 
-    /// <summary>Gets the sends that never reached the chain; wallet-rpc lists them only when "failed" is requested.</summary>
+    /// <summary>Gets the sends the node has not had for some minutes, which may still arrive; wallet-rpc lists them only when
+    /// "failed" is requested.</summary>
     [JsonPropertyName("failed")] public List<TransferEntry> Failed { get; set; } = new();
 }
 

@@ -25,6 +25,10 @@ public sealed partial class HistoryRow : ObservableObject
     /// it.</summary>
     internal const string Unseen = "unseen";
 
+    /// <summary>What wallet-rpc calls a payment it sent when its node has not had it for some minutes. The node may have dropped
+    /// it or hide it, and another node can still have it, so here it is one that the node does not list.</summary>
+    internal const string Failed = "failed";
+
     /// <summary>Returns whether <paramref name="amount"/> can be one. wallet-rpc works out what a payment sent by subtracting,
     /// and when it did not know every coin of it the result can fall below zero, which reads as a number just short of 2^64.
     /// Half of that, more than nine million XMR, is far above any payment.</summary>
@@ -55,17 +59,15 @@ public sealed partial class HistoryRow : ObservableObject
         // "block" is a mining payout, so the money comes in.
         IsIncoming = entry.Type is "in" or "pool" or "block";
         IsPending = entry.Type is "pool" or "pending";
-        IsFailed = entry.Type == "failed";
-        IsUnseen = entry.Type == Unseen;
+        IsUnseen = entry.Type is Unseen or Failed;
         Title = entry.Type switch
         {
             "in" => "Received",
             "out" => "Sent",
             "pool" => "Incoming",
             "pending" => "Sending",
-            "failed" => "Failed",
             "block" => "Mining payout",
-            Unseen => "Not seen",
+            Unseen or Failed => "Not seen",
             _ => entry.Type,
         };
 
@@ -93,16 +95,13 @@ public sealed partial class HistoryRow : ObservableObject
         // above. A payment in the mempool that the node saw spent twice may never be mined, and says so.
         bool timeLocked = entry.Type == "in" && !unconfirmed && entry.Locked && entry.UnlockTime != 0 && Confirmations >= toUnlock;
         string waiting = IsUnseen ? "not seen at this node" : entry.DoubleSpendSeen ? "waiting to be mined, double spend seen" : "waiting to be mined";
-        IsUnlocked = !unconfirmed && !IsPending && !IsFailed && Confirmations >= toUnlock && !timeLocked;
-        StatusTip = IsFailed ? "Failed: it never made it into the chain"
-            : IsUnseen ? "The wallet does not see this payment at its node. It may still arrive."
+        IsUnlocked = !unconfirmed && !IsPending && Confirmations >= toUnlock && !timeLocked;
+        StatusTip = IsUnseen ? "The wallet does not see this payment at its node. It may still arrive."
             : unconfirmed ? (entry.DoubleSpendSeen ? "Waiting to be mined. The node saw another transaction spend the same coins, so this one may never be mined." : "Waiting to be mined")
             : timeLocked ? "Mined, but locked by its sender: it cannot be spent yet"
             : IsUnlocked ? "Confirmed"
             : $"Confirming: {Confirmations}/{toUnlock} confirmations";
-        Subtitle = IsFailed
-            ? $"{when} · failed"
-            : unconfirmed
+        Subtitle = unconfirmed
             ? $"{when} · {waiting}"
             : timeLocked
             ? $"{when} · locked by its sender"
@@ -113,8 +112,7 @@ public sealed partial class HistoryRow : ObservableObject
         // The two-line row: who or which address, then the date, the note and, while still short of them, the
         // confirmations
         Who = Labels.Count > 0 ? string.Join(", ", Labels) : string.Empty;
-        string state = IsFailed ? "failed"
-            : unconfirmed ? waiting
+        string state = unconfirmed ? waiting
             : timeLocked ? "locked by its sender"
             : Confirmations < toUnlock ? $"{Confirmations}/{toUnlock} confirmations"
             : string.Empty;
@@ -122,9 +120,7 @@ public sealed partial class HistoryRow : ObservableObject
         _state = state;
 
         ShortTxId = entry.TxId.Length > 20 ? $"{entry.TxId[..8]}…{entry.TxId[^8..]}" : entry.TxId;
-        ConfirmationsText = IsFailed
-            ? "Not in a block: it never made it into the chain"
-            : IsUnseen
+        ConfirmationsText = IsUnseen
             ? "Not seen at this node. It may still arrive, so look up the transaction ID in a block explorer before you pay again."
             : unconfirmed
             ? (entry.DoubleSpendSeen ? "Not mined yet (in the mempool). The node saw a double spend of it." : "Not mined yet (in the mempool)")
@@ -147,8 +143,8 @@ public sealed partial class HistoryRow : ObservableObject
     public bool HasWho => Who.Length > 0;
 
     /// <summary>Gets the second line of the two-line row, such as "Mar 14, 2030 · 14:32 · rent · 3/10 confirmations".
-    /// The confirmations appear only while the row lacks the ones it needs; a pending or failed row says so
-    /// instead.</summary>
+    /// The confirmations appear only while the row lacks the ones it needs; a row that waits, or that the node does
+    /// not list, says so instead.</summary>
     public string Detail => string.Join(" · ", new[] { _when, Note, _state }.Where(s => s.Length > 0));
 
     public TransferEntry Entry { get; }
@@ -159,16 +155,14 @@ public sealed partial class HistoryRow : ObservableObject
 
     public bool IsIncoming { get; }
 
-    public bool IsOutgoing => !IsIncoming && !IsFailed;
+    public bool IsOutgoing => !IsIncoming;
 
     public bool IsPending { get; }
 
-    public bool IsFailed { get; }
-
-    /// <summary>Gets whether the vault recorded this payment and the node does not list it.</summary>
+    /// <summary>Gets whether this wallet sent the payment and the node does not list it.</summary>
     public bool IsUnseen { get; }
 
-    public bool IsSettled => !IsPending && !IsFailed;
+    public bool IsSettled => !IsPending;
 
     /// <summary>Gets whether it is in a block with the confirmations needed to spend it (a check mark in
     /// the list).</summary>
@@ -176,7 +170,7 @@ public sealed partial class HistoryRow : ObservableObject
 
     /// <summary>Gets whether it is in a block but still short of those confirmations (a clock in the list, as
     /// for pending).</summary>
-    public bool IsConfirming => !IsUnlocked && !IsFailed;
+    public bool IsConfirming => !IsUnlocked;
 
     /// <summary>Gets the meaning of the status glyph, for its tooltip.</summary>
     public string StatusTip { get; }
@@ -190,7 +184,7 @@ public sealed partial class HistoryRow : ObservableObject
     /// <summary>Gets the In column: the amount when money came in, otherwise empty.</summary>
     public string IncomingText => IsIncoming ? AmountText : string.Empty;
 
-    /// <summary>Gets the Out column: the amount when money went out (or failed to), otherwise
+    /// <summary>Gets the Out column: the amount when money went out, otherwise
     /// empty.</summary>
     public string OutgoingText => IsIncoming ? string.Empty : AmountText;
 

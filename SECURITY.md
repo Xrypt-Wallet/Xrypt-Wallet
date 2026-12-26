@@ -907,8 +907,9 @@ until it is done. The sleep waits for it within the same second, and is then ans
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
 and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock, with the
-recipients and amounts the vault recorded for it. *I checked it* asks wallet-rpc at each press. When History lists the
-payment as sent, it says so. Otherwise it asks to be pressed a second time.
+recipients and amounts the vault recorded for it. *I checked it* asks wallet-rpc once the wallet is synced, and at a
+second press in any case. When History lists the payment as sent, it says so. Otherwise it asks to be pressed a second
+time.
 
 wallet-rpc looks through a node's waiting transactions once, during its scan, and takes a payment for spent only if it
 knew the coins by then. After a scan from the restore height it can therefore still count the coins of a payment that
@@ -925,12 +926,14 @@ hands out does not extend it, because a coin cannot be spent before ten blocks h
 is not concerned: it is prepared only by a synced wallet.
 
 The node may not know a payment that was sent: it dropped it, never got it, or hides it. Or wallet-rpc loses sight of
-one when a chain reorganization replaces its block. Then its coins count as unspent. Once the wallet is synced,
+one when a chain reorganization replaces its block. Then its coins count as unspent. For about nine minutes after it sent
+a payment, wallet-rpc counts on it all the same, and History shows it as *Sending*. After that, once the wallet is synced,
 History shows such a payment from the record in the vault as *Not seen*, with its transaction ID, and for a week the
 Send tab names it too, in a notice you can close. It may still arrive, so look the transaction ID up elsewhere before
 paying again. This needs a record with a time, which payments sent with 1.1.1 or earlier do not have, and a restore
 height that was not raised above the payment since. A watch-only wallet does not see what it spends, so it shows
-nothing of the kind, and a secure wallet knows only the payments of the open session.
+nothing of the kind, and a secure wallet knows only the payments of the open session. A payment without such a record that
+wallet-rpc still lists, and calls failed, is shown as *Not seen* too, with no notice.
 
 The amount of a sent payment comes from the record in the vault, because wallet-rpc works it out from the coins it knew
 when it first met the payment, which after a scan can be only some of them. A secure wallet has no such record of an

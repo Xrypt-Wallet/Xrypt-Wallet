@@ -586,6 +586,12 @@ internal static partial class Program
             failed.Add($"no word about it: rows '{row?.Title} {row?.AmountText} {row?.Detail}', notice '{missing.UnseenNotice}'");
         }
 
+        missing.Height++;
+        if (row is not null && !missing.History.Contains(row))
+        {
+            failed.Add("a new block builds the list again, which loses the place it was scrolled to");
+        }
+
         missing.HideBalances = true;
         bool masked = !missing.UnseenNotice.Contains("5 XMR", StringComparison.Ordinal) && missing.UnseenNotice.Contains(txid, StringComparison.Ordinal);
         missing.HideBalances = false;
@@ -594,6 +600,24 @@ internal static partial class Program
         if (!masked || missing.UnseenNotice.Length > 0 || missing.History.Count != 1)
         {
             failed.Add($"the notice: hidden with the balances={masked}, after it was closed '{missing.UnseenNotice}', rows {missing.History.Count}");
+        }
+
+        // wallet-rpc calls a payment failed that its node has not had for some minutes, and counts its coins as unspent. It may
+        // still arrive, so it reads like one that is not listed, also where there is no record of it.
+        object Dropped(uint? account) => account is null or 0
+            ? new { failed = new[] { new { txid, type = "failed", amount = Paid, fee = 30_000_000, height = 0, timestamp = now - 3_600 } } }
+            : new { };
+        foreach (bool recorded in new[] { true, false })
+        {
+            (WalletViewModel dropped, Action refreshDropped) = Open(Dropped, (_, p) => p.Time = recorded ? p.Time : null);
+            refreshDropped();
+            refreshDropped();
+            if (dropped.History.SingleOrDefault() is not { IsUnseen: true, IsPending: false, IsOutgoing: true, Title: "Not seen" } shown
+                || !shown.ConfirmationsText.Contains("may still arrive", StringComparison.Ordinal) || !shown.StatusTip.Contains("may still arrive", StringComparison.Ordinal)
+                || dropped.UnseenNotice.Contains(txid, StringComparison.Ordinal) != recorded)
+            {
+                failed.Add($"one that wallet-rpc calls failed, recorded={recorded}: rows {string.Join(", ", dropped.History.Select(r => $"{r.Title}: {r.ConfirmationsText}"))}, notice '{dropped.UnseenNotice}'");
+            }
         }
 
         // The node learns of it: the row becomes the payment, and the notice goes.

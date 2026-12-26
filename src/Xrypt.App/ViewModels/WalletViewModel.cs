@@ -264,9 +264,9 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         // Confirmation counts change only for rows still pending or confirming, and rebuilding on
         // every height change would reset the list scroll position every few seconds while syncing.
         // "Still confirming" is judged at the earlier height, because the change that takes a row
-        // from 9/10 to settled is exactly the one that must redraw it. A failed send (height 0)
-        // never confirms.
-        if (_entries.Any(e => e.Type != "failed" && (e.Height == 0 || e.Type is "pool" or "pending" || oldValue < e.Height + HistoryRow.ConfirmationsToUnlock(e))))
+        // from 9/10 to settled is exactly the one that must redraw it. A payment the node does not
+        // list (height 0) does not confirm.
+        if (_entries.Any(e => e.Type is not (HistoryRow.Failed or HistoryRow.Unseen) && (e.Height == 0 || e.Type is "pool" or "pending" || oldValue < e.Height + HistoryRow.ConfirmationsToUnlock(e))))
         {
             RebuildHistoryRows();
         }

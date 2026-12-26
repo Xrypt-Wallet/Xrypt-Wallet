@@ -190,11 +190,11 @@ public sealed partial class WalletViewModel
     private async Task FindUnseenPaymentsAsync(List<string> recorded, IReadOnlyList<TransferEntry> entries, CancellationToken ct)
     {
         var missing = recorded.ToHashSet(StringComparer.Ordinal);
-        missing.ExceptWith(entries.Select(e => e.TxId.ToLowerInvariant()));
+        missing.ExceptWith(ListedIn(entries));
         if (missing.Count > 0 && (_seenElsewhere.Height != Height || !missing.IsSubsetOf(_seenElsewhere.TxIds)))
         {
             IReadOnlyList<TransferEntry> all = await (WholeHistoryForCheck?.Invoke(ct) ?? _wallet.GetWholeHistoryAsync(ct));
-            _seenElsewhere = (Height, all.Select(e => e.TxId.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal));
+            _seenElsewhere = (Height, ListedIn(all).ToHashSet(StringComparer.Ordinal));
         }
 
         if (missing.Count > 0)
@@ -209,10 +209,16 @@ public sealed partial class WalletViewModel
         }
     }
 
-    /// <summary>Adds a row for each recorded payment of this account that the node does not list.</summary>
+    /// <summary>Returns the transactions (lower-case ids) of a history, without those wallet-rpc calls failed (see <see
+    /// cref="HistoryRow.Failed"/>): it counts their coins as unspent again, though the payment may still arrive.</summary>
+    private static IEnumerable<string> ListedIn(IEnumerable<TransferEntry> entries) =>
+        entries.Where(e => e.Type != HistoryRow.Failed).Select(e => e.TxId.ToLowerInvariant());
+
+    /// <summary>Adds a row for each recorded payment of this account that the node does not list. It takes the place of one
+    /// that wallet-rpc calls failed.</summary>
     private IReadOnlyList<TransferEntry> WithUnseenPayments(IReadOnlyList<TransferEntry> entries)
     {
-        var listed = entries.Select(e => e.TxId.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        var listed = ListedIn(entries).ToHashSet(StringComparer.Ordinal);
         List<TransferEntry> rows = _unseen.Where(id => !listed.Contains(id) && _secrets.Payments.ContainsKey(id))
             .Select(id => (Id: id, Paid: _secrets.Payments[id]))
             .Where(p => (p.Paid.Account ?? 0) == AccountIndex)
@@ -224,7 +230,9 @@ public sealed partial class WalletViewModel
                 Timestamp = (ulong)(p.Paid.Time ?? 0),
                 SubaddrIndex = new SubaddressIndex { Major = AccountIndex },
             }).ToList();
-        return rows.Count == 0 ? entries : entries.Concat(rows).OrderByDescending(e => e.Timestamp).ToList();
+        return rows.Count == 0 ? entries
+            : entries.Where(e => e.Type != HistoryRow.Failed || !rows.Exists(r => string.Equals(r.TxId, e.TxId, StringComparison.OrdinalIgnoreCase)))
+                .Concat(rows).OrderByDescending(e => e.Timestamp).ToList();
     }
 
     /// <summary>Says on the Send tab which payments the node does not list, because paying one again can pay twice. A payment
@@ -353,7 +361,7 @@ public sealed partial class WalletViewModel
     }
 
     /// <summary>Computes the account balance after each transfer, starting from the oldest: incoming amounts minus
-    /// outgoing amounts and their fees (a failed transfer moves nothing, and neither does one the node does not know).
+    /// outgoing amounts and their fees (one the node does not list moves nothing).
     /// Transfers waiting for a block come last. A transfer whose amount is not known has no entry, and neither has any
     /// after it.</summary>
     internal static Dictionary<TransferEntry, decimal> RunningBalances(IReadOnlyList<TransferEntry> entries)
@@ -370,7 +378,7 @@ public sealed partial class WalletViewModel
             balance += t.Type switch
             {
                 "in" or "pool" or "block" => MoneroRpcClient.AtomicToXmr(t.Amount),
-                "failed" or HistoryRow.Unseen => 0m,
+                HistoryRow.Failed or HistoryRow.Unseen => 0m,
                 _ => -(MoneroRpcClient.AtomicToXmr(t.Amount) + MoneroRpcClient.AtomicToXmr(t.Fee)),
             };
             after[t] = balance;

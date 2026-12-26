@@ -93,14 +93,7 @@
         <Style Selector="Border.direction.incoming c|Icon">
             <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
         </Style>
-        <Style Selector="Border.direction.failed">
-            <Setter Property="Background" Value="{DynamicResource DangerSoft}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
-        </Style>
-        <Style Selector="Border.direction.failed c|Icon">
-            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
-        </Style>
-        <!-- The amount: a plus sign and green for money in, a minus sign in the text color for money out, muted for a failed send -->
+        <!-- The amount: a plus sign and green for money in, a minus sign in the text color for money out -->
         <Style Selector="TextBlock.rowAmount">
             <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
             <Setter Property="FontSize" Value="14"/>
@@ -110,9 +103,6 @@
         </Style>
         <Style Selector="TextBlock.rowAmount.incoming">
             <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
-        </Style>
-        <Style Selector="TextBlock.rowAmount.failed">
-            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
         </Style>
     </UserControl.Styles>
 
@@ -183,12 +173,11 @@
             <StackPanel>
                 <Border Classes="ledgerRow concise" Classes.open="{Binding IsExpanded}" Cursor="Hand" Tapped="Row_Tapped">
                     <Grid ColumnDefinitions="Auto,12,*,16,Auto,6,32">
-                        <Border Grid.Column="0" Classes="direction" Classes.incoming="{Binding IsIncoming}" Classes.failed="{Binding IsFailed}"
+                        <Border Grid.Column="0" Classes="direction" Classes.incoming="{Binding IsIncoming}"
                                 AutomationProperties.AutomationId="History.Direction" ToolTip.Tip="{Binding StatusTip}">
                             <Panel>
                                 <c:Icon Data="{StaticResource IconArrowDownLeft}" IsVisible="{Binding IsIncoming}"/>
                                 <c:Icon Data="{StaticResource IconArrowUpRight}" IsVisible="{Binding IsOutgoing}"/>
-                                <c:Icon Data="{StaticResource IconClose}" IsVisible="{Binding IsFailed}"/>
                             </Panel>
                         </Border>
 
@@ -205,7 +194,7 @@
                             <TextBlock Text="{Binding Detail}" Classes="caption" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="History.Detail"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Column="4" Classes="rowAmount" Classes.incoming="{Binding IsIncoming}" Classes.failed="{Binding IsFailed}"
+                        <TextBlock Grid.Column="4" Classes="rowAmount" Classes.incoming="{Binding IsIncoming}"
                                    AutomationProperties.AutomationId="History.RowAmount" Text="{Binding AmountText}"/>
 
                         <Button Grid.Column="6" Classes="ghost icon" VerticalAlignment="Center"
@@ -231,14 +220,12 @@
             <StackPanel>
                 <Border Classes="ledgerRow" Classes.open="{Binding IsExpanded}" Cursor="Hand" Tapped="Row_Tapped">
                     <Grid ColumnDefinitions="22,10,124,14,*,14,136,14,136,14,136,6,32">
-                        <!-- status: confirmed, confirming or failed -->
+                        <!-- status: confirmed or not yet -->
                         <Panel Grid.Column="0" VerticalAlignment="Center" Background="Transparent" ToolTip.Tip="{Binding StatusTip}">
                             <c:Icon Data="{StaticResource IconCheck}" Width="15" Height="15" StrokeThickness="2.2"
                                     Foreground="{DynamicResource SuccessBrush}" IsVisible="{Binding IsUnlocked}"/>
                             <c:Icon Data="{StaticResource IconClock}" Width="15" Height="15" StrokeThickness="2"
                                     Foreground="{DynamicResource WarningBrush}" IsVisible="{Binding IsConfirming}"/>
-                            <c:Icon Data="{StaticResource IconWarning}" Width="15" Height="15" StrokeThickness="2"
-                                    Foreground="{DynamicResource DangerBrush}" IsVisible="{Binding IsFailed}"/>
                         </Panel>
 
                         <TextBlock Grid.Column="2" Text="{Binding DateText}" Classes="mono" FontSize="12.5" VerticalAlignment="Center"
