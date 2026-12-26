@@ -92,6 +92,32 @@ public sealed class SentPaymentPayloadTests : IDisposable
         Assert.False(WalletJson(profile).GetProperty("payments").GetProperty(TxA).TryGetProperty("account", out _)); // it does not grow
     }
 
+    /// <summary>The time tells a payment the wallet must list from one that a raised restore height skips. A record without it
+    /// does not grow, and a value that is no time counts as none.</summary>
+    [Fact]
+    public void TimeOfAPaymentIsKeptAndLeftOutWhenUnknown()
+    {
+        var wallet = new WalletCredentials { Mnemonic = "words" };
+        SentPayment dated = Payment();
+        dated.Time = 1_798_300_000;
+        wallet.RecordPayment(TxA, dated);
+        wallet.RecordPayment(TxB, Payment());
+
+        WalletProfile profile = SlotContent.Deserialize(SlotContent.Serialize(WalletProfile.OfOne(wallet)), out _);
+
+        Assert.Equal(1_798_300_000, profile.Wallets[0].Payments[TxA].Time);
+        Assert.Null(profile.Wallets[0].Payments[TxB].Time);
+        Assert.False(WalletJson(profile).GetProperty("payments").GetProperty(TxB).TryGetProperty("time", out _));
+        foreach (string odd in new[] { "0", "-5", "253402300800", "9223372036854775807", "null" })
+        {
+            byte[] stored = Encoding.UTF8.GetBytes("{\"v\":1,\"wipeOther\":false,\"active\":\"x\",\"wallets\":[{\"id\":\"x\",\"name\":\"W\",\"type\":0,\"network\":1,\"mnemonic\":\"m\",\"payments\":{\"" + TxA
+                + "\":{\"txKey\":\"" + KeyA + "\",\"destinations\":[],\"needsCheck\":true,\"time\":" + odd + "}}}],\"contacts\":[]}");
+            SentPayment kept = SlotContent.Deserialize(stored, out _).Wallets[0].Payments[TxA];
+            Assert.True(kept.NeedsCheck);
+            Assert.Null(kept.Time);
+        }
+    }
+
     [Fact]
     public void PayloadWithoutPaymentsOpensWithNoneAndKeepsNotes()
     {

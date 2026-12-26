@@ -64,10 +64,20 @@ public sealed partial class WalletViewModel
     /// Shows a payment the vault records as sent for what it is. Until the scan has found the coins it spent, wallet-rpc
     /// knows it only by its change and reports that as an arrival. Such a row becomes the payment, waiting for its block,
     /// with the amount and the recipients recorded for it. A payment that really arrives, in another account of this
-    /// wallet, stays one.
+    /// wallet, stays one. When the scan had found some of the coins it spent and not others, wallet-rpc lists it as sent and
+    /// works its amount out from those it knew, which gives too little, or less than nothing, and keeps that. So a payment
+    /// listed as sent takes the amount recorded for it as well.
     /// </summary>
     private IReadOnlyList<TransferEntry> WithOwnPayments(IReadOnlyList<TransferEntry> entries)
     {
+        foreach (TransferEntry e in entries.Where(IsSentRow))
+        {
+            if (_secrets.Payments.TryGetValue(e.TxId.ToLowerInvariant(), out SentPayment? sent) && AmountSent(sent, e.SubaddrIndex.Major) is { } amount)
+            {
+                e.Amount = amount;
+            }
+        }
+
         SentPayment? OwnPayment(TransferEntry e) =>
             e.Type == "pool" && _secrets.Payments.TryGetValue(e.TxId.ToLowerInvariant(), out SentPayment? p) && p.Destinations.Count > 0
             && (p.Account is { } from ? from == e.SubaddrIndex.Major : p.Destinations.All(d => d.Amount != e.Amount))
@@ -92,7 +102,7 @@ public sealed partial class WalletViewModel
                 {
                     TxId = e.TxId,
                     Type = "pending",
-                    Amount = paid.Destinations.Aggregate(0UL, (sum, d) => unchecked(sum + d.Amount)),
+                    Amount = AmountSent(paid, e.SubaddrIndex.Major) ?? 0,
                     Fee = e.Fee,
                     Timestamp = e.Timestamp,
                     SubaddrIndex = new SubaddressIndex { Major = e.SubaddrIndex.Major },
@@ -103,6 +113,140 @@ public sealed partial class WalletViewModel
         }
 
         return shown;
+    }
+
+    /// <summary>Returns what a recorded payment took out of <paramref name="account"/>: what it paid, less what went to
+    /// addresses of that same account, which never left it (wallet-rpc does not count that as sent either). Returns null when
+    /// the record does not say.</summary>
+    private ulong? AmountSent(SentPayment paid, uint account)
+    {
+        bool StaysIn(string address) => (account == 0 && address == PrimaryAddress)
+                                        || (account == AccountIndex && Addresses.Any(own => own.Address == address));
+        return paid.Destinations.Count == 0 || paid.Destinations.Any(d => d.Amount == 0) ? null
+            : paid.Destinations.Where(d => !StaysIn(d.Address)).Aggregate(0UL, (sum, d) => unchecked(sum + d.Amount));
+    }
+
+    // ------------------------------------------------------------------ payments the node does not list
+
+    /// <summary>The recorded payments that no account of this wallet lists (transaction ids), as of the last refresh after
+    /// the scan. The node may have dropped one, never have got it, or hide it, or wallet-rpc lost sight of it when its block was
+    /// replaced. Its coins then count as unspent, and only the vault knows that it was made.</summary>
+    private HashSet<string> _unseen = new(StringComparer.Ordinal);
+
+    /// <summary>The recorded payments another account lists, and the height they were found at.</summary>
+    private (ulong Height, HashSet<string> TxIds) _seenElsewhere = (0, []);
+
+    /// <summary>The missing payments whose notice the user closed in this session.</summary>
+    private readonly HashSet<string> _unseenClosed = new(StringComparer.Ordinal);
+
+    /// <summary>Gets the notice on the Send tab about payments the node does not list; empty when there is none.</summary>
+    [ObservableProperty] private string _unseenNotice = string.Empty;
+
+    /// <summary>How long after a payment the notice shows it. A node keeps a waiting transaction for three days, and one from
+    /// a block that was replaced for a week, so an older one no longer pays anybody beside a second payment. Its History row
+    /// stays.</summary>
+    internal static readonly TimeSpan UnseenNoticeFor = TimeSpan.FromDays(7);
+
+    [RelayCommand]
+    private void CloseUnseenNotice()
+    {
+        _unseenClosed.UnionWith(_unseen);
+        UnseenNotice = string.Empty;
+    }
+
+    private void ForgetUnseenPayments()
+    {
+        _unseen = new(StringComparer.Ordinal);
+        _seenElsewhere = (0, []);
+        UnseenNotice = string.Empty;
+    }
+
+    /// <summary>Returns the recorded payments a wallet that has scanned must list, or null while one is being broadcast,
+    /// which is recorded before the node has it. A record without a date (from Xrypt 1.1.1 or earlier) and one older than a
+    /// raised restore height are left out: those may lie in blocks this scan skipped. So is every record of a watch-only
+    /// wallet, which does not see what it spends.</summary>
+    private List<string>? RecordedPayments() => Relaying ? null
+        : !CanSpend ? []
+        : _secrets.Payments.Where(p => p.Value.Time is { } time && IsScanned(time, _secrets, DaemonHeight, NowForCheck())).Select(p => p.Key).ToList();
+
+    /// <summary>Returns whether the blocks a payment made at <paramref name="time"/> can be in lie above the restore height,
+    /// counted back from the <paramref name="tip"/> with a day to spare. A restore height that was never raised lies below
+    /// every payment made here.</summary>
+    internal static bool IsScanned(long time, WalletCredentials wallet, ulong tip, DateTimeOffset now)
+    {
+        if (wallet.LowestRestoreHeight == wallet.RestoreHeight)
+        {
+            return true;
+        }
+
+        ulong blocksAgo = (ulong)Math.Max(0, now.ToUnixTimeSeconds() - time) / 120;
+        return tip > blocksAgo && tip - blocksAgo >= wallet.RestoreHeight + RestoreHeights.SafetyMargin;
+    }
+
+    /// <summary>Notes which of the <paramref name="recorded"/> payments no account lists. <paramref name="entries"/> is the
+    /// history of the account on screen. The other accounts are asked only for what it does not hold, which also asks a
+    /// second time for a payment the node has just passed on: wallet-rpc lists what it finds in the node from the next call
+    /// on.</summary>
+    private async Task FindUnseenPaymentsAsync(List<string> recorded, IReadOnlyList<TransferEntry> entries, CancellationToken ct)
+    {
+        var missing = recorded.ToHashSet(StringComparer.Ordinal);
+        missing.ExceptWith(entries.Select(e => e.TxId.ToLowerInvariant()));
+        if (missing.Count > 0 && (_seenElsewhere.Height != Height || !missing.IsSubsetOf(_seenElsewhere.TxIds)))
+        {
+            IReadOnlyList<TransferEntry> all = await (WholeHistoryForCheck?.Invoke(ct) ?? _wallet.GetWholeHistoryAsync(ct));
+            _seenElsewhere = (Height, all.Select(e => e.TxId.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal));
+        }
+
+        if (missing.Count > 0)
+        {
+            missing.ExceptWith(_seenElsewhere.TxIds);
+        }
+
+        if (!missing.SetEquals(_unseen))
+        {
+            _unseen = missing;
+            ShowUnseenNotice();
+        }
+    }
+
+    /// <summary>Adds a row for each recorded payment of this account that the node does not list.</summary>
+    private IReadOnlyList<TransferEntry> WithUnseenPayments(IReadOnlyList<TransferEntry> entries)
+    {
+        var listed = entries.Select(e => e.TxId.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        List<TransferEntry> rows = _unseen.Where(id => !listed.Contains(id) && _secrets.Payments.ContainsKey(id))
+            .Select(id => (Id: id, Paid: _secrets.Payments[id]))
+            .Where(p => (p.Paid.Account ?? 0) == AccountIndex)
+            .Select(p => new TransferEntry
+            {
+                TxId = p.Id,
+                Type = HistoryRow.Unseen,
+                Amount = AmountSent(p.Paid, AccountIndex) ?? 0,
+                Timestamp = (ulong)(p.Paid.Time ?? 0),
+                SubaddrIndex = new SubaddressIndex { Major = AccountIndex },
+            }).ToList();
+        return rows.Count == 0 ? entries : entries.Concat(rows).OrderByDescending(e => e.Timestamp).ToList();
+    }
+
+    /// <summary>Says on the Send tab which payments the node does not list, because paying one again can pay twice. A payment
+    /// whose broadcast was cut off has its own warning there.</summary>
+    private void ShowUnseenNotice()
+    {
+        long since = NowForCheck().Subtract(UnseenNoticeFor).ToUnixTimeSeconds();
+        List<string> told = _unseen.Where(id => !_unseenClosed.Contains(id) && _secrets.Payments.TryGetValue(id, out SentPayment? p)
+                                                && !p.NeedsCheck && p.Time >= since).ToList();
+        string Named(string id)
+        {
+            SentPayment p = _secrets.Payments[id];
+            string to = string.Join(", ", p.Destinations.Select(d => $"{(HideBalances ? Masked : XmrAmount.Format(d.Amount) + " XMR")} to {Who(d.Address)}"));
+            return $"{to} on {DateTimeOffset.FromUnixTimeSeconds(p.Time ?? 0).ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, txid {id}";
+        }
+
+        UnseenNotice = told.Count == 0 ? string.Empty
+            : (told.Count == 1 ? "A payment you sent is not seen at this node: " : $"{told.Count} payments you sent are not seen at this node: ")
+              + string.Join("; ", told.Take(3).Select(Named)) + (told.Count > 3 ? "; the others are in History" : string.Empty)
+              + (told.Count == 1
+                  ? ". It may still arrive, and then a second payment pays twice. Look up the txid in a block explorer before you pay again."
+                  : ". They may still arrive, and then a second payment pays twice. Look up the txids in a block explorer before you pay again.");
     }
 
     /// <summary>Gets the recipient of each sent payment from the vault record where wallet-rpc no longer has
@@ -141,12 +285,12 @@ public sealed partial class WalletViewModel
         Dictionary<TransferEntry, decimal> balances = RunningBalances(_entries);
         foreach (TransferEntry t in _entries)
         {
-            HistoryRow row = BuildRow(t, balances[t]);
+            HistoryRow row = BuildRow(t, balances.TryGetValue(t, out decimal after) ? after : null);
             bool shown = HistoryFilter switch
             {
                 1 => row.IsIncoming,
                 2 => row.IsOutgoing,
-                3 => row.IsPending,
+                3 => row.IsPending || row.IsUnseen,
                 _ => true,
             };
             if (shown && row.Matches(query))
@@ -171,7 +315,7 @@ public sealed partial class WalletViewModel
         NoHistoryMatches = HasHistory && History.Count == 0;
     }
 
-    private HistoryRow BuildRow(TransferEntry t, decimal balanceAfter)
+    private HistoryRow BuildRow(TransferEntry t, decimal? balanceAfter)
     {
         string note = _secrets.TxNotes.GetValueOrDefault(t.TxId) ?? string.Empty;
         string receivedAt = string.Empty;
@@ -204,23 +348,29 @@ public sealed partial class WalletViewModel
         }
 
         // A payment can be listed before the scan has found the coins it spent, and no balance is below zero.
-        string balance = HideBalances ? Masked : XmrAmount.Format(Math.Max(0m, balanceAfter));
+        string balance = HideBalances ? Masked : balanceAfter is { } after ? XmrAmount.Format(Math.Max(0m, after)) : string.Empty;
         return new HistoryRow(t, Height, HideBalances, note, receivedAt, destinations, labels, balance);
     }
 
     /// <summary>Computes the account balance after each transfer, starting from the oldest: incoming amounts minus
-    /// outgoing amounts and their fees (a failed transfer moves nothing). Transfers waiting for a block come
-    /// last.</summary>
+    /// outgoing amounts and their fees (a failed transfer moves nothing, and neither does one the node does not know).
+    /// Transfers waiting for a block come last. A transfer whose amount is not known has no entry, and neither has any
+    /// after it.</summary>
     internal static Dictionary<TransferEntry, decimal> RunningBalances(IReadOnlyList<TransferEntry> entries)
     {
         var after = new Dictionary<TransferEntry, decimal>(ReferenceEqualityComparer.Instance);
         decimal balance = 0m;
         foreach (TransferEntry t in entries.OrderBy(e => e.Height == 0 ? ulong.MaxValue : e.Height).ThenBy(e => e.Timestamp))
         {
+            if (!HistoryRow.IsKnown(t.Amount))
+            {
+                break;
+            }
+
             balance += t.Type switch
             {
                 "in" or "pool" or "block" => MoneroRpcClient.AtomicToXmr(t.Amount),
-                "failed" => 0m,
+                "failed" or HistoryRow.Unseen => 0m,
                 _ => -(MoneroRpcClient.AtomicToXmr(t.Amount) + MoneroRpcClient.AtomicToXmr(t.Fee)),
             };
             after[t] = balance;
@@ -397,7 +547,7 @@ public sealed partial class WalletViewModel
             // format); a note may.
             sb.Append(t.Date).Append(',')
               .Append(t.Type).Append(',')
-              .Append(MoneroRpcClient.AtomicToXmr(t.Amount).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
+              .Append(HistoryRow.IsKnown(t.Amount) ? MoneroRpcClient.AtomicToXmr(t.Amount).ToString("0.############", CultureInfo.InvariantCulture) : string.Empty).Append(',')
               .Append(MoneroRpcClient.AtomicToXmr(t.Fee).ToString("0.############", CultureInfo.InvariantCulture)).Append(',')
               .Append(t.Height);
             if (o.TransactionIds)

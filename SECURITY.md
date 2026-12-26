@@ -147,8 +147,8 @@ message. A vault already keyed from such a password still opens with it, and its
 
 Each password opens a profile. A profile holds one or more wallets (from a seed, from keys, or watch-only),
 an address book, and each wallet's subaddress labels, account names and transaction notes, with a record of
-every payment it sent (the transaction key that proves it, and who it paid). The wallet file that also holds
-these is shredded at lock, and a transaction key cannot be computed again from the seed. A wallet keeps its
+every payment it sent (the transaction key that proves it, who it paid, from which account and when). The wallet file
+that also holds these is shredded at lock, and a transaction key cannot be computed again from the seed. A wallet keeps its
 last 300 payments. Past that the oldest record is dropped, but never one whose broadcast was interrupted and
 that still waits to be checked. The record is sealed before the payment is broadcast, and a payment the vault
 cannot record (a full vault, a file that cannot be written) is not sent.
@@ -296,8 +296,11 @@ operating system (recent-file lists, swap, crash dumps, file-system journals).
   never lets one through. The pid is read only from its place before the fixed fields that end a row, so a
   process name chosen by another account cannot move it. The program is not signed or notarized, so macOS refuses it
   until you allow it (see [RELEASE.md](RELEASE.md)).
-- **The ring database** lives only for the session. Monero keeps it so a wallet reuses the same rings across
-  a chain split, and losing it each session matters only during a contentious fork.
+- **The ring database** lives only for the session. Monero keeps it so that a coin offered to the network a second time
+  goes out in the same ring. Without it the second ring is another one, and whoever saw both can tell the real coin: it
+  is in both. That can happen when a payment is paid again in a later session after the network dropped it, after
+  a chain reorganization or split, or when a node hides that a coin was spent. An ordinary scan must not add to that, so
+  no payment is built before it has ended (see [Locking](#locking)).
 - **Auto-destroy.** Whoever holds the duress password can turn auto-destroy on and set it off, which destroys
   both profiles (see [Wrong passwords and auto-destroy](#wrong-passwords-and-auto-destroy)).
 - **Remember sync progress**, when turned on. A profile's part of `wallets.cache` shows how far its wallets had
@@ -904,18 +907,35 @@ until it is done. The sleep waits for it within the same second, and is then ans
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
 and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock, with the
-recipients and amounts the vault recorded for it. *I checked it* asks to be pressed a second time unless History
-lists the payment as sent.
+recipients and amounts the vault recorded for it. *I checked it* asks wallet-rpc at each press. When History lists the
+payment as sent, it says so. Otherwise it asks to be pressed a second time.
 
 wallet-rpc looks through a node's waiting transactions once, during its scan, and takes a payment for spent only if it
 knew the coins by then. After a scan from the restore height it can therefore still count the coins of a payment that
 waits for its block, and offer them again. So once such a scan is done, the program has wallet-rpc open the wallet
-again and read the waiting transactions with every coin known. The wallet shows Synced only after that, and Review and
-Send max wait for it once the scan has reached the last height the node reported, also while the node does not answer,
-and as long as no node has reported one. A wallet
+again and read the waiting transactions with every coin known. The wallet shows Synced only after that. A wallet
 resumed from kept sync progress does this only when a recorded payment is not listed as sent, or a transaction waits.
-It asks the node for some of the last blocks a second time. A node that hides a waiting transaction can still make a
-payment look as if it never left, so look the txid up elsewhere before paying again.
+It asks the node for some of the last blocks a second time.
+
+Until then, from the unlock on, Review, Send max and *Send now* wait and say how far the scan is. A scan that has not
+reached the newest blocks counts coins that were spent in them. A payment from those coins could go out twice, and one
+the node refuses would show it a second ring of a coin spent long ago (see the ring database under [Limits](#limits)).
+A node that does not answer never ends the wait. A node that names a height up to nine blocks above the blocks it
+hands out does not extend it, because a coin cannot be spent before ten blocks have passed. A payment signed offline
+is not concerned: it is prepared only by a synced wallet.
+
+The node may not know a payment that was sent: it dropped it, never got it, or hides it. Or wallet-rpc loses sight of
+one when a chain reorganization replaces its block. Then its coins count as unspent. Once the wallet is synced,
+History shows such a payment from the record in the vault as *Not seen*, with its transaction ID, and for a week the
+Send tab names it too, in a notice you can close. It may still arrive, so look the transaction ID up elsewhere before
+paying again. This needs a record with a time, which payments sent with 1.1.1 or earlier do not have, and a restore
+height that was not raised above the payment since. A watch-only wallet does not see what it spends, so it shows
+nothing of the kind, and a secure wallet knows only the payments of the open session.
+
+The amount of a sent payment comes from the record in the vault, because wallet-rpc works it out from the coins it knew
+when it first met the payment, which after a scan can be only some of them. A secure wallet has no such record of an
+earlier session. There a payment that waited for its block at the opening can show too small an amount until the next
+scan, and an impossible one is shown as unknown.
 
 Sleep
 does not wait, and the backends are ended first. The sync progress that *Remember sync progress* would have kept is
@@ -1300,8 +1320,9 @@ node) apply the same rule. Only the certificate the node shows is compared, not 
 which is how wallet-rpc checks a pin, so a certificate from a public authority is pinned by the node's own
 certificate and never by the authority's. Pinning another
 certificate than the one the wallet's backend runs under, removing a pin, and any move to or from a pinned node restart
-the wallet's backend (it resumes where it stopped, without a rescan), so every certificate decision takes the
-launch path.
+the wallet's backend, so every certificate decision takes the launch path. The new backend resumes where the old one
+stopped, without a rescan, unless a node that does not answer held the old one up before its first scan was done (see
+[Backup nodes](#backup-nodes)).
 
 A node switch made on a running backend (`set_daemon`, which the engine offers to other callers and the program
 uses where no restart is needed) follows the same rules. To a pinned `https://` node it sends the pin
@@ -1408,8 +1429,9 @@ accepts more than the clock-based estimate that monero's own wallet uses
 (`wallet2::get_approximate_blockchain_height`), minus a one-day margin. That estimate is only as good as the
 computer's clock: one set more than about six weeks ahead puts it above the real tip, and a lying node can then
 set a start height past the chain (a clock set back only makes the wallet scan more). A node can still lie in many other ways
-(balances, history, fees), and a node you do not run is trusted for all of them. The review points out a fee
-above 1% of the amount or above 0.01 XMR; an inflated fee below both is shown only as its figure.
+(balances, history, fees), and a node you do not run is trusted for all of them. The review points out a fee above
+0.01 XMR, and one above 1% of the amount once it is more than 0.001 XMR (a tiny payment always costs more than 1%). An
+inflated fee below that is shown only as its figure.
 
 ### Backup nodes
 
@@ -1419,10 +1441,18 @@ When the program's checks of the wallet's node fail for about a minute (at least
 backups in order and moves to the first one that answers on its network, is not still syncing and is not far
 behind, by the same path as *Switch to this node*, so a node reached another way restarts the backend.
 
+monero-wallet-rpc answers nothing while it waits for a node, which takes minutes when the node says nothing at all (a
+computer that is off, a firewall that drops packets). The program therefore keeps asking the node itself, by the
+wallet's own route, and does not wait for the backend: when the node is silent, a move ends the backend and starts it
+on the new node. It then resumes from what the old one stored, which it does once its first scan is done, or from the
+kept sync progress it was opened with. A wallet that was still in its first scan scans again from its restore height,
+and the notice says so.
+
 - It never moves while a payment is being confirmed, sent or relayed.
 - A route that is down (Tor not connected) does not count against the node.
 - A wallet on your own local node is never moved automatically.
-- When no backup answers, the wallet keeps its node and tries the backups again after about five minutes.
+- When no backup answers, or none that answers can serve the wallet, it keeps its node and tries the backups again after
+  about five minutes. The notice says which of the two it was.
 - The list goes round in its own order, so a node that failed is tried again only after the others.
 - A pinned node keeps its pin as a backup, and is asked and used under it; a pinned node that shows another
   certificate counts as one that did not answer.
@@ -1577,8 +1607,8 @@ labels would be spent together. The coins are read the same way for every wallet
 
 Lowering the restore height scans again from the seed. Raising it first says what it hides, and is capped at
 what Xrypt can confirm the chain has reached. The new height is sealed with a new password for the wallet's own
-files, so files kept from the old scan never resume it. A change is refused while a payment waits to be checked
-or while the wallet is starting, and a raise also while the coins of the wallet cannot be read.
+files, so files kept from the old scan never resume it. A change is refused while a payment is reviewed, sent or waits
+to be checked or while the wallet is starting, and a raise also while the coins of the wallet cannot be read.
 
 The suggested later height keeps every unspent coin the scan found, over all accounts, frozen and locked coins
 included, less 720 blocks for a reorganization. A node that reports a low tip only lowers the suggestion, and a high
@@ -1715,7 +1745,9 @@ or a stolen seed, does not reach it without the passphrase.
   network check. A failed write at close keeps the wallet open and offers *Close and
   do not keep its files*, and a failure at a lock is reported only at the next unlock with the same password, and
   only while the program keeps running: it is held in memory, so quitting the program loses the report (the folder
-  keeps its earlier files and the wallet scans again, so the funds are safe). Closing
+  keeps its earlier files and the wallet scans again, so the funds are safe). A lock waits 20 seconds for a drive that
+  stops answering. Then it goes on and zeroes the vault's key, and the copy of the files in memory is zeroed when the
+  drive ends the write. Two open secure wallets cannot save under one name in one folder. Closing
   is refused while a payment is being confirmed or sent, and asks once more when a payment may be unchecked.
 - **Copies Xrypt cannot wipe** are the HTTP write buffer, wallet-rpc's own memory, strings made while the
   passphrase is shown, and a passphrase pasted or set through UI Automation.

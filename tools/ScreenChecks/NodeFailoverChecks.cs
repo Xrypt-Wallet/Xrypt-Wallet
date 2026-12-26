@@ -31,6 +31,8 @@ internal static partial class Program
         CheckSecureWalletKeepsNoBackups(failed);
         CheckNodeTimeouts(failed);
         CheckFailedMoves(failed);
+        CheckNodeIsWatchedWhileTheBackendWaits(failed);
+        CheckSwitchAwayFromASilentNode(failed);
         CheckRestartAskedAgain(failed);
         CheckBehindBackupsPassedOver(failed);
         CheckOwnNodeNeverLeft(failed);
@@ -227,8 +229,12 @@ internal static partial class Program
         };
         NodeGoesQuiet(lone, loneAdvance, 3);
         int askedOnce = asked;
+        string loneSaid = lone.NodeSwitchNotice;
         bool kept = loneSwitched.Count == 0 && loneSecrets.DaemonAddress == NodeStart && loneSecrets.BackupNodes.SequenceEqual([NodeSeth, NodeTyped])
-                    && lone.NodeSwitchNotice.Contains("no backup node answered", StringComparison.Ordinal);
+                    && loneSaid.Contains($"no backup node can take over now: {NodeTyped} answered, but it runs another network.", StringComparison.Ordinal);
+        (WalletViewModel alone, _, _, _, Func<long> aloneAdvance) = NodeWallet(NodeSeth, NodeTyped);
+        NodeGoesQuiet(alone, aloneAdvance, 3);
+        kept &= alone.NodeSwitchNotice.Contains("no backup node answered either", StringComparison.Ordinal); // said only when that is so
         NodeGoesQuiet(lone, loneAdvance, 3); // a minute and a half later it is still resting
         bool rested = asked == askedOnce && !lone.FailoverDue;
         loneNodes[NodeStart] = () => Answer("stagenet");
@@ -243,7 +249,7 @@ internal static partial class Program
         {
             failed.Add($"moving on: waited a minute={waited}, moved to the next that answers={moved}, stays while it answers={stays}, round in order={round} " +
                        $"[{secrets.DaemonAddress}; {string.Join(", ", secrets.BackupNodes)}; switched {string.Join(", ", switched)}], " +
-                       $"Tor down not blamed={torDownIgnored}, none answered kept={kept} ('{lone.NodeSwitchNotice}'), rested={rested} ({asked} asks), notice gone when it answers={noticeGoes}");
+                       $"Tor down not blamed={torDownIgnored}, none answered kept={kept} ('{loneSaid}' / '{alone.NodeSwitchNotice}'), rested={rested} ({asked} asks), notice gone when it answers={noticeGoes}");
         }
     }
 
@@ -384,6 +390,138 @@ internal static partial class Program
         {
             failed.Add($"failed moves: an unsaved move left the backend alone and said so={untouched} ('{vm.NodeSwitchNotice}'), rested={rested} ({asked} asks), " +
                        $"a refused backup passed over={next} [{refuseSecrets.DaemonAddress}; {string.Join(", ", refuseSecrets.BackupNodes)}; tried {string.Join(", ", tried)}]");
+        }
+    }
+
+    /// <summary>wallet-rpc has one thread, so while a node that does not answer holds a request of it, a refresh waits for minutes.
+    /// The node is asked all the same, at its own pace, and after the usual minute the backend is ended and started on the
+    /// backup, not asked to switch.</summary>
+    private static void CheckNodeIsWatchedWhileTheBackendWaits(List<string> failed)
+    {
+        using var answers = new ManualResetEventSlim();
+        using var backend = new WalletRpcStandIn(_ =>
+        {
+            answers.Wait(TimeSpan.FromMinutes(1));
+            return new { };
+        });
+        (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, List<string> switched, Func<long> advance) = NodeWallet(NodeSeth);
+        var service = new MoneroWalletService("unused");
+        service.AttachRpcForTesting(new MoneroRpcClient(backend.Endpoint));
+        vm.UseBackendForCheck(service);
+        nodes[NodeSeth] = () => Answer("stagenet");
+        int asked = 0, restarts = 0;
+        nodes[NodeStart] = () =>
+        {
+            asked++;
+            throw new InvalidOperationException("Could not reach the node.");
+        };
+        vm.RestartForCheck = () =>
+        {
+            restarts++;
+            return Task.CompletedTask;
+        };
+        vm.StartedForCheck(null);
+        advance();
+        Run(vm.AskNodeAsync()); // the last refresh that got through met a node that had just gone
+        asked = 0;
+        vm.RequestRefreshSoon();
+        Task refresh = vm.RefreshTickAsync(); // and this one waits for the backend
+        Run(vm.WatchNodeAsync());
+        bool rests = asked == 0; // the refresh has only begun
+        for (int i = 0; i < 2; i++)
+        {
+            advance();
+            Run(vm.WatchNodeAsync());
+        }
+
+        bool moved = !refresh.IsCompleted && asked == 2 && restarts == 1 && switched.Count == 0 && secrets.DaemonAddress == NodeSeth
+                     && secrets.BackupNodes.SequenceEqual([NodeStart]) && vm.NodeSwitchNotice.Contains(NodeSeth, StringComparison.Ordinal);
+        answers.Set();
+        Run(refresh);
+        Run(service.DisposeAsync().AsTask());
+
+        // A payment under review keeps its node and its backend here as well.
+        (WalletViewModel paying, WalletCredentials payingSecrets, Dictionary<string, Func<DaemonProbe>> payingNodes, _, Func<long> payingAdvance) = NodeWallet(NodeSeth);
+        payingNodes[NodeSeth] = () => Answer("stagenet");
+        paying.ShowSendConfirm = true;
+        for (int i = 0; i < 5; i++)
+        {
+            payingAdvance();
+            Run(paying.WatchNodeAsync());
+        }
+
+        bool held = payingSecrets.DaemonAddress == NodeStart;
+        if (!rests || !moved || !held)
+        {
+            failed.Add($"a backend that waits: the refresh asks first={rests}, moved after a minute={moved} ({asked} asks, {restarts} restarts, switched live [{string.Join(", ", switched)}], " +
+                       $"now {secrets.DaemonAddress}, '{vm.NodeSwitchNotice}'), held by a payment={held}");
+        }
+    }
+
+    /// <summary>Switch to this node is pressed because the node is dead, and the backend, held up by it, does not hear the
+    /// switch. It is ended then and started on the new node. A backend that is busy with a node that does answer is left to
+    /// finish.</summary>
+    private static void CheckSwitchAwayFromASilentNode(List<string> failed)
+    {
+        foreach (string what in new[] { "silent", "busy", "gave up", "payment" })
+        {
+            (WalletViewModel vm, WalletCredentials secrets, Dictionary<string, Func<DaemonProbe>> nodes, _, _) = NodeWallet(NodeSeth);
+            long t = 1_000_000_000;
+            vm.Clock = () => t += SteadyClock.DelayTicks(7_000); // time passes with every look at it
+            vm.StartedForCheck(null);
+            int restarts = 0, oldNodeAsked = 0;
+            var heard = new TaskCompletionSource();
+            vm.RestartForCheck = () =>
+            {
+                restarts++;
+                return Task.CompletedTask;
+            };
+            vm.SetDaemonForCheck = (_, _) => what == "gave up" ? Task.FromException(new TimeoutException()) : heard.Task;
+            nodes[NodeTyped] = () => Answer("stagenet");
+            nodes[NodeStart] = () =>
+            {
+                oldNodeAsked++;
+                if (what == "payment")
+                {
+                    vm.ShowSendConfirm = true; // the payment was ready while the switch waited
+                }
+
+                if (what != "busy")
+                {
+                    throw new InvalidOperationException("Could not reach the node.");
+                }
+
+                if (oldNodeAsked == 2)
+                {
+                    heard.SetResult(); // the step of the scan is done
+                }
+
+                return Answer("stagenet");
+            };
+            vm.OpenManageCommand.Execute(null);
+            vm.NodeAddress = NodeTyped;
+            Run(vm.ApplyNodeCommand.ExecuteAsync(null), 60);
+            (int Restarts, string Node, bool Error) expected = what switch
+            {
+                "busy" => (0, NodeTyped, false),
+                "payment" => (0, NodeStart, true),
+                _ => (1, NodeTyped, false),
+            };
+            if ((restarts, secrets.DaemonAddress, vm.ManageNoticeIsError) != expected)
+            {
+                failed.Add($"leaving a node, {what}: {restarts} restarts, on {secrets.DaemonAddress}, the old node asked {oldNodeAsked} times, '{vm.ManageNotice}'");
+            }
+        }
+
+        // The backend refuses every backup that answers, which is not the same as none answering.
+        (WalletViewModel refused, WalletCredentials refusedSecrets, Dictionary<string, Func<DaemonProbe>> refusedNodes, _, Func<long> advance) = NodeWallet(NodeSeth);
+        refusedNodes[NodeSeth] = () => Answer("stagenet");
+        refused.SetDaemonForCheck = (_, _) => Task.FromException(new InvalidOperationException("Refused for a reason."));
+        NodeGoesQuiet(refused, advance, 3);
+        if (refusedSecrets.DaemonAddress != NodeStart || refused.NodeSwitchNotice.Contains("no backup node answered", StringComparison.Ordinal)
+            || !refused.NodeSwitchNotice.Contains($"{NodeSeth} answered, but the wallet could not switch to it.", StringComparison.Ordinal))
+        {
+            failed.Add($"a backup the backend refuses: '{refused.NodeSwitchNotice}'");
         }
     }
 

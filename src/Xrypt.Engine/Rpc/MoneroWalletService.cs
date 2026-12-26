@@ -32,6 +32,11 @@ public sealed class MoneroWalletService : IAsyncDisposable
     /// <summary>Gets whether the open wallet resumed from files taken at its last close instead of being restored.</summary>
     public bool Resumed { get; private set; }
 
+    /// <summary>Gets whether the files in the session folder of the open wallet hold a scan to go on from: it was opened from
+    /// such files, or stored once it had found every coin. Before that they hold none, or a part of one that its backend
+    /// alone knows about.</summary>
+    public bool HasStoredScan { get; private set; }
+
     /// <summary>Gets whether the wallet-rpc process exited under an open wallet (a crash or an outside kill). It tells a
     /// vanished backend from a slow node, so the UI can offer a restart instead of repeating connection errors.</summary>
     public bool BackendExited => _proc?.HasProcessExited == true;
@@ -450,6 +455,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
         try
         {
             await TrustedRpc.StoreAsync(ct).ConfigureAwait(false);
+            HasStoredScan = true;
             isClosed = true;
             await TrustedRpc.CloseWalletAsync(CancellationToken.None).ConfigureAwait(false);
             await read.OpenAsync(TrustedRpc).ConfigureAwait(false);
@@ -507,6 +513,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             _proc = proc;
             _daemon = daemon;
             Resumed = resumed;
+            HasStoredScan = resumed;
             return true;
         }
     }
@@ -604,11 +611,13 @@ public sealed class MoneroWalletService : IAsyncDisposable
     }
 
     /// <summary>Attaches an existing RPC client for unit tests, without starting monero-wallet-rpc. With
-    /// <paramref name="reopenPassword"/> the waiting transactions are still to be read again.</summary>
-    internal void AttachRpcForTesting(MoneroRpcClient rpc, CharSecret? reopenPassword = null)
+    /// <paramref name="reopenPassword"/> the waiting transactions are still to be read again, and with
+    /// <paramref name="isResumed"/> the wallet counts as opened from kept files.</summary>
+    internal void AttachRpcForTesting(MoneroRpcClient rpc, CharSecret? reopenPassword = null, bool isResumed = false)
     {
         ArgumentNullException.ThrowIfNull(rpc);
         _rpc = rpc;
+        Resumed = HasStoredScan = isResumed;
         _poolRead = reopenPassword is null ? null : new PoolRead(null, reopenPassword);
     }
 
@@ -1594,6 +1603,51 @@ public sealed class MoneroWalletService : IAsyncDisposable
         return files;
     }
 
+    /// <summary>
+    /// Ends the backend without asking it for anything, because a node that does not answer holds it up, and returns the
+    /// files it stored last for a later backend to resume from. The scan then goes on from that point, so what the wallet
+    /// learned since is found again. Returns null when the files hold no scan (<see cref="HasStoredScan"/>) or cannot be
+    /// read. The service is closed afterwards. The caller disposes the files.
+    /// </summary>
+    /// <param name="address">The main address of the open wallet.</param>
+    /// <param name="ct">Cancels the wait and the read; the backend is ended all the same.</param>
+    public async Task<WalletFiles?> EndAndTakeStoredAsync(string address, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        MoneroProcessManager? backend = _proc;
+        bool isStored = HasStoredScan || (_take is { Address: not null } take && ReferenceEquals(take.Rpc, _rpc));
+        backend?.KillNow();
+        try
+        {
+            if (!isStored || backend?.SessionDirectory is not { } session)
+            {
+                return null;
+            }
+
+            // Read only once the process is gone: until then it can hold the keys file locked, or be about to replace one.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(StoredFilesTimeout);
+            while (!backend.HasProcessExited)
+            {
+                await Task.Delay(50, deadline.Token).ConfigureAwait(false);
+            }
+
+            return await ReadWalletFilesAsync(Path.Combine(session, "wallet"), address, ReadPinnedAsync, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException)
+        {
+            Log.InfoOnce("sync-stored", "Sync progress of an ended backend could not be read: " + ex.GetType().Name);
+            return null;
+        }
+        finally
+        {
+            await CloseCoreAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>How long an ended backend may take to exit and its files to be read.</summary>
+    private static readonly TimeSpan StoredFilesTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>The steps of a take that already completed for the open backend, so a take that failed after closing the
     /// wallet reads the files again on the next call instead of storing a wallet that is no longer open.</summary>
     private TakeProgress? _take;
@@ -1727,6 +1781,7 @@ public sealed class MoneroWalletService : IAsyncDisposable
             _switchedTo = null;
             _daemon = string.Empty;
             Resumed = false;
+            HasStoredScan = false;
         }
 
         lock (_freezeSync)

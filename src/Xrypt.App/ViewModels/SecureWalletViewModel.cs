@@ -297,6 +297,7 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
             folder = FolderPath;
             string chosen = folder;
             bool isNew = IsFirstTime;
+            List<(string Folder, string FileName)> taken = WalletViewModel.SecureFilePlaces(_profile);
             Busy = true;
             string? folderProblem;
             try
@@ -308,6 +309,9 @@ public sealed partial class SecureWalletViewModel : ViewModelBase
                     try
                     {
                         return KeptWalletFiles.FolderProblem(chosen, AppServices.Instance.OwnFolders)
+                            ?? (taken.Any(t => KeptWalletFiles.IsSamePlace(t.Folder, t.FileName, chosen, name))
+                                ? $"An open secure wallet already saves its files there as “{name}”. Pick another name or folder."
+                                : null)
                             ?? (isNew && KeptWalletFiles.AnyKept(chosen, name)
                                 ? $"That folder already contains a wallet named “{name}”. Pick another name, or pick “Opened before”."
                                 : null);

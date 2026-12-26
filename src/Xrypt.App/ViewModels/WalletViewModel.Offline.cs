@@ -154,6 +154,12 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        if (!_starting.IsCompleted)
+        {
+            SayOffline(RestartingText, ok: false); // a signed payment must not be on its way when the backend goes
+            return;
+        }
+
         OfflineBusy = true;
         SayOffline(doing);
         CancellationToken ct = _cts.Token;

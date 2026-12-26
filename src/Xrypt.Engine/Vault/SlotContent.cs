@@ -129,6 +129,7 @@ internal static class SlotContent
                     Destinations = p.Value.Destinations.Select(d => new DestinationDto { Address = d.Address, Amount = d.Amount }).ToList(),
                     NeedsCheck = p.Value.NeedsCheck,
                     Account = p.Value.Account,
+                    Time = p.Value.Time,
                 }, StringComparer.Ordinal),
             }).ToList(),
             Contacts = profile.Contacts.Select(c => new ContactDto { Id = c.Id, Name = c.Name, Address = c.Address, Note = c.Note }).ToList(),
@@ -287,6 +288,7 @@ internal static class SlotContent
                     (p.Destinations ?? []).Select(d => d is null ? null : new SentDestination { Address = d.Address ?? string.Empty, Amount = d.Amount })),
                 NeedsCheck = p.NeedsCheck,
                 Account = p.Account,
+                Time = SentPayment.CleanTime(p.Time),
             });
         }
 
@@ -363,6 +365,9 @@ internal static class SlotContent
 
         // Left out when unknown, so the records of an earlier version do not grow and a nearly full vault still saves.
         [JsonPropertyName("account"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? Account { get; set; }
+
+        // Left out when unknown too, for the same reason.
+        [JsonPropertyName("time"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? Time { get; set; }
     }
 
     private sealed class DestinationDto

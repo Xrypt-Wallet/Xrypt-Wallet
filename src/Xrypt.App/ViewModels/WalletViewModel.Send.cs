@@ -243,8 +243,11 @@ public sealed partial class WalletViewModel
     /// user.</summary>
     private string _outsideAmountText = string.Empty;
 
-    /// <summary>The amount the last payment link filled in, so a link without one does not keep it.</summary>
+    /// <summary>The amount the last payment link filled in and the address it was for, until the user changes either. The
+    /// amount goes with the address, so nobody else is paid what a link asked for.</summary>
     private string _linkAmountText = string.Empty;
+
+    private string _linkAmountAddress = string.Empty;
 
     /// <summary>Applies a payment request from outside (a monero: link, or the Browser link). It fills an
     /// empty form, or replaces an earlier untouched outside request, opens the Send tab and states the
@@ -368,24 +371,29 @@ public sealed partial class WalletViewModel
     /// <summary>Records that the user checked a payment that may have left: its warning goes and outside
     /// requests are accepted again. The vault mark goes first, because a warning dismissed but still marked
     /// there would return after the next lock, while one unmarked but still on screen would not. One press is enough only
-    /// when History lists every marked payment as sent, in whichever account. Otherwise the first press says that the
-    /// wallet is still scanning, or that History does not show the payment, and only a second one records the check (a
-    /// node that never syncs, or a payment that never left, must not block sending for good).</summary>
+    /// when History lists every marked payment as sent, in whichever account, and the screen then says that it does.
+    /// Otherwise the first press says that the wallet is still scanning, or that History does not show the payment, and only
+    /// a second one, which asks again, records the check (a node that never syncs, or a payment that never left, must not
+    /// block sending for good).</summary>
     [RelayCommand]
     private async Task DismissSendResultAsync()
     {
-        if (SendNeedsCheck && !SendResultDetail.EndsWith(NotListedText, StringComparison.Ordinal)
-            && (IsSynced || !SendResultDetail.EndsWith(StillScanningText, StringComparison.Ordinal)))
+        bool isListed = false;
+        if (SendNeedsCheck)
         {
             string said = SendResult;
-            string? again = !IsSynced ? StillScanningText : await MarkedAreListedAsync() ? null : NotListedText;
+            bool isSecond = !_secrets.Payments.Values.Any(p => p.NeedsCheck) // nothing to look for
+                            || SendResultDetail.EndsWith(NotListedText, StringComparison.Ordinal)
+                            || (!IsSynced && SendResultDetail.EndsWith(StillScanningText, StringComparison.Ordinal));
+            isListed = (IsSynced || isSecond) && await MarkedAreListedAsync();
             if (_disposed || !SendNeedsCheck || SendResult != said)
             {
                 return; // locked, or another warning came, in the meantime
             }
 
-            if (again is not null)
+            if (!isListed && !isSecond)
             {
+                string again = IsSynced ? NotListedText : StillScanningText;
                 string detail = SendResultDetail.EndsWith(StillScanningText, StringComparison.Ordinal)
                     ? SendResultDetail[..^StillScanningText.Length].TrimEnd() : SendResultDetail;
                 SendResultDetail = detail.Length > 0 ? detail + " " + again : again;
@@ -411,6 +419,27 @@ public sealed partial class WalletViewModel
         }
 
         SendResult = string.Empty;
+        ShowUnseenNotice(); // a payment checked and still not listed is one of those now
+        if (!isListed)
+        {
+            Toast("The payment is marked as checked.");
+            return;
+        }
+
+        string account = marked.Select(p => PayingAccount(p.Account)).Distinct(StringComparer.Ordinal).ToList() is [{ Length: > 0 } one] ? " of " + one : string.Empty;
+        string listed = $"History{account} lists {(marked.Count == 1 ? "this payment as sent. Do not send it again." : "these payments as sent. Do not send them again.")}";
+        if (IsViewOnly)
+        {
+            SayOffline(listed); // its warning was in the panel of Offline signing
+        }
+        else
+        {
+            SendResult = listed;
+            SendOutcome = SendOutcome.Sent;
+        }
+
+        RequestRefreshSoon();
+        await SoftRefreshAsync(); // so that the History on screen lists it too
     }
 
     /// <summary>Closes the outcome of a payment that was sent or not sent. A payment that may have left keeps its
@@ -470,22 +499,31 @@ public sealed partial class WalletViewModel
     internal Func<CancellationToken, Task<IReadOnlyList<TransferEntry>>>? WholeHistoryForCheck { get; set; }
 
     /// <summary>Returns whether History lists every payment marked as needing a check as sent. When that cannot be read, it
-    /// does not.</summary>
+    /// does not. It is asked twice when the first answer lacks one: wallet-rpc collects the sent payments before it looks at
+    /// what waits in the node, so the call that finds a payment there does not list it yet.</summary>
     private async Task<bool> MarkedAreListedAsync()
     {
         List<string> marked = _secrets.Payments.Where(p => p.Value.NeedsCheck).Select(p => p.Key).ToList();
         if (marked.Count == 0)
         {
-            return true;
+            return false;
         }
 
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            IReadOnlyList<TransferEntry> all = await (WholeHistoryForCheck?.Invoke(timeout.Token) ?? _wallet.GetWholeHistoryAsync(timeout.Token));
-            HashSet<string> sent = WithOwnPayments(all).Where(IsSentRow).Select(e => e.TxId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return marked.All(sent.Contains);
+            for (int asked = 0; asked < 2; asked++)
+            {
+                IReadOnlyList<TransferEntry> all = await (WholeHistoryForCheck?.Invoke(timeout.Token) ?? _wallet.GetWholeHistoryAsync(timeout.Token));
+                HashSet<string> sent = WithOwnPayments(all).Where(IsSentRow).Select(e => e.TxId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (marked.All(sent.Contains))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
         catch (Exception)
         {
@@ -688,8 +726,20 @@ public sealed partial class WalletViewModel
 
     internal const string WaitForAddressesText = "The wallet is still loading the addresses of this account. Try again shortly.";
 
-    /// <summary>Shown when Review or Send max is pressed before the waiting transactions were read again.</summary>
-    internal const string WaitForPoolReadText = "The wallet is still looking for payments that wait for a block. Try again shortly.";
+    /// <summary>Said, with how far the scan is, when a payment is asked for before it has ended (see <see
+    /// cref="HoldsForScan"/>).</summary>
+    internal const string WaitForScanText =
+        "The wallet has not finished its scan, so its balance can still count coins that are already spent. Review the payment once the scan is done.";
+
+    private string WaitForScanMessage => WaitForScanText + " " + SyncText;
+
+    /// <summary>Shown when Review or Send max is pressed while the wallet restarts.</summary>
+    internal const string RestartingText = "The wallet is still starting. Try again after it has started.";
+
+    /// <summary>Said when the backend that built the payment under review is gone. The payment names its coins by their place in
+    /// that backend's scan, and another one can have them in another order.</summary>
+    internal const string BuiltByOldBackendText =
+        "Nothing was sent, because the wallet backend that built this payment has stopped. Review the payment again.";
 
     private const string OwnAddress = "one of the addresses of this wallet";
     private const string PaidBefore = "an address you have paid before";
@@ -919,13 +969,11 @@ public sealed partial class WalletViewModel
 
             _paymentRequestAddress = request.Address;
             SendAddress = request.Address; // enters this handler again with a plain address
+            ForgetLinkAmount(); // a link before this one asked for it
             if (request.Amount is { } amount)
             {
-                SendAmountText = _linkAmountText = XmrAmount.Format(amount);
-            }
-            else if (_linkAmountText.Length > 0 && SendAmountText == _linkAmountText)
-            {
-                SendAmountText = _linkAmountText = string.Empty; // the link before this one asked for it, not this one
+                (_linkAmountText, _linkAmountAddress) = (XmrAmount.Format(amount), request.Address);
+                SendAmountText = _linkAmountText;
             }
 
             // A request shows where it came from (outside, or a link pasted here) first. Its own words never read as the
@@ -956,10 +1004,32 @@ public sealed partial class WalletViewModel
             _paymentRequestSource = string.Empty;
             _paymentRequestSpeaker = string.Empty;
         }
+
+        if (typed != _linkAmountAddress)
+        {
+            ForgetLinkAmount(); // it was asked for by whoever the link paid, not by this payee
+        }
     }
 
-    partial void OnSendAmountTextChanged(string value) =>
+    /// <summary>Empties the amount a payment link filled in. An amount the user typed stays.</summary>
+    private void ForgetLinkAmount()
+    {
+        bool isShown = _linkAmountText.Length > 0 && SendAmountText == _linkAmountText;
+        _linkAmountText = _linkAmountAddress = string.Empty;
+        if (isShown)
+        {
+            SendAmountText = string.Empty;
+        }
+    }
+
+    partial void OnSendAmountTextChanged(string value)
+    {
         (SendAmountPreview, SendAmountPreviewIsError) = PreviewAmount(value);
+        if (value != _linkAmountText)
+        {
+            _linkAmountText = _linkAmountAddress = string.Empty; // the user's own now, also when it is typed back
+        }
+    }
 
     /// <summary>Returns "= 0.25 XMR", or why the text is not an amount.</summary>
     internal static (string preview, bool isError) PreviewAmount(string value)
@@ -1245,6 +1315,20 @@ public sealed partial class WalletViewModel
     // The account the prepared payment is paid from; the picker can move on before it is confirmed.
     private uint _preparedAccount;
 
+    // The backend that built the prepared payment, the only one that may send it.
+    private MoneroWalletService? _preparedBy;
+
+    /// <summary>Takes a payment under review away as the wallet starts another backend (Retry after the old one
+    /// stopped).</summary>
+    private void DropReviewOfOldBackend()
+    {
+        if (ShowSendConfirm)
+        {
+            CancelSend();
+            SendResult = BuiltByOldBackendText;
+        }
+    }
+
     // The payment proof is the transaction key of the most recent send, which is safe to share for verification
     // on an explorer.
     [ObservableProperty] private bool _hasLastTx;
@@ -1291,15 +1375,21 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        if (!_starting.IsCompleted)
+        {
+            SendResult = RestartingText; // a restart that waits for the refresh under way still reads as ready
+            return;
+        }
+
         if (WaitingForAddresses)
         {
             SendResult = WaitForAddressesText;
             return;
         }
 
-        if (HoldsForPoolRead)
+        if (HoldsForScan)
         {
-            SendResult = WaitForPoolReadText; // until then the balance can hold coins that a waiting payment spends
+            SendResult = WaitForScanMessage;
             return;
         }
 
@@ -1377,6 +1467,7 @@ public sealed partial class WalletViewModel
         // The payer and the requester as they are now; the overlay describes what this prepare builds,
         // whatever changes on screen meanwhile.
         uint account = AccountIndex;
+        MoneroWalletService backend = _wallet;
         string from = FromText();
         string requestSource = RequestSourceFor(destinations.Select(d => d.address));
         var request = CaptureRequest(destinations.Select(d => d.address).ToList());
@@ -1415,7 +1506,13 @@ public sealed partial class WalletViewModel
                 return;
             }
 
+            if (!CanStillBeSent(backend))
+            {
+                return;
+            }
+
             _preparedTx = prepared;
+            _preparedBy = backend;
             _preparedDestinations = destinations.Select(d => new SentDestination { Address = d.address, Amount = MoneroRpcClient.XmrToAtomic(d.xmr) }).ToList();
             _preparedAccount = account;
             _preparedAmount = total;
@@ -1482,15 +1579,21 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        if (!_starting.IsCompleted)
+        {
+            SendResult = RestartingText; // a restart that waits for the refresh under way still reads as ready
+            return;
+        }
+
         if (WaitingForAddresses)
         {
             SendResult = WaitForAddressesText;
             return;
         }
 
-        if (HoldsForPoolRead)
+        if (HoldsForScan)
         {
-            SendResult = WaitForPoolReadText; // until then the balance can hold coins that a waiting payment spends
+            SendResult = WaitForScanMessage;
             return;
         }
 
@@ -1540,6 +1643,7 @@ public sealed partial class WalletViewModel
 
         string destination = SendAddress.Trim();
         uint account = AccountIndex;
+        MoneroWalletService backend = _wallet;
         string from = FromText();
         string requestSource = RequestSourceFor(new[] { destination });
         var request = CaptureRequest([destination]);
@@ -1574,7 +1678,13 @@ public sealed partial class WalletViewModel
                 return;
             }
 
+            if (!CanStillBeSent(backend))
+            {
+                return;
+            }
+
             _preparedSweep = sweep;
+            _preparedBy = backend;
             _preparedDestinations = [new SentDestination { Address = destination }];
             _preparedAccount = account;
             ConfirmFromText = from;
@@ -1617,6 +1727,17 @@ public sealed partial class WalletViewModel
         {
             Sending = false;
         }
+    }
+
+    /// <summary>Asks again, once a payment is built and before it is sent, what Review asked at the press, and says so when it
+    /// no longer holds: <paramref name="backend"/>, which built it, still runs, and the scan is done.</summary>
+    private bool CanStillBeSent(MoneroWalletService backend)
+    {
+        string? problem = !ReferenceEquals(backend, _wallet) || backend.BackendExited ? BuiltByOldBackendText
+            : HoldsForScan ? "Nothing was sent. " + WaitForScanMessage
+            : null;
+        SendResult = problem ?? SendResult;
+        return problem is null;
     }
 
     private string FromText() =>
@@ -1724,6 +1845,7 @@ public sealed partial class WalletViewModel
     internal void PreparedForCheck(TransferResult prepared, List<SentDestination> to)
     {
         _preparedTx = prepared;
+        _preparedBy = _wallet;
         _preparedDestinations = to;
         _preparedAccount = AccountIndex;
         ConfirmLines.Clear();
@@ -1753,6 +1875,7 @@ public sealed partial class WalletViewModel
         _preparedTx = null;
         _preparedSweep = null;
         _preparedDestinations = null;
+        _preparedBy = null;
         ConfirmSendAddress = string.Empty;
         ConfirmRecipientName = string.Empty;
         ConfirmLookalike = string.Empty;
@@ -1773,6 +1896,12 @@ public sealed partial class WalletViewModel
             return; // Enter was pressed the moment the confirmation appeared
         }
 
+        if (_preparedBy is { } builtBy && !CanStillBeSent(builtBy))
+        {
+            CancelSend();
+            return;
+        }
+
         // Knowledge has grown since the review (account addresses and payees load in the background), so a
         // lookalike that only appears now is shown to the user first, and the button waits again briefly.
         string lookalike = LookalikeWarningFor(ConfirmLines.Select(l => l.Address).ToList());
@@ -1788,6 +1917,7 @@ public sealed partial class WalletViewModel
         TransferResult? prepared = _preparedTx;
         SweepAllResult? sweep = _preparedSweep;
         List<SentDestination> paid = _preparedDestinations ?? [];
+        _preparedBy = null;
         _preparedTx = null;
         _preparedSweep = null;
         _preparedDestinations = null;
@@ -1925,6 +2055,7 @@ public sealed partial class WalletViewModel
                 Destinations = to.Select(d => new SentDestination { Address = d.Address, Amount = d.Amount }).ToList(),
                 NeedsCheck = true,
                 Account = account,
+                Time = NowForCheck().ToUnixTimeSeconds(),
             });
         }
 
@@ -1959,7 +2090,7 @@ public sealed partial class WalletViewModel
         _paymentRequestSpeaker = string.Empty;
         _paymentRequestAddress = string.Empty;
         _outsideAmountText = string.Empty;
-        _linkAmountText = string.Empty;
+        _linkAmountText = _linkAmountAddress = string.Empty;
         foreach (RecipientRow row in ExtraRecipients)
         {
             row.PropertyChanged -= OnRecipientChanged; // a clear does not say which rows went

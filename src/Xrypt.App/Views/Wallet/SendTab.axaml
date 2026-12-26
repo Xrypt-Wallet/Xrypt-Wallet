@@ -282,6 +282,21 @@
                     <c:HelpNote InfoId="Send.Review.Info" Title="Review and send" Summary="Review the total and network fee before sending."
                                 Detail="Xrypt signs the transaction to calculate the exact fee. Confirm to broadcast it."/>
 
+                    <!-- Payments of this wallet that its node does not list -->
+                    <Border Classes="callout warning" AutomationProperties.AutomationId="Send.Unseen"
+                            IsVisible="{Binding UnseenNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <c:Icon Grid.Column="0" Data="{StaticResource IconWarning}" Foreground="{DynamicResource WarningBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <SelectableTextBlock Grid.Column="1" Text="{Binding UnseenNotice}" TextWrapping="Wrap" Foreground="{DynamicResource TextOnWarning}" VerticalAlignment="Center"
+                                                 AutomationProperties.AutomationId="Send.UnseenText" AutomationProperties.LiveSetting="Polite"/>
+                            <Button Grid.Column="2" Classes="ghost icon" VerticalAlignment="Top" Margin="6,-4,-6,-4" Padding="6"
+                                    AutomationProperties.AutomationId="Send.CloseUnseen" AutomationProperties.Name="Close" ToolTip.Tip="Close"
+                                    Command="{Binding CloseUnseenNoticeCommand}">
+                                <c:Icon Data="{StaticResource IconClose}" Width="14" Height="14"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+
                     <!-- Outcome of the last attempt: sent, check History first, or not sent -->
                     <Border x:Name="SendOutcomeCard" Classes="callout outcome"
                             Classes.success="{Binding SendSucceeded}" Classes.warning="{Binding SendNeedsCheck}" Classes.danger="{Binding SendFailed}"

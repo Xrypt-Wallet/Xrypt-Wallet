@@ -224,7 +224,7 @@ public sealed class OfflineSigning
     public async Task<PaymentReview> ReviewAsync(string file, CancellationToken ct = default)
     {
         RequireOffline();
-        GetVersionResult backend = await CallAsync(rpc => rpc.GetVersionAsync(ct), "The wallet backend did not name its version.").ConfigureAwait(false);
+        GetVersionResult backend = await CallAsync(rpc => rpc.CallAsync<GetVersionResult>("get_version", null, ct), "The wallet backend did not name its version.").ConfigureAwait(false);
         if (backend.Version < FirstRpcThatChecksSets)
         {
             throw new OfflineSigningException(OfflineProblem.NotAllowedHere,

@@ -339,6 +339,7 @@ public sealed class WalletCredentials
 
         payment.TxKey = payment.TxKey.ToLowerInvariant();
         payment.Destinations = SentPayment.CleanDestinations(payment.Destinations);
+        payment.Time = SentPayment.CleanTime(payment.Time);
         string id = txId.ToLowerInvariant();
         Payments[id] = payment;
 
@@ -435,6 +436,15 @@ public sealed class SentPayment
     /// <summary>Gets or sets the account it was paid from, whose History lists it, or null when the record does not say
     /// (a payment signed offline, or one recorded by Xrypt 1.1.0 or earlier).</summary>
     public uint? Account { get; set; }
+
+    /// <summary>Gets or sets when it was recorded, in Unix seconds, or null when the record does not say (one written by
+    /// Xrypt 1.1.1 or earlier).</summary>
+    public long? Time { get; set; }
+
+    /// <summary>The last Unix time with a date (9999-12-31 23:59:59 UTC).</summary>
+    private const long MaxTime = 253_402_300_799L;
+
+    internal static long? CleanTime(long? time) => time is > 0 and <= MaxTime ? time : null;
 
     internal static bool IsTxId(string? s) => s is { Length: 64 } && s.All(Uri.IsHexDigit);
 

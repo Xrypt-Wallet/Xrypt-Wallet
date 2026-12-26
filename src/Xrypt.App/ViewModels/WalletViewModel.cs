@@ -62,6 +62,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private Task? _autoRefreshLoop;
+    private Task? _nodeWatchLoop;
 
     /// <summary>The backend start or restart in progress. A lock waits for it to end before releasing what it uses;
     /// once canceled it ends at its next step and opens nothing after the lock.</summary>
@@ -81,7 +82,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     private int _refreshRequest;
 
     /// <summary>The files the last backend left, for the next one to resume from (a restart for a new
-    /// route).</summary>
+    /// route). They stay until that one has opened, so a lock or a failed start before that loses no scan.</summary>
     private WalletFiles? _resume;
 
     /// <summary>Where the scan of this session started when the wallet resumed from kept files (0
@@ -98,6 +99,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         _profile = profile ?? throw new ArgumentNullException(nameof(profile));
         _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
         _secure = secure; // before the start below, because a secure wallet opens with what was typed, never with the vault content
+        HoldSecureFolder();
         _wallet = AppServices.Instance.CreateWalletService(proxy: null); // replaced once the route is known
         Accounts.Add(new AccountChoice(0, AccountLabel(0)));
         _selectedAccount = Accounts[0];
@@ -294,6 +296,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         RebuildHistoryRows(); // history amounts are masked too
         RebuildCoinRows(); // as are coin amounts
         OnPropertyChanged(nameof(FrozenDisplay));
+        ShowUnseenNotice();
         foreach (AccountChoice account in Accounts)
         {
             account.Mask(value); // and the balances in the account picker
@@ -603,6 +606,13 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         CancellationToken ct = _cts.Token; // read once, because the source is disposed after the lock while the token stays usable
         StartupFailed = false;
         IsReady = false;
+        DropReviewOfOldBackend();
+        ForgetUnseenPayments();
+        if (IsSynced)
+        {
+            (IsSynced, SyncProgress, SyncText) = (false, 0, "Reaching the node…"); // that was the backend before this one
+        }
+
         OnBackendStarting();
         _tipAsked = null; // a reopened wallet (on another node, for example) asks for the tip at once
         try
@@ -638,7 +648,8 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             // Reading the kept files cannot be canceled, so a lock that arrives in the meantime is noticed once
             // they are read.
             WalletFiles? resume = _resume ?? await (KeptFilesForCheck?.Invoke() ?? ResumeFilesAsync());
-            _resume = null;
+            _resume = _secure is null ? resume : null;
+            bool isOpen = false;
             try
             {
                 ct.ThrowIfCancellationRequested();
@@ -650,10 +661,15 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
                 }
 
                 await OpenBackendAsync(resume, ct);
+                isOpen = true;
             }
             finally
             {
-                resume?.Dispose();
+                if (isOpen || _secure is not null)
+                {
+                    _resume = null;
+                    resume?.Dispose();
+                }
             }
 
             _scanFrom = _wallet.Resumed ? await _wallet.GetHeightAsync(ct) : 0;
@@ -669,11 +685,20 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             OnBackendStarted(_wallet.SessionCertificate);
             IsReady = true;
             Status = "Syncing in the background…";
+            _nodeTurn = Clock();
 
-            await SoftRefreshAsync();
-            // The polling loop starts without Task.Run so its awaits resume on the UI thread,
-            // because it changes bound collections and properties, which must happen there.
-            _autoRefreshLoop ??= AutoRefreshLoopAsync(ct);
+            // The loops start without Task.Run so their awaits resume on the UI thread, because they change bound
+            // collections and properties, which must happen there. The first refresh is not awaited: a node that does not
+            // answer can hold it up for minutes, and until this start is over no other node can be chosen.
+            _nodeWatchLoop ??= WatchNodeLoopAsync(ct);
+            if (_autoRefreshLoop is null)
+            {
+                _autoRefreshLoop = AutoRefreshLoopAsync(ct);
+            }
+            else
+            {
+                RequestRefreshSoon();
+            }
         }
         catch (OperationCanceledException)
         {
@@ -798,9 +823,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         // delays vary by up to a quarter either way, so wallets opened together do not query their
         // nodes in lockstep (which would link them however separate their circuits). A refresh-now
         // request made meanwhile (an account switch) keeps its deadline.
-        int delayMs = !_foreground ? Jittered(60_000)
-            : IsSynced ? Jittered(Math.Clamp(AppServices.Instance.AutoRefreshSeconds, 5, 600) * 1000)
-            : 3000;
+        int delayMs = !_foreground || IsSynced ? Jittered(RefreshEveryMs) : RefreshEveryMs;
         if (skippedForGate)
         {
             // Another refresh (the Refresh button, a send, a freeze) held the gate, so this turn read nothing;
@@ -812,6 +835,11 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             _nextRefresh = Clock() + SteadyClock.DelayTicks(delayMs);
         }
     }
+
+    /// <summary>Gets the pace of the refresh loop, before it varies.</summary>
+    private int RefreshEveryMs => !_foreground ? 60_000
+        : IsSynced ? Math.Clamp(AppServices.Instance.AutoRefreshSeconds, 5, 600) * 1000
+        : 3000;
 
     /// <summary>Set when a refresh found the gate held by another and read nothing.</summary>
     private int _gateSkipped;
@@ -851,6 +879,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         }
 
         bool readElsewhere = false;
+        _refreshSince = Clock();
         try
         {
             uint account = AccountIndex;
@@ -866,7 +895,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
             await AskNodeAsync();
             UpdateSyncStatus();
-            bool poolRead = _poolReadHolds && !PaymentInFlight;
+            bool poolRead = !PaymentInFlight && (_poolReadHolds || await HasAllBlocksAsync(_cts.Token));
             if (poolRead)
             {
                 await ReadPoolAgainAsync(_cts.Token);
@@ -896,10 +925,16 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             // kept.
             try
             {
+                List<string>? recorded = RecordedPayments(); // before the history, so one confirmed meanwhile is not missed in it
                 IReadOnlyList<TransferEntry> entries = WithOwnPayments(await _wallet.GetHistoryAsync(account, _cts.Token));
+                if (recorded is not null && HasCaughtUp)
+                {
+                    await FindUnseenPaymentsAsync(recorded, entries, _cts.Token);
+                }
 
                 // Rebuilt only when something changed, because rebuilding on every refresh would
                 // reset the scroll position (and any selection) every 20 seconds.
+                entries = WithUnseenPayments(entries);
                 if (account == AccountIndex && !SameHistory(_entries, entries))
                 {
                     SetHistory(entries);
@@ -931,7 +966,11 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             // Separates a dead backend process from a slow node, because repeated connection errors
             // against a dead wallet-rpc would otherwise read as a sync problem forever. The startup
             // failure banner offers Retry, which rebuilds the whole service.
-            if (ex is WalletReopenException && !_wallet.BackendExited)
+            if (_endsBackend)
+            {
+                // The restart in progress ended it, and what it held up with it.
+            }
+            else if (ex is WalletReopenException && !_wallet.BackendExited)
             {
                 IsReady = false; // the backend holds no wallet now
                 ShowStartupFailure("The wallet backend closed the wallet and did not open it again. " + (_secure is not null ? SecureRetryText : "Press Retry to start it again."));
@@ -954,6 +993,8 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         }
         finally
         {
+            _refreshSince = null;
+
             // The gate may be disposed by a concurrent lock or close racing a manual refresh.
             try { _refreshGate.Release(); } catch (ObjectDisposedException) { }
         }
@@ -970,6 +1011,27 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>Gets whether the wallet has scanned up to the node, and only the transactions that wait in the node are left
     /// to read again (see <see cref="MoneroWalletService.PoolReadDue"/>). It does not show Synced before that.</summary>
     private bool _poolReadHolds;
+
+    /// <summary>How many blocks a node may name beyond those it hands out for the wallet to count as scanned. A coin can be
+    /// spent only ten blocks after its own, so a wallet that lacks fewer knows every coin a waiting payment can spend.</summary>
+    internal const ulong BlocksWithoutCoins = 10;
+
+    /// <summary>Returns whether a wallet a few blocks short of the height its node names has all the blocks that node hands
+    /// out (several nodes can answer at one address, one a little behind the other). The backend asks for them itself, so a
+    /// node that does not answer is never taken for one that has no more. Without this, such a wallet would wait for the second
+    /// read, and a payment for the wallet, without end.</summary>
+    private async Task<bool> HasAllBlocksAsync(CancellationToken ct)
+    {
+        if (!PoolReadIsDue || DaemonHeight == 0 || _node.StillSyncing || Height + BlocksWithoutCoins <= DaemonHeight)
+        {
+            return false;
+        }
+
+        ulong before = Height;
+        await _wallet.RefreshAsync(ct);
+        Height = await _wallet.GetHeightAsync(ct);
+        return Height == before;
+    }
 
     /// <summary>Shown while the waiting transactions are read again.</summary>
     internal const string ReadingPoolText = "Syncing · looking for payments that wait for a block";
@@ -999,8 +1061,15 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// every two minutes and over Tor each request is a new connection on the wallet circuit. Through the
     /// built-in Tor while it is not connected the app requests nothing, as the backend sends nothing. Whether
     /// the node answered is recorded for the switch to a backup node (<see cref="FailOverAsync"/>).</summary>
-    internal async Task AskNodeAsync()
+    internal Task AskNodeAsync() => _asking.IsCompleted ? _asking = AskNodeCoreAsync() : _asking;
+
+    /// <summary>The question to the node under way, which the refresh and the watch share (see <see
+    /// cref="WatchNodeAsync"/>).</summary>
+    private Task _asking = Task.CompletedTask;
+
+    private async Task AskNodeCoreAsync()
     {
+        _nodeTurn = Clock();
         if (IsOffline)
         {
             StoreDaemonProbe(default);
@@ -1075,25 +1144,23 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// (see <see cref="DaemonProbe"/>); its own height is <see cref="DaemonHeight"/>.</summary>
     private DaemonProbe _node;
 
-    /// <summary>The last block height a node reported, kept while it does not answer.</summary>
-    private ulong _lastNodeHeight;
-
     private void StoreDaemonProbe(DaemonProbe probe)
     {
         _node = probe;
         DaemonHeight = probe.Height;
-        if (probe.Height > 0)
-        {
-            _lastNodeHeight = probe.Height;
-        }
     }
 
-    /// <summary>Gets whether Review and Send max wait for the second read of the waiting transactions. Until it, the
-    /// balance can hold coins that a waiting payment spends. They wait once the scan has reached the last height a node
-    /// reported, also while the node does not answer, and as long as no node has reported one.</summary>
-    private bool HoldsForPoolRead =>
-        _poolReadHolds
-        || ((PoolReadDueForCheck ?? _wallet.PoolReadDue) && !IsOffline && (_lastNodeHeight == 0 || Height + 1 >= _lastNodeHeight));
+    private bool PoolReadIsDue => PoolReadDueForCheck ?? _wallet.PoolReadDue;
+
+    /// <summary>Gets whether Review, Send max and Send now wait for the scan and for the second read of the waiting
+    /// transactions that ends it, whatever the height. Until then the balance counts coins that a later block or a waiting
+    /// payment spends. A payment from them can go out twice, and one that the node refuses shows it a second ring of a coin
+    /// spent long ago, whose real place both rings share. A node that does not answer never ends the wait.</summary>
+    private bool HoldsForScan => PoolReadIsDue && !IsOffline;
+
+    /// <summary>Gets whether the wallet has scanned up to the node and read its waiting transactions, so that what History
+    /// does not list is not known there. It holds a moment before the screen says Synced.</summary>
+    private bool HasCaughtUp => !IsOffline && DaemonHeight > 0 && !_node.StillSyncing && Height + 1 >= DaemonHeight && !PoolReadIsDue;
 
     /// <summary>Applies the node report and shows the resulting sync state. Internal so a check can drive
     /// it.</summary>
@@ -1146,7 +1213,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        if (wallet + 1 >= node && (PoolReadDueForCheck ?? _wallet.PoolReadDue))
+        if (wallet + 1 >= node && PoolReadIsDue)
         {
             _poolReadHolds = true;
             IsSynced = false;
@@ -1468,9 +1535,12 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         // disposed.
         try { await _starting; } catch { }
 
-        if (_autoRefreshLoop is not null)
+        foreach (Task? loop in new[] { _autoRefreshLoop, _nodeWatchLoop })
         {
-            try { await _autoRefreshLoop; } catch { }
+            if (loop is not null)
+            {
+                try { await loop; } catch { }
+            }
         }
 
         // With Remember sync progress on, the backend files go to the profile, which stores them at the lock. Those of
@@ -1478,7 +1548,7 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
         // the session folder.
         if (_secure is not null)
         {
-            if (await KeepSecureFilesAsync() is { } problem)
+            if (await KeepSecureFilesAsync(WriteLimitForCheck ?? TakeFilesTimeout) is { } problem)
             {
                 _profile.NoteLockProblem(problem); // reported to this profile at its next unlock, never on the lock screen
             }
@@ -1492,7 +1562,12 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
         _resume?.Dispose();
         _resume = null;
-        await _secureFiles.DropAsync(); // zeroes files still held after a failed write, once any write in progress ends
+        if (!_secureFiles.IsLate) // a write that its drive does not end zeroes them itself, and the lock goes on
+        {
+            await _secureFiles.DropAsync(); // zeroes files still held after a failed write, once any write in progress ends
+        }
+
+        ReleaseSecureFolder();
         _secure?.Dispose();
 
         try

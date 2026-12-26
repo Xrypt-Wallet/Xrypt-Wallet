@@ -166,7 +166,7 @@ public static class KeptWalletFiles
             return NotLocalText;
         }
 
-        StringComparison pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        StringComparison pathComparison = PathComparison;
         string chosen = RealPath(path);
         foreach (string appFolder in appFolders)
         {
@@ -272,6 +272,17 @@ public static class KeptWalletFiles
 
     public static string CachePath(string folder, string name) => Path.Combine(folder, name);
 
+    /// <summary>Returns true when files under <paramref name="name"/> in <paramref name="folder"/> would be the files under
+    /// <paramref name="otherName"/> in <paramref name="otherFolder"/>. Both folders are resolved through every link and
+    /// junction, and names that differ only in case count as one, as on most drives. The disk is consulted.</summary>
+    public static bool IsSamePlace(string folder, string name, string otherFolder, string otherName) =>
+        string.Equals(name.Normalize(), otherName.Normalize(), StringComparison.OrdinalIgnoreCase)
+        && string.Equals(RealPath(folder), RealPath(otherFolder), PathComparison);
+
+    /// <summary>Gets how two resolved paths are compared on this system.</summary>
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
     /// <summary>Returns true when either file exists in <paramref name="folder"/> under <paramref name="name"/>.</summary>
     public static bool AnyKept(string folder, string name) =>
         File.Exists(KeysPath(folder, name)) || File.Exists(CachePath(folder, name));
@@ -373,6 +384,7 @@ public static class KeptWalletFiles
         return ex switch
         {
             NotLocalFolderException => "the folder is now on a network share",
+            TimeoutException => "its drive did not answer in time",
             DirectoryNotFoundException => "the folder is not there anymore",
             PathTooLongException => "the path of the folder is too long",
             UnauthorizedAccessException or IOException { HResult: AccessDenied } => "this account may not write to that folder",

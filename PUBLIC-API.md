@@ -182,7 +182,8 @@ passes, times four, exceeds 8 GiB, which is 2 GiB for one derivation.
   `SetPin(address, pin)` sets or removes one and refuses a pin that cannot apply, `DropOrphanPins()` drops pins of nodes
   that left the wallet, as `UseNode` does), and `Payments` (transaction id
   to `SentPayment`, holding the payment's `TxKey`, its `Destinations` as `SentDestination` with `Address` and an atomic
-  `Amount`, and `NeedsCheck` while an interrupted broadcast waits to be checked). `RecordPayment(txid, payment)` keeps
+  `Amount`, `NeedsCheck` while an interrupted broadcast waits to be checked, the `Account` it was paid from and the `Time`
+  it was recorded in Unix seconds, both null when unknown). `RecordPayment(txid, payment)` keeps
   one (lower-case hex id and key, false for anything else) and drops the oldest past `MaxPayments` (300), never one
   with `NeedsCheck`. `CanSpend` is false for watch-only wallets. `WipeSecrets(kept)` overwrites the seed, its passphrase,
   the private keys and the file password in place, except a text that a wallet in `kept` holds too, and literals; never
@@ -192,11 +193,11 @@ passes, times four, exceeds 8 GiB, which is 2 GiB for one derivation.
 - `MoneroNetwork`: `Mainnet`, `Stagenet`, `Testnet`.
 
 The sealed payload (the internal `SlotContent`) has the same shape for every slot:
-`{"v":1,"wipeOther":...,"active":...,"wallets":[{"id","name","type","network","mnemonic","seedOffset","address","viewKey","spendKey","restoreHeight","daemonAddress","nodes","pins","ephemeralWalletPassword","subaddresses","labels","accountLabels","notes","frozen","payments":{"<txid>":{"txKey","destinations":[{"address","amount"}...],"needsCheck"}...}}...],"contacts":[{"id","name","address","note"}...]}`.
+`{"v":1,"wipeOther":...,"active":...,"wallets":[{"id","name","type","network","mnemonic","seedOffset","address","viewKey","spendKey","restoreHeight","daemonAddress","nodes","pins","ephemeralWalletPassword","subaddresses","labels","accountLabels","notes","frozen","payments":{"<txid>":{"txKey","destinations":[{"address","amount"}...],"needsCheck","account","time"}...}}...],"contacts":[{"id","name","address","note"}...]}`.
 A wallet's kind is `type`, and no real or decoy marker exists. Payload version 1 (`SlotContent.CurrentVersion`) is the
 only version written and read. Any other `v`, or a profile without wallets, is refused with `InvalidDataException`.
 `frozen` (the key images of frozen coins) is always written, as `[]` when nothing is frozen, `payments` as `{}` when
-there are none, and `nodes` (up to four backup nodes) is written in every slot, so the shape stays the same for every
+there are none (`account` and `time` of a payment are left out when unknown, and earlier versions skip them), and `nodes` (up to four backup nodes) is written in every slot, so the shape stays the same for every
 slot. An absent `nodes` reads as the current node alone. `pins` (node address to pin) is written in every slot too, as
 `{}` when nothing is pinned, and keeps only pins of the wallet's own `https://` nodes; an absent `pins` reads as no pins.
 A wallet whose restore height was moved also has `firstRestoreHeight`, the lowest it had. 1.0.10 to 1.1.1 wrote that for
@@ -389,9 +390,11 @@ print(AESGCM(key).decrypt(data[32:44], data[60:] + data[44:60], data[:32]).decod
 - `KeptWalletFiles` keeps a secure wallet's files in a folder the user chose. `DeriveFilePassword(passphrase,
   mnemonic, network)` derives the files' password with Argon2id (`Kdf`, vault strength, salted with the seed words and
   the network). `NameProblem`, `FolderProblem` (network folders and the program's own folders are refused),
-  `IsNetworkPath`, `KeysPath`, `CachePath`, `AnyKept`, `Read`, `Write` and `WriteFailureText` (a short reason for a failed write).
-- `EnteredKeys` holds a secure wallet's typed seed offset and file password as `CharSecret`s, zeroed once the wallet
-  has opened.
+  `IsNetworkPath`, `KeysPath`, `CachePath`, `AnyKept`, `IsSamePlace` (whether two wallets would write the same files),
+  `Read`, `Write` and `WriteFailureText` (a short reason for a failed write).
+- `EnteredKeys` holds a secure wallet's typed seed offset and file password as `CharSecret`s, which the caller disposes
+  once the wallet has opened. The service keeps a copy of the file password until `ReadPoolAgainAsync` or
+  `SkipPoolRead`, or the close.
 
 ## Xrypt.Engine.Rpc
 
@@ -419,6 +422,19 @@ or `new MoneroWalletService(binary, WalletRpcOptions)`.
   recorded with them (and the wallet's own, when known), fall back to the restore. `TakeFilesAsync()` stores the open
   wallet, closes it (an open wallet keeps its keys file locked) and returns its files (`WalletFiles`); the service is
   closed afterwards. It waits for a scan step in progress, so pass a time limit, and returns null with no wallet open.
+- **After every open, the wallet has to be read a second time before its balance can be trusted.** wallet-rpc looks at the
+  node's waiting transactions once, in the first step of its scan, and takes a payment of this wallet for a stranger's
+  when it does not know the coins it spends yet. `GetBalanceAsync` then counts those coins and `PrepareSendAsync` offers
+  them again. `PoolReadDue` is true until that is settled. Once `GetHeightAsync` has reached the node's height, call
+  `ReadPoolAgainAsync()`: it stores the wallet, closes it, opens it again in its backend and refreshes. It repeats only
+  what is missing when it is called again after a failure, and throws `WalletReopenException` when the wallet did not
+  open again, so its backend holds none. Prepare no payment while `PoolReadDue` is true. A wallet that opened from kept
+  files (`Resumed`) knew its coins from the start. When every payment you recorded is listed as sent by
+  `GetWholeHistoryAsync()` (the history of every account) and nothing in it has the type `pool`, `SkipPoolRead()` settles
+  it instead.
+- `EndAndTakeStoredAsync(address)` is for a backend held up by a node that does not answer, which hears neither
+  `SetDaemonAsync` nor `TakeFilesAsync`. It ends the backend and returns the files it stored last, or null when they hold
+  no scan (`HasStoredScan`): the backend stores one in `ReadPoolAgainAsync`.
 - `GetBalanceAsync(account)`, `GetPrimaryAddressAsync`, `GetHeightAsync`, `GetHistoryAsync(account)`, `RefreshAsync`,
   `IsOpen`.
 - Accounts and addresses: `GetAccountsAsync`, `NewAccountAsync`, `GetAddressesAsync(account)` (with `Used`), and
@@ -523,7 +539,8 @@ not need it, since it is detected).
 A thin JSON-RPC client with a hand-built envelope that omits null `params`. Credentials are offered only to a `Digest`
 challenge and never through a proxy. Errors are `MoneroRpcException`, with `Code`, a `Message` (the method and the
 backend error, safe to show and log) and `Diagnostics` (the redacted request and response, kept out of logs because it
-can identify a wallet). A call that runs into the client's time limit throws `TimeoutException`; only the caller's own token ends one with an
+can identify a wallet). A call answered 401 is sent again up to twice, since wallet-rpc checks the login before it runs a call and
+refuses a right one now and then when calls overlap; `GetVersionAsync`, the readiness probe, is not. A call that runs into the client's time limit throws `TimeoutException`; only the caller's own token ends one with an
 `OperationCanceledException`. `AtomicToXmr` and `XmrToAtomic` are range-checked. The result records mirror the wallet-rpc
 answers: `GetBalanceResult`, `GetAddressResult` with `AddressInfo`, `CreateAddressResult`, `GetAccountsResult` with
 `AccountInfo`, `CreateAccountResult`, `SignResult`, `VerifyResult`, `CheckReserveProofResult`, `GetTransferByTxidResult`,

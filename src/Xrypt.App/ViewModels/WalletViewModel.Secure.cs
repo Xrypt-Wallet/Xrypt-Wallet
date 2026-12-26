@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Xrypt.Engine.Money;
@@ -73,6 +74,31 @@ public sealed partial class WalletViewModel
     /// (previews and checks).</summary>
     internal static WalletViewModel ForSecure(ProfileViewModel profile, WalletCredentials secrets, SecureWalletSession secure, bool startBackend = true) =>
         new(profile, secrets, startBackend, secure ?? throw new ArgumentNullException(nameof(secure)));
+
+    /// <summary>The secure wallets of each profile that write files to a folder, from their opening until that is done. Kept
+    /// apart by profile, so that one never learns what another opened.</summary>
+    private static readonly ConditionalWeakTable<ProfileViewModel, List<SecureWalletSession>> FolderHolders = new();
+
+    private void HoldSecureFolder()
+    {
+        if (_secure is { KeepsFiles: true } secure)
+        {
+            FolderHolders.GetOrCreateValue(_profile).Add(secure);
+        }
+    }
+
+    private void ReleaseSecureFolder()
+    {
+        if (_secure is { KeepsFiles: true } secure && FolderHolders.TryGetValue(_profile, out List<SecureWalletSession>? holders))
+        {
+            holders.Remove(secure);
+        }
+    }
+
+    /// <summary>Returns the folder and the file name of every secure wallet of <paramref name="profile"/> that still writes its
+    /// files there. Two of them with one place would write over each other's files.</summary>
+    internal static List<(string Folder, string FileName)> SecureFilePlaces(ProfileViewModel profile) =>
+        FolderHolders.TryGetValue(profile, out List<SecureWalletSession>? holders) ? holders.Select(s => (s.Folder!, s.FileName)).ToList() : [];
 
     /// <summary>Gets whether this is a secure wallet, open for this session only.</summary>
     public bool IsSecureWallet => _secure is not null;
@@ -213,8 +239,9 @@ public sealed partial class WalletViewModel
     /// <summary>Returns the files of a secure wallet to the picked folder, once. Returns null when that succeeded or
     /// there was nothing to return, otherwise the message for the user. Calls wait for each other, so a lock during a
     /// close never zeroes files a write is still reading. Nothing is logged, because the log is shared by both
-    /// profiles and must not show that a secure wallet was open.</summary>
-    internal async Task<string?> KeepSecureFilesAsync()
+    /// profiles and must not show that a secure wallet was open. A lock gives the write a <paramref name="limit"/>, since a
+    /// drive that stops answering would otherwise hold back the vault key from being zeroed.</summary>
+    internal async Task<string?> KeepSecureFilesAsync(TimeSpan? limit = null)
     {
         if (_secure is not { Folder: { } folder } secure)
         {
@@ -224,17 +251,25 @@ public sealed partial class WalletViewModel
         bool isCheck = TakeFilesForCheck is not null;
         (KeepOutcome outcome, Exception? failure) = await _secureFiles.KeepAsync(
             TakeFilesForCheck ?? TakeSecureFilesAsync,
-            files => KeptWalletFiles.Write(folder, secure.FileName, files),
-            isHeld: !isCheck);
+            files => (WriteFilesForCheck ?? KeptWalletFiles.Write)(folder, secure.FileName, files),
+            isHeld: !isCheck, limit);
         _secureTakeFailed = outcome == KeepOutcome.TakeFailed;
         return outcome switch
         {
             // Whatever failed, it never blocks the close or the lock and never reaches the log.
             KeepOutcome.TakeFailed => $"The files of secure wallet “{secure.FileName}” could not be read from monero-wallet-rpc ({failure!.GetType().Name}), so they were not saved in the folder you picked: it scans again next time it opens (its funds are safe).",
+            KeepOutcome.WriteFailed when _secureFiles.IsLate => $"The files of secure wallet “{secure.FileName}” were not saved in time ({KeptWalletFiles.WriteFailureText(failure!)}). If they are not in the folder you picked, it scans again next time it opens (its funds are safe).",
             KeepOutcome.WriteFailed => $"The files of secure wallet “{secure.FileName}” could not be saved in the folder you picked ({KeptWalletFiles.WriteFailureText(failure!)}): it scans again next time it opens (its funds are safe).",
             _ => null,
         };
     }
+
+    /// <summary>Gets or sets how long a lock waits for the write of a secure wallet's files instead of <see
+    /// cref="TakeFilesTimeout"/>, the limit for taking them (for the checks).</summary>
+    internal TimeSpan? WriteLimitForCheck { get; set; }
+
+    /// <summary>Gets or sets what writes the files of a secure wallet instead (for the checks).</summary>
+    internal Action<string, string, WalletFiles>? WriteFilesForCheck { get; set; }
 
     /// <summary>Takes the files from the backend, which closes the wallet there, or returns null when it never opened
     /// or its backend is gone (ended by sleep); the folder then keeps its earlier content.</summary>

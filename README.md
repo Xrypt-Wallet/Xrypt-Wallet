@@ -320,7 +320,8 @@ send some back, lock and unlock. A full walkthrough is in [STAGENET-TESTING.md](
 3. **Vault password.** New passwords, including duress passwords, must be rated Fair or better. A
    long passphrase of unrelated words is both strong and memorable.
 4. **Duress password** (optional). See [Set up the duress password](#set-up-the-duress-password).
-5. **Create the vault.** Unlock, and the wallet opens while it scans in the background.
+5. **Create the vault.** Unlock, and the wallet opens while it scans in the background. A payment waits until the scan is
+   done.
 
 A freshly generated wallet scans only from the moment it was created (minus a day's safety margin). There is
 nothing older to find, so its first sync is fast.
@@ -442,6 +443,9 @@ confirmation.
 If a broadcast fails or is interrupted, the message includes the transaction id and asks you to check History
 before trying again, since retrying a transaction that actually went through would pay twice.
 
+After an unlock a payment waits until the wallet has finished its scan, because until then the balance still counts
+coins that later blocks spent. The message says how far the scan is.
+
 <p align="center">
   <img src="docs/screenshots/wallet-send-multi.png" width="49%" alt="Send with a pasted payment link and a second recipient from Contacts" />
   <img src="docs/screenshots/wallet-send-confirm-multi.png" width="49%" alt="The confirmation of a two-recipient send with the exact fee" />
@@ -486,7 +490,8 @@ Tools also offers the following.
   minute, until the lock, so switching back is instant. The vault reopens on the wallet used last. Lock locks them
   all.
 - **Manage.** Rename the wallet, change its node (typed, or picked from the public nodes of the wallet's network;
-  applies at once with no rescan) and pin the certificate of an `https://` node, create and name accounts (separate balances inside one wallet, picked next to the
+  applies at once with no rescan; when the old node does not answer, the wallet restarts for it, and scans again only if
+  its first scan was not done) and pin the certificate of an `https://` node, create and name accounts (separate balances inside one wallet, picked next to the
   balance), show its seed and keys or its wallet info (address, public and private keys, kind, network, restore
   height; both after your password), or remove it from the vault (with your password and its name). The last wallet
   cannot be removed. A removed wallet's money stays on the blockchain, reachable only with its seed.
@@ -531,8 +536,8 @@ button is compared first, and a different one is refused. The pin is sealed with
 node into the backup list (marked *Pinned*), and holds through Tor or a proxy too. *Switch to this node* and *Add to
 backups* wait until an `https://` node on another computer is pinned or chosen to be used without checking: the first
 press reads its certificate. A node you only typed in the field keeps that choice once you press either button. Pinning
-another certificate than the one the wallet runs under, or removing a pin, restarts its backend without a rescan, and
-*Remove the pin* has the next start read the node again. `.onion` and `.i2p` nodes are authenticated by Tor and I2P and
+another certificate than the one the wallet runs under, or removing a pin, restarts its backend, without a rescan unless
+its node is silent and its first scan was not done, and *Remove the pin* has the next start read the node again. `.onion` and `.i2p` nodes are authenticated by Tor and I2P and
 are not offered a pin. An `.onion` node needs Tor or a SOCKS proxy of your own, and an `.i2p` node such a proxy; on any other
 route Xrypt does not contact them.
 
@@ -961,7 +966,7 @@ the published exe. A release is drafted only after that Windows test passes on t
 |---|---|
 | "The wallet could not start" banner | Xrypt cannot find or start `monero-wallet-rpc`. Open Settings, set the binary path (or use Download & install), press Test, then Retry. |
 | "Another program is answering on the wallet backend's port" | Something else took the random port before wallet-rpc could. Close other wallet software and press Retry, since a fresh port is chosen each time. |
-| Stuck on "Reaching the node" | The node is down, still syncing, or on the wrong network. In Manage, Node, press Test, or switch the wallet to another node ([Add, switch and manage wallets](#add-switch-and-manage-wallets)). A node that does not answer at all holds that wallet's monero-wallet-rpc for each connection attempt (about 20 s on Windows, up to 2 minutes on Linux) before anything else gets an answer, so test a node before applying it. |
+| Stuck on "Reaching the node" | The node is down, still syncing, or on the wrong network. In Manage, Node, press Test, or switch the wallet to another node ([Add, switch and manage wallets](#add-switch-and-manage-wallets)). A node that does not answer at all holds that wallet's monero-wallet-rpc up for minutes. Switching to another node then restarts it, which takes up to half a minute. |
 | "The certificate of this node changed" | The node's certificate is not the one pinned for it, or not the one it showed when the wallet started: renewed, replaced, or someone posing as the node. Nothing syncs from it, and after about a minute the wallet moves to a backup node. Get the new fingerprint from the node's operator, compare it in Manage, Name & node, then press *Trust the new certificate*, or *Remove the pin* (*Use without checking* for a node not pinned yet) ([Pin a node's certificate](#pin-a-nodes-certificate)). |
 | "The certificate of the node could not be read" | The wallet's `https://` node is not pinned yet, so its certificate is read before the wallet connects to it, and that failed: the node is down, out of reach by the wallet's route (Tor or your proxy), or showed no certificate. Nothing connected to it. Check the node and press Retry, or pick another node in Manage, Name & node. A node you pin, or choose to use without checking, is not read at the start ([Pin a node's certificate](#pin-a-nodes-certificate)). |
 | "The vault is full" | One password's profile has to fit in 256 KiB. Hundreds of wallets, contacts and notes fit, but not without limit. Remove some (long notes first) and try again. Nothing was written. |
@@ -974,6 +979,7 @@ the published exe. A release is drafted only after that Windows test passes on t
 | The balance says maturing | Fresh coins and change need 10 confirmations (about 20 minutes) to unlock, and mining rewards need 60 (about 2 hours). |
 | Send fails with "The spendable balance does not cover the amount and the network fee" | The amount plus the exact fee exceeds what is unlocked. Lower the amount or wait for funds to mature. |
 | A broadcast failed or was interrupted | The message shows the transaction id. Check History (or an explorer) before trying again, so you do not pay twice. |
+| History shows a payment as "Not seen" | This wallet sent it and does not see it at its node: the node dropped it, never got it, or hides it. It may still arrive, so look up the transaction id in a block explorer, or switch to another node, before you pay again. |
 | A forgotten vault password | It cannot be recovered by design. Restore from the 25-word seed into a fresh vault. |
 | A forgotten seed offset passphrase | It cannot be recovered, and the 25 words alone open a different wallet. That is Monero's design. |
 | Log files (`.../Xrypt/logs`) | Safe to share in a bug report, since they hold no seeds, passwords, keys, nodes or per-wallet details. Read them through before posting anyway. |

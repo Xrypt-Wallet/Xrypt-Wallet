@@ -119,6 +119,60 @@ public sealed class WaitingPaymentTests(ITestOutputHelper output)
         Assert.NotEmpty((await after.PrepareSendAsync(shop, 5m, 0)).TxMetadata);
     }
 
+    /// <summary>A wallet that resumes from kept files knows its coins when it looks at the waiting transactions, so it finds its
+    /// payment at the first look, whether the files were kept after the payment or, as after a sleep, before it. The wallet
+    /// screen relies on that when it leaves out the second.</summary>
+    [Fact]
+    public async Task ResumedWalletKnowsAPaymentThatWaits()
+    {
+        if (!IntegrationEnv.Configured || !IntegrationEnv.IsRegtest)
+        {
+            output.WriteLine("Needs a private chain. " + IntegrationEnv.SkipReason);
+            return;
+        }
+
+        await using MoneroWalletService gen = IntegrationEnv.NewService();
+        WalletCredentials secrets = MoneroIntegrationTests.Secrets((await gen.GenerateNewSeedAsync(IntegrationEnv.Network, IntegrationEnv.Daemon!)).mnemonic, await TipAsync());
+        string address = await gen.ValidateSeedOpensAsync(secrets);
+        await IntegrationEnv.MineAsync(address, 20);
+        await IntegrationEnv.MineAsync(Miner, 70);
+
+        WalletFiles before, after;
+        string txid;
+        decimal left;
+        await using (MoneroWalletService first = IntegrationEnv.NewService())
+        {
+            await first.OpenAsync(secrets);
+            await SyncAsync(first);
+            before = (await first.TakeFilesAsync())!;
+        }
+
+        await using (MoneroWalletService paying = IntegrationEnv.NewService())
+        {
+            await paying.OpenAsync(secrets, before);
+            await SyncAsync(paying);
+            TransferResult payment = await paying.PrepareSendAsync(Miner, 50m, 0);
+            txid = await paying.RelaySendAsync(payment.TxMetadata);
+            (left, _) = await paying.GetBalanceAsync();
+            after = (await paying.TakeFilesAsync())!;
+        }
+
+        foreach ((string when, WalletFiles files) in new[] { ("after", after), ("before", before) })
+        {
+            await using MoneroWalletService next = IntegrationEnv.NewService();
+            await next.OpenAsync(secrets, files);
+            Assert.True(next.Resumed);
+            await next.RefreshAsync();
+            Assert.True(next.PoolReadDue);
+            _ = await next.GetWholeHistoryAsync(); // lists what it finds in the node from the next call on
+            TransferEntry row = Assert.Single(await next.GetWholeHistoryAsync(), t => t.TxId == txid);
+            output.WriteLine($"files kept {when} the payment: {row.Type} {XmrAmount.Format(row.Amount)}, balance {(await next.GetBalanceAsync()).balance}");
+            Assert.Equal("pending", row.Type);
+            Assert.Equal(left, (await next.GetBalanceAsync()).balance);
+            files.Dispose();
+        }
+    }
+
     /// <summary>A Send max leaves no change, so without the second read nothing at all shows that it was sent.</summary>
     [Fact]
     public async Task WaitingSendMaxEmptiesTheBalanceAfterARestore()

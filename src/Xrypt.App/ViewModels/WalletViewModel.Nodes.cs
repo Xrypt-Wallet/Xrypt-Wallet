@@ -443,6 +443,124 @@ public sealed partial class WalletViewModel
         _nodeFailures = 0;
     }
 
+    // The backend has one thread. While a node that does not answer holds a request of it, for minutes each, it answers
+    // nothing, so the refresh waits as well. The node is therefore watched apart from it.
+
+    /// <summary>When the node was last asked, or looked at and left alone (<see cref="Clock"/>).</summary>
+    private long _nodeTurn = SteadyClock.Now();
+
+    /// <summary>When the refresh under way began (<see cref="Clock"/>), or null while none runs.</summary>
+    private long? _refreshSince;
+
+    /// <summary>The node the backend runs on and how its certificate is checked, or null before the first start.</summary>
+    private (string Address, NodeTrust Trust)? _runsOn;
+
+    /// <summary>How much later than the refresh the watch asks the node.</summary>
+    internal static readonly TimeSpan NodeWatchGrace = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long something waits for a backend that a silent node may hold up, before that is looked into.</summary>
+    internal static readonly TimeSpan BackendWait = TimeSpan.FromSeconds(20);
+
+    private async Task WatchNodeLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await WatchNodeAsync();
+                await Task.Delay(1000, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // expected at lock or dispose
+        }
+        catch (Exception ex)
+        {
+            Log.WarnOnce("node-watch", "The watch of the node stopped: " + ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Asks the node when the refresh should have asked it and did not, because the backend holds it up, and
+    /// switches to a backup when that is due. While refreshes get through this asks nothing. The question takes the route of
+    /// the wallet, like that of the refresh.</summary>
+    internal async Task WatchNodeAsync()
+    {
+        if (!IsReady || _disposed || !_starting.IsCompleted || _nodeGate.CurrentCount == 0
+            || SteadyClock.Elapsed(_nodeTurn, Clock()) < TimeSpan.FromMilliseconds(RefreshEveryMs * 1.25) + NodeWatchGrace)
+        {
+            return;
+        }
+
+        await AskNodeAsync();
+        if (DaemonHeight == 0 && IsReady)
+        {
+            UpdateSyncStatus(); // Synced must not stay over a node that is gone
+        }
+
+        if (FailoverDue)
+        {
+            await FailOverAsync();
+        }
+    }
+
+    /// <summary>Gets whether a refresh waits for a backend that the silent node holds up.</summary>
+    private bool RefreshIsHeldUp => _nodeFailingSince is not null && _refreshSince is { } since && SteadyClock.Elapsed(since, Clock()) >= BackendWait;
+
+    /// <summary>Waits for <paramref name="work"/>, which needs the backend, and returns true once it has ended. Returns false
+    /// when the backend should be ended instead: it took longer than <see cref="BackendWait"/>, and either nothing is lost
+    /// with it (<paramref name="isExpendable"/>, or its scan is done and stored) or its node does not answer the program.
+    /// Otherwise a long step of a scan is under way, and the wait goes on.</summary>
+    private async Task<bool> EndsByItselfAsync(Task work, bool isExpendable = false)
+    {
+        long since = Clock();
+        long? asked = null;
+        while (await Task.WhenAny(work, Task.Delay(500)) != work)
+        {
+            if (SteadyClock.Elapsed(since, Clock()) < BackendWait)
+            {
+                continue;
+            }
+
+            if (isExpendable || (_wallet.HasStoredScan && !_wallet.PoolReadDue))
+            {
+                return false;
+            }
+
+            if (asked is null || SteadyClock.Elapsed(asked.Value, Clock()) >= TipAskInterval)
+            {
+                if (!await BackendNodeAnswersAsync())
+                {
+                    return work.IsCompleted;
+                }
+
+                asked = Clock();
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Returns whether the node the backend runs on answers now, asked by the backend's own route and under the
+    /// certificate it runs under. The wallet may have another node recorded by then.</summary>
+    private async Task<bool> BackendNodeAnswersAsync()
+    {
+        if (RouteDown || _runsOn is not { } node)
+        {
+            return false;
+        }
+
+        try
+        {
+            await (ProbeNodeForCheck?.Invoke(node.Address, _cts.Token) ?? MoneroDiagnostics.ProbeDaemonInfoAsync(node.Address, _route, node.Trust, _cts.Token));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            return ex is NodeCertificateChangedException || MoneroDiagnostics.IsUnverifiedTls(ex); // it answers, and the backend refuses it at once
+        }
+    }
+
     /// <summary>Gets whether a payment is being confirmed, sent or relayed, during which the wallet keeps its node and
     /// its backend.</summary>
     internal bool PaymentInFlight => ShowSendConfirm || Sending || Relaying || OfflineSheet is not null;
@@ -495,6 +613,7 @@ public sealed partial class WalletViewModel
             bool StillWanted() => StillWantedAt(from);
             List<string> backups = [.. _secrets.BackupNodes];
             bool certificate = NodeCertificateChanged; // the reason given when the wallet moves on
+            string? unfit = null; // the first backup that answered and could not take over, and why
             for (int i = 0; i < backups.Count; i++)
             {
                 string candidate = backups[i];
@@ -523,6 +642,7 @@ public sealed partial class WalletViewModel
                     DaemonProbe probe = await (ProbeNodeForCheck?.Invoke(candidate, _cts.Token) ?? ProbeNodeAsync(candidate, asked, _cts.Token, startTor: false));
                     if (OtherChain(probe) is not null || !CanServeNow(probe))
                     {
+                        unfit ??= $"{candidate} answered, but " + (OtherChain(probe) is not null ? "it runs another network." : "it has not caught up with the chain.");
                         continue;
                     }
                 }
@@ -559,6 +679,7 @@ public sealed partial class WalletViewModel
                     uncheckedTarget: trust.Kind == NodeTrustKind.NotChecked);
                 if (result == NodeMoveResult.Refused)
                 {
+                    unfit ??= $"{candidate} answered, but the wallet could not switch to it. {message}";
                     continue; // the backend refused it and nothing changed, so try the next one
                 }
 
@@ -590,7 +711,7 @@ public sealed partial class WalletViewModel
                 ShowNodeSwitchNotice(result == NodeMoveResult.RestartFailed
                     ? $"{why}, so it switched to its next node, {candidate}. That needs a restart, which failed: press Retry."
                     : $"{why}, so it switched to its next node: {candidate}. The node it left is tried again after the others (Manage wallet, Name & node)."
-                      + (readFirst ? " Its certificate is not pinned yet: this session accepts only the one it showed." : string.Empty),
+                      + (readFirst ? " Its certificate is not pinned yet: this session accepts only the one it showed." : string.Empty) + ScanRestartsNote,
                     noneAnswered: false);
                 RaiseCertificateLine();
                 return;
@@ -600,7 +721,9 @@ public sealed partial class WalletViewModel
             {
                 RestFailover();
                 ShowNodeSwitchNotice(
-                    "The node of this wallet has been silent for more than a minute, and no backup node answered either. It keeps trying its node, and tries the backups again in a few minutes.",
+                    "The node of this wallet has been silent for more than a minute, and "
+                    + (unfit is null ? "no backup node answered either." : "no backup node can take over now: " + unfit)
+                    + " It keeps trying its node, and tries the backups again in a few minutes.",
                     noneAnswered: true);
             }
         }

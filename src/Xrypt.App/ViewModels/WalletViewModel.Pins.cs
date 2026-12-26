@@ -355,7 +355,7 @@ public sealed partial class WalletViewModel
 
             Notice(StartupFailed
                 ? "The choice is saved, but the wallet did not restart. Press Retry on the message at the top."
-                : "This wallet uses that node without checking its certificate.");
+                : "This wallet uses that node without checking its certificate." + ScanRestartsNote);
         }
         finally
         {
@@ -455,9 +455,9 @@ public sealed partial class WalletViewModel
             OnPropertyChanged(nameof(CanRescanSpent));
             Notice(StartupFailed
                 ? "The pin is saved, but the wallet did not restart. Press Retry on the message at the top."
-                : pin is null
+                : (pin is null
                     ? "The pin is removed. Until you pin a certificate or choose Use without checking, each start accepts only the certificate the node shows then."
-                    : "Pinned. This wallet accepts only this certificate from that node.");
+                    : "Pinned. This wallet accepts only this certificate from that node.") + ScanRestartsNote);
         }
         finally
         {
@@ -604,6 +604,7 @@ public sealed partial class WalletViewModel
     {
         _sessionCertificate = session is not null && NodePin.IsPin(session.Fingerprint) ? session : null;
         _runningPin = _sessionCertificate?.Fingerprint ?? _secrets.PinFor(_secrets.DaemonAddress);
+        _runsOn = (_secrets.DaemonAddress, CheckTrustFor(_secrets.DaemonAddress));
         if (WalletCredentials.SameNode(FieldAddress, _secrets.DaemonAddress))
         {
             ResetCertificateLine();

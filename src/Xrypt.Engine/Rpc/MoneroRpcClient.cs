@@ -177,18 +177,23 @@ public sealed class MoneroRpcClient : IDisposable
     /// <summary>Gets what is told the name of each method called (<see cref="WalletRpcOptions.CalledForTesting"/>).</summary>
     internal Action<string>? CalledForTesting { get; init; }
 
+    /// <summary>How often a call that was answered 401 is sent again. wallet-rpc keeps the login challenge per connection,
+    /// and with several calls beside each other the client can answer it on another one, so a right login is refused now
+    /// and then. wallet-rpc checks the login before it runs a call, so a refused call did nothing, whatever it asks for.</summary>
+    internal const int MaxResends = 2;
+
     public Task<T> CallAsync<T>(string method, object? @params = null, CancellationToken ct = default) =>
-        CallLimitedAsync<T>(method, @params, MaxResponseBytes, ct);
+        CallLimitedAsync<T>(method, @params, MaxResponseBytes, MaxResends, ct);
 
     /// <summary>Makes the call within the time limit of the client. Running into the limit is a
     /// <see cref="TimeoutException"/>, so a caller does not take it for its own cancellation (a lock) and say nothing.</summary>
-    private async Task<T> CallLimitedAsync<T>(string method, object? @params, int maxResponseBytes, CancellationToken ct)
+    private async Task<T> CallLimitedAsync<T>(string method, object? @params, int maxResponseBytes, int resends, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(_http.Timeout);
         try
         {
-            return await CallOnceAsync<T>(method, @params, maxResponseBytes, deadline.Token).ConfigureAwait(false);
+            return await CallCoreAsync<T>(method, @params, maxResponseBytes, resends, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && (deadline.IsCancellationRequested || ex.InnerException is TimeoutException))
         {
@@ -196,7 +201,7 @@ public sealed class MoneroRpcClient : IDisposable
         }
     }
 
-    private async Task<T> CallOnceAsync<T>(string method, object? @params, int maxResponseBytes, CancellationToken ct)
+    private async Task<T> CallCoreAsync<T>(string method, object? @params, int maxResponseBytes, int resends, CancellationToken ct)
     {
         // The JSON-RPC envelope is written by hand so the bytes on the wire are exactly the ones wallet-rpc accepts.
         // Requests carry seeds, keys and wallet passwords, and responses can carry a seed, so both live in memory
@@ -207,13 +212,24 @@ public sealed class MoneroRpcClient : IDisposable
         using var request = new SensitiveWriter();
         WriteRequest(request, id, method, @params);
 
-        using var content = new ByteArrayContent(request.UnsafeArray, 0, request.WrittenCount);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
-        using var message = new HttpRequestMessage(HttpMethod.Post, "/json_rpc") { Content = content };
+        async Task<HttpResponseMessage> SendAsync()
+        {
+            using var content = new ByteArrayContent(request.UnsafeArray, 0, request.WrittenCount);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+            using var message = new HttpRequestMessage(HttpMethod.Post, "/json_rpc") { Content = content };
+            return await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
 
         // Only the headers are awaited here, and the body is read into this client's own buffer, since a buffered
         // response would sit in a pooled one. The deadline of the caller keeps the client timeout over the whole call.
-        using HttpResponseMessage reply = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        HttpResponseMessage answer = await SendAsync().ConfigureAwait(false);
+        for (int resent = 0; answer.StatusCode == HttpStatusCode.Unauthorized && resent < resends; resent++)
+        {
+            answer.Dispose();
+            answer = await SendAsync().ConfigureAwait(false);
+        }
+
+        using HttpResponseMessage reply = answer;
         using var response = new SensitiveWriter();
         bool isComplete;
         try
@@ -484,7 +500,7 @@ public sealed class MoneroRpcClient : IDisposable
 
     /// <summary>Returns the RPC version. It works with or without an open wallet and serves as the readiness probe.</summary>
     public Task<GetVersionResult> GetVersionAsync(CancellationToken ct = default) =>
-        CallLimitedAsync<GetVersionResult>("get_version", null, MaxVersionResponseBytes, ct);
+        CallLimitedAsync<GetVersionResult>("get_version", null, MaxVersionResponseBytes, resends: 0, ct); // asked before the port owner is known, when a 401 means that another program holds the port
 
     public Task RefreshAsync(CancellationToken ct = default) =>
         CallAsync<JsonElement>("refresh", null, ct);

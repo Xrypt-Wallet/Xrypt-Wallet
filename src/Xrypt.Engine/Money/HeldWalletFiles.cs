@@ -29,6 +29,10 @@ public sealed class HeldWalletFiles
     /// <summary>Gets whether the files reached the folder.</summary>
     public bool IsKept { get; private set; }
 
+    /// <summary>Gets whether a call with a time limit gave up on a write that has not ended. The files are zeroed when it
+    /// does.</summary>
+    public bool IsLate { get; private set; }
+
     /// <summary>Gets whether files are held after a failed write (for the tests).</summary>
     internal bool IsHolding => _held is not null;
 
@@ -41,13 +45,23 @@ public sealed class HeldWalletFiles
     /// <paramref name="take"/> only if none are held yet, and are kept after a failed write; otherwise they are taken on
     /// every call and zeroed after it. The result carries the exception of a failed take or write.
     /// The calls run on the caller's context, so <paramref name="take"/> may touch the screen.
+    /// <para>
+    /// With a <paramref name="limit"/>, for a lock, the call waits no longer than that for an earlier call to end, and no
+    /// longer than that for its own write, because a drive that stops answering never ends one. It then returns
+    /// <see cref="KeepOutcome.WriteFailed"/> with a <see cref="TimeoutException"/>, the write ends by itself if it ever
+    /// does, nothing is written after it, and the files are zeroed then (<see cref="IsLate"/>).
+    /// </para>
     /// </summary>
-    public async Task<(KeepOutcome Outcome, Exception? Failure)> KeepAsync(Func<Task<WalletFiles?>> take, Action<WalletFiles> write, bool isHeld = true)
+    public async Task<(KeepOutcome Outcome, Exception? Failure)> KeepAsync(
+        Func<Task<WalletFiles?>> take, Action<WalletFiles> write, bool isHeld = true, TimeSpan? limit = null)
     {
         ArgumentNullException.ThrowIfNull(take);
         ArgumentNullException.ThrowIfNull(write);
-        return await OneAtATimeAsync<(KeepOutcome, Exception?)>(async () =>
+        var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<(KeepOutcome, Exception?)> keep = OneAtATimeAsync<(KeepOutcome, Exception?)>(async () =>
         {
+            begun.SetResult();
             if (IsKept || _isDropped)
             {
                 return (KeepOutcome.Done, null);
@@ -77,6 +91,7 @@ public sealed class HeldWalletFiles
                 return (KeepOutcome.Done, null);
             }
 
+            taken.SetResult();
             try
             {
                 await Task.Run(() => write(files));
@@ -99,6 +114,26 @@ public sealed class HeldWalletFiles
                 }
             }
         });
+
+        if (limit is { } most)
+        {
+            // The take between the two has a limit of its own.
+            bool isInTime = await Task.WhenAny(begun.Task, keep, Task.Delay(most)) is var first && (first == begun.Task || first == keep);
+            if (isInTime)
+            {
+                await Task.WhenAny(taken.Task, keep);
+                isInTime = await Task.WhenAny(keep, Task.Delay(most)) == keep;
+            }
+
+            if (!isInTime)
+            {
+                IsLate = true;
+                _ = DropAsync(); // waits for the write, then zeroes what is still held
+                return (KeepOutcome.WriteFailed, new TimeoutException("The drive did not answer in time."));
+            }
+        }
+
+        return await keep;
     }
 
     /// <summary>Gives the files up and zeroes those held, after any call in progress has finished.</summary>

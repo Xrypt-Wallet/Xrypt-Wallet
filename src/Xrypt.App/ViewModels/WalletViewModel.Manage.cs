@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Xrypt.App.Controls;
+using Xrypt.Engine.Logging;
 using Xrypt.Engine.Money;
 using Xrypt.Engine.Rpc;
 using Xrypt.Engine.Vault;
@@ -179,7 +180,8 @@ public sealed partial class WalletViewModel
         "A node on a different computer waits until you open Settings, review them and save.";
 
     /// <summary>Switches this wallet to another node: live (no rescan) and saved for next time, or by restarting
-    /// the wallet backend when the new node uses another route (Tor or direct). A backup node picked here trades
+    /// the wallet backend when the new node uses another route (Tor or direct), or when the old node does not answer and
+    /// holds the backend up. A backup node picked here trades
     /// places with the node it replaces (<see cref="WalletCredentials.UseNode"/>).</summary>
     [RelayCommand]
     private async Task ApplyNodeAsync()
@@ -295,7 +297,8 @@ public sealed partial class WalletViewModel
 
     /// <summary>Switches this wallet to <paramref name="address"/>, pinned to <paramref name="pin"/> when it is not null:
     /// live (no rescan) when the backend reaches it by its current route and neither node is pinned, otherwise by
-    /// restarting the backend, and saved for next time. <paramref name="commit"/> applies
+    /// restarting the backend, which also happens when the old node holds the backend up, and saved for next time. <paramref
+    /// name="commit"/> applies
     /// the change to the vault copy, and <paramref name="undo"/> reverts it when the vault cannot save. Switch to this
     /// node and the switch to a backup share this method, so both follow the same route and Tor rules.</summary> <param
     /// name="progress">Notified when a restart begins, since it takes a while.</param> <param name="stillWanted">Asked
@@ -384,28 +387,11 @@ public sealed partial class WalletViewModel
                     return (NodeMoveResult.Failed, saveError);
                 }
 
-                // The save took time; a payment opened for review in the meantime, or a switch no longer wanted,
-                // must not lose its backend, so the change is reverted.
-                bool paying = ShowSendConfirm || Sending;
-                if (paying || (stillWanted is not null && !stillWanted()))
-                {
-                    undo();
-                    await SaveProfileAsync(); // if this fails too, the saved node is still one the user approved
-                    return paying
-                        ? (NodeMoveResult.HeldBack, "A payment is being confirmed or sent. Let it finish, then pick the node again: the wallet must restart to use it.")
-                        : (NodeMoveResult.Canceled, string.Empty);
-                }
-
-                progress?.Invoke(routeRestart
+                return await RestartOnNodeAsync(routeRestart
                     ? "Restarting this wallet to reach that node by the route your network settings set…"
                     : pinRestart
                         ? "Restarting this wallet to use that node…"
-                        : "Restarting this wallet for the chain of that node…");
-                await (RestartForCheck?.Invoke() ?? RestartBackendAsync());
-                OnPropertyChanged(nameof(CanRescanSpent));
-                return StartupFailed
-                    ? (NodeMoveResult.RestartFailed, "The node is saved, but the wallet did not restart. Press Retry on the message at the top.")
-                    : (NodeMoveResult.Restarted, "This wallet uses that node from now on.");
+                        : "Restarting this wallet for the chain of that node…", heldUp: false);
             }
 
             // Saved first, so the backend is never touched when the vault cannot accept the change (switching there
@@ -429,8 +415,10 @@ public sealed partial class WalletViewModel
                     : (NodeMoveResult.Canceled, string.Empty);
             }
 
-            if (IsReady)
+            bool heldUp = IsReady && RefreshIsHeldUp;
+            if (IsReady && !heldUp)
             {
+                using var call = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
                 try
                 {
                     bool withoutCheck = uncheckedTarget && pin is null;
@@ -439,9 +427,24 @@ public sealed partial class WalletViewModel
                         MoneroWalletService.RequireCertificateOptOut(_secrets, address); // the service's rule, also under a check
                     }
 
-                    await (SetDaemonForCheck?.Invoke(address, withoutCheck) ?? (withoutCheck
-                        ? _wallet.SetDaemonWithoutCertificateCheckAsync(_secrets, address, _cts.Token)
-                        : _wallet.SetDaemonAsync(address, _cts.Token)));
+                    Task switched = SetDaemonForCheck?.Invoke(address, withoutCheck) ?? (withoutCheck
+                        ? _wallet.SetDaemonWithoutCertificateCheckAsync(_secrets, address, call.Token)
+                        : _wallet.SetDaemonAsync(address, call.Token));
+                    heldUp = !await EndsByItselfAsync(switched);
+                    if (heldUp)
+                    {
+                        _ = switched.ContinueWith(t => t.Exception, TaskScheduler.Default); // how it ends does not matter any more
+                        await call.CancelAsync();
+                    }
+                    else
+                    {
+                        await switched;
+                        _runsOn = (address, CheckTrustFor(address));
+                    }
+                }
+                catch (TimeoutException)
+                {
+                    heldUp = true; // the backend never came to it
                 }
                 catch (Exception ex)
                 {
@@ -452,9 +455,38 @@ public sealed partial class WalletViewModel
                 }
             }
 
+            if (heldUp)
+            {
+                // The backend waits for the node it is to leave and hears nothing else, so it is ended and started again on the
+                // new one.
+                return await RestartOnNodeAsync("Restarting this wallet, because its backend still waits for the old node…", heldUp: true);
+            }
+
             OnPropertyChanged(nameof(CanRescanSpent));
             RequestRefreshSoon();
             return (NodeMoveResult.Moved, "This wallet uses that node from now on.");
+
+            // Restarts the backend on the node just saved. Time has passed since the first questions, so a payment opened for
+            // review in the meantime, or a switch no longer wanted, keeps its backend, and the change is reverted.
+            async Task<(NodeMoveResult, string)> RestartOnNodeAsync(string doing, bool heldUp)
+            {
+                bool paying = PaymentInFlight;
+                if (paying || (stillWanted is not null && !stillWanted()))
+                {
+                    undo();
+                    await SaveProfileAsync(); // if this fails too, the saved node is still one the user approved
+                    return paying
+                        ? (NodeMoveResult.HeldBack, "A payment is being confirmed or sent. Let it finish, then pick the node again: the wallet must restart to use it.")
+                        : (NodeMoveResult.Canceled, string.Empty);
+                }
+
+                progress?.Invoke(doing);
+                await (RestartForCheck?.Invoke() ?? RestartBackendAsync(heldUp: heldUp));
+                OnPropertyChanged(nameof(CanRescanSpent));
+                return StartupFailed
+                    ? (NodeMoveResult.RestartFailed, "The node is saved, but the wallet did not restart. Press Retry on the message at the top.")
+                    : (NodeMoveResult.Restarted, "This wallet uses that node from now on." + ScanRestartsNote);
+            }
         }
         catch (Exception ex)
         {
@@ -479,28 +511,83 @@ public sealed partial class WalletViewModel
     /// direct) is decided anew. A refresh in progress finishes first and later ones wait for the new backend. The new
     /// backend resumes from the files of the old one (held in memory meanwhile) rather than from the restore height,
     /// unless <paramref name="goOn"/> is false, in which case it is restored and scans from the newly set restore
-    /// height.</summary>
-    private Task RestartBackendAsync(bool goOn = true) => _starting = StopAndStartAsync(goOn); // a start from the stop on, so no node switch comes in between
+    /// height. A backend that a node which does not answer holds up (<paramref name="heldUp"/> when that is known already) is
+    /// ended without waiting for it, and the new one resumes from what it stored last.</summary>
+    private Task RestartBackendAsync(bool goOn = true, bool heldUp = false) => _starting = StopAndStartAsync(goOn, heldUp); // a start from the stop on, so no node switch comes in between
 
     /// <summary>Runs the restart a change of route or certificate runs (for the checks).</summary>
     internal Task RestartBackendForCheck() => RestartBackendAsync();
 
-    private async Task StopAndStartAsync(bool goOn)
+    /// <summary>Set while a restart ends the backend under a refresh that waits for it, which then says nothing about a
+    /// backend that stopped.</summary>
+    private bool _endsBackend;
+
+    /// <summary>Whether the last restart was to go on with the scan and had nothing to go on from.</summary>
+    private bool _scanRestarts;
+
+    /// <summary>Gets what a notice about a restart adds when the scan was lost with the old backend; empty otherwise.</summary>
+    private string ScanRestartsNote => _scanRestarts ? " The wallet scans again from its restore height." : string.Empty;
+
+    private async Task StopAndStartAsync(bool goOn, bool heldUp)
     {
-        await _refreshGate.WaitAsync(_cts.Token);
+        _scanRestarts = false;
+        Task gate = _refreshGate.WaitAsync(_cts.Token);
+        if (!gate.IsCompleted && (heldUp || RefreshIsHeldUp || !await EndsByItselfAsync(gate, isExpendable: !goOn)))
+        {
+            // With the process gone, every call that waits for it ends, and the refresh gives the gate back.
+            heldUp = _endsBackend = true;
+            IsReady = false;
+            _wallet.KillBackendNow();
+        }
+
+        try
+        {
+            await gate;
+        }
+        catch
+        {
+            // Locked in the meantime. What the ended backend stored goes to the lock, which keeps it like the files of one
+            // that runs.
+            _resume = heldUp && goOn ? await StoredFilesAsync() : _resume;
+            _endsBackend = false;
+            throw;
+        }
+
         try
         {
             IsReady = false;
             _resume?.Dispose();
-            _resume = goOn ? await TakeFilesAsync() : null;
+            _resume = null;
+            if (goOn)
+            {
+                bool hadScan = _wallet.IsOpen;
+                _resume = (heldUp ? null : await TakeFilesAsync()) ?? await StoredFilesAsync();
+                _scanRestarts = hadScan && _resume is null;
+            }
+
             try { await _wallet.DisposeAsync(); } catch { /* best effort */ }
         }
         finally
         {
+            _endsBackend = false;
             try { _refreshGate.Release(); } catch (ObjectDisposedException) { }
         }
 
         await InitializeAsync();
+    }
+
+    /// <summary>Ends the backend and returns the files it stored last, or null when they hold no scan.</summary>
+    private async Task<WalletFiles?> StoredFilesAsync()
+    {
+        try
+        {
+            return await _wallet.EndAndTakeStoredAsync(PrimaryAddress);
+        }
+        catch (Exception ex)
+        {
+            Log.InfoOnce("sync-take", "Sync progress of a wallet could not be taken: " + ex.GetType().Name);
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ backup: seed, keys and wallet info
@@ -770,12 +857,15 @@ public sealed partial class WalletViewModel
         }
     }
 
+    private const string HeightWaitsForPayment =
+        "A payment is being confirmed or sent. Let it finish first: a new restore height restarts the wallet.";
+
     /// <summary>Refuses a new restore height, and says so, while a payment is under way or waits to be checked.</summary>
     private bool RefusedForPayment()
     {
-        if (ShowSendConfirm || Sending || Relaying || ReviewHeld)
+        if (PaymentInFlight || ReviewHeld)
         {
-            RestoreHeightSays("A payment is being confirmed or sent. Let it finish first: a new restore height restarts the wallet.", warning: true);
+            RestoreHeightSays(HeightWaitsForPayment, warning: true);
             return true;
         }
 
@@ -921,6 +1011,18 @@ public sealed partial class WalletViewModel
                 _secrets.FirstRestoreHeight = firstBefore;
                 _secrets.EphemeralWalletPassword = passwordBefore;
                 RestoreHeightSays(error, warning: true);
+                return;
+            }
+
+            // The save took time, and a payment opened for review meanwhile must not lose its backend: it names its coins by
+            // their place in this scan.
+            if (PaymentInFlight)
+            {
+                _secrets.RestoreHeight = current;
+                _secrets.FirstRestoreHeight = firstBefore;
+                _secrets.EphemeralWalletPassword = passwordBefore;
+                await SaveProfileAsync(); // if this fails too, the next unlock scans from the height the user set
+                RestoreHeightSays(HeightWaitsForPayment, warning: true);
                 return;
             }
 

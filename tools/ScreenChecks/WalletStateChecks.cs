@@ -288,7 +288,9 @@ internal static partial class Program
         next.IsSynced = true;
         next.WholeHistoryForCheck = _ => Task.FromResult<IReadOnlyList<TransferEntry>>([new TransferEntry { TxId = txid, Type = "pending" }]); // History lists it, so one press records the check
         Run(next.DismissSendResultCommand.ExecuteAsync(null));
-        bool cleared = next.SendResult.Length == 0 && !next.SendNeedsCheck && !secrets.Payments[txid].NeedsCheck;
+        bool cleared = next.SendSucceeded && next.SendResult.Contains("lists this payment as sent", StringComparison.Ordinal) && !secrets.Payments[txid].NeedsCheck;
+        next.CloseSendResultCommand.Execute(null);
+        cleared &= next.SendResult.Length == 0;
         bool goneForGood = !WalletViewModel.ForPreview(secrets).SendNeedsCheck;
 
         Expect(screenWent && waited && stopped && marked && shownAgain && cleared && goneForGood,

@@ -21,6 +21,15 @@ public sealed partial class HistoryRow : ObservableObject
     public static ulong ConfirmationsToUnlock(TransferEntry entry) =>
         entry.Type == "block" ? MinedUnlockConfirmations : UnlockConfirmations;
 
+    /// <summary>The type of a row for a payment the vault recorded and the node does not list. wallet-rpc has none like
+    /// it.</summary>
+    internal const string Unseen = "unseen";
+
+    /// <summary>Returns whether <paramref name="amount"/> can be one. wallet-rpc works out what a payment sent by subtracting,
+    /// and when it did not know every coin of it the result can fall below zero, which reads as a number just short of 2^64.
+    /// Half of that, more than nine million XMR, is far above any payment.</summary>
+    internal static bool IsKnown(ulong amount) => amount <= long.MaxValue;
+
     private const string Masked = "●●●●●";
 
     /// <summary>The last Unix time with a date (9999-12-31 23:59:59 UTC).</summary>
@@ -47,6 +56,7 @@ public sealed partial class HistoryRow : ObservableObject
         IsIncoming = entry.Type is "in" or "pool" or "block";
         IsPending = entry.Type is "pool" or "pending";
         IsFailed = entry.Type == "failed";
+        IsUnseen = entry.Type == Unseen;
         Title = entry.Type switch
         {
             "in" => "Received",
@@ -55,12 +65,14 @@ public sealed partial class HistoryRow : ObservableObject
             "pending" => "Sending",
             "failed" => "Failed",
             "block" => "Mining payout",
+            Unseen => "Not seen",
             _ => entry.Type,
         };
 
         string sign = IsIncoming ? "+" : "−";
-        AmountText = hideAmounts ? Masked : $"{sign}{XmrAmount.Format(entry.Amount)} XMR";
-        LedgerAmountText = hideAmounts ? Masked : $"{sign}{XmrAmount.Format(entry.Amount)}";
+        bool known = IsKnown(entry.Amount);
+        AmountText = hideAmounts ? Masked : known ? $"{sign}{XmrAmount.Format(entry.Amount)} XMR" : "amount unknown";
+        LedgerAmountText = hideAmounts ? Masked : known ? $"{sign}{XmrAmount.Format(entry.Amount)}" : "unknown";
         FeeText = !IsIncoming && entry.Fee > 0 && !hideAmounts ? $"fee {XmrAmount.Format(entry.Fee)}" : string.Empty;
 
         // The time comes from the node, and one past the year 9999 has no date, so it is shown as unknown instead of
@@ -80,9 +92,10 @@ public sealed partial class HistoryRow : ObservableObject
         // reports it as locked), so it gets no check mark. A mining payout's unlock time is its usual window, counted
         // above. A payment in the mempool that the node saw spent twice may never be mined, and says so.
         bool timeLocked = entry.Type == "in" && !unconfirmed && entry.Locked && entry.UnlockTime != 0 && Confirmations >= toUnlock;
-        string waiting = entry.DoubleSpendSeen ? "waiting to be mined, double spend seen" : "waiting to be mined";
+        string waiting = IsUnseen ? "not seen at this node" : entry.DoubleSpendSeen ? "waiting to be mined, double spend seen" : "waiting to be mined";
         IsUnlocked = !unconfirmed && !IsPending && !IsFailed && Confirmations >= toUnlock && !timeLocked;
         StatusTip = IsFailed ? "Failed: it never made it into the chain"
+            : IsUnseen ? "The wallet does not see this payment at its node. It may still arrive."
             : unconfirmed ? (entry.DoubleSpendSeen ? "Waiting to be mined. The node saw another transaction spend the same coins, so this one may never be mined." : "Waiting to be mined")
             : timeLocked ? "Mined, but locked by its sender: it cannot be spent yet"
             : IsUnlocked ? "Confirmed"
@@ -111,6 +124,8 @@ public sealed partial class HistoryRow : ObservableObject
         ShortTxId = entry.TxId.Length > 20 ? $"{entry.TxId[..8]}…{entry.TxId[^8..]}" : entry.TxId;
         ConfirmationsText = IsFailed
             ? "Not in a block: it never made it into the chain"
+            : IsUnseen
+            ? "Not seen at this node. It may still arrive, so look up the transaction ID in a block explorer before you pay again."
             : unconfirmed
             ? (entry.DoubleSpendSeen ? "Not mined yet (in the mempool). The node saw a double spend of it." : "Not mined yet (in the mempool)")
             : $"{Confirmations.ToString("N0", CultureInfo.InvariantCulture)} confirmation{(Confirmations == 1 ? "" : "s")} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}"
@@ -149,6 +164,9 @@ public sealed partial class HistoryRow : ObservableObject
     public bool IsPending { get; }
 
     public bool IsFailed { get; }
+
+    /// <summary>Gets whether the vault recorded this payment and the node does not list it.</summary>
+    public bool IsUnseen { get; }
 
     public bool IsSettled => !IsPending && !IsFailed;
 

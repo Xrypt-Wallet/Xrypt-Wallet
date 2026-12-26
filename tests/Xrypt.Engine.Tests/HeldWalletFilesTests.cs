@@ -141,6 +141,72 @@ public class HeldWalletFilesTests
         Assert.True(IsZero(files));
     }
 
+    /// <summary>A drive can stop answering without failing. A lock must go on then, so that the vault key is zeroed, while the
+    /// files stay whole for the write that still reads them and are zeroed once it ends, however it ends.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task LockDoesNotWaitForADriveThatStoppedAnswering(bool duringAClose, bool writeFails)
+    {
+        var held = new HeldWalletFiles();
+        WalletFiles files = NewFiles();
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var answers = new ManualResetEventSlim();
+        int writes = 0;
+        void Write(WalletFiles f)
+        {
+            Interlocked.Increment(ref writes);
+            writing.TrySetResult();
+            answers.Wait(TimeSpan.FromMinutes(1));
+            if (writeFails)
+            {
+                throw new IOException("gone");
+            }
+        }
+
+        Task<WalletFiles?> Take() => Task.FromResult<WalletFiles?>(files);
+        Task close = Task.CompletedTask;
+        if (duringAClose)
+        {
+            close = held.KeepAsync(Take, Write);
+            await writing.Task;
+        }
+
+        (KeepOutcome outcome, Exception? failure) = await held.KeepAsync(Take, Write, limit: TimeSpan.FromMilliseconds(100)).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(KeepOutcome.WriteFailed, outcome);
+        Assert.Equal("its drive did not answer in time", KeptWalletFiles.WriteFailureText(Assert.IsType<TimeoutException>(failure)));
+        Assert.True(held.IsLate);
+        await writing.Task;
+        Assert.False(IsZero(files)); // the write still reads them
+
+        answers.Set();
+        await close;
+        for (int i = 0; i < 6_000 && !IsZero(files); i++)
+        {
+            await Task.Delay(5); // nobody waits for it at a lock, so neither does this
+        }
+
+        Assert.True(IsZero(files));
+        Assert.False(held.IsHolding);
+        Assert.Equal(1, writes);
+    }
+
+    [Fact]
+    public async Task WriteWithinTheLimitIsKept()
+    {
+        var held = new HeldWalletFiles();
+        WalletFiles files = NewFiles();
+
+        (KeepOutcome outcome, _) = await held.KeepAsync(() => Task.FromResult<WalletFiles?>(files), _ => { }, limit: TimeSpan.FromMinutes(1));
+
+        Assert.Equal(KeepOutcome.Done, outcome);
+        Assert.True(held.IsKept);
+        Assert.False(held.IsLate);
+        Assert.True(IsZero(files));
+    }
+
     [Fact]
     public async Task CheckFilesAreTakenEveryTimeAndZeroedEachTime()
     {

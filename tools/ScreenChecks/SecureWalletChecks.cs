@@ -94,6 +94,8 @@ internal static partial class Program
                 failed.Add("Close without keeping its files did not close it, or wrote something");
             }
 
+            CheckLockLeavesAStalledDrive(root, failed);
+
             // At a lock, the failure is reported to this profile at its next unlock, and not to another profile first.
             var shell = new MainWindowViewModel(new UnlockViewModel());
             WalletProfile mine = new() { Wallets = { new WalletCredentials { Name = "Main Purse", Network = MoneroNetwork.Mainnet, Mnemonic = SecureSeed } } };
@@ -124,6 +126,63 @@ internal static partial class Program
         Expect(failed.Count == 0,
             "Secure wallet close ok: no close while sending, a payment to check is reported first, files are written once, a failed write keeps it open with Close without keeping, and a failure at a lock goes to its own profile alone.",
             "Secure wallet close: " + string.Join("; ", failed));
+    }
+
+    /// <summary>A drive that stops answering never ends the write of a secure wallet's files. The lock goes on after its limit all
+    /// the same: the vault key is zeroed, the next unlock of this profile is told, and the files are zeroed when the drive
+    /// answers after all.</summary>
+    private static void CheckLockLeavesAStalledDrive(string root, List<string> failed)
+    {
+        string path = Path.Combine(root, "stalled.dat");
+        const string Password = "granite-otter-lantern-41";
+        using (PinnedSecret main = PinnedSecret.FromPassword(Password.ToCharArray()))
+        {
+            VaultStore.Create(path, main, new WalletCredentials
+            {
+                Name = "Main Purse", Network = MoneroNetwork.Mainnet, Mnemonic = SecureSeed, Address = SampleAddress('4', 31), DaemonAddress = "http://127.0.0.1:18081",
+            }, argon: new VaultCipher.Argon2Parameters(19_456, 2, 1));
+        }
+
+        using PinnedSecret open = PinnedSecret.FromPassword(Password.ToCharArray());
+        OpenVault session = VaultStore.Load(path).OpenSession(open)!;
+        var profile = new ProfileViewModel(session);
+        profile.OpenForPreview(WalletViewModel.ForPreview(profile, profile.Profile.ActiveWallet!));
+        profile.Switch(profile.Profile.ActiveWallet!.Id);
+        WalletViewModel secure = OpenSecureForPreview(profile, Path.Combine(root, "usb"));
+        WalletFiles files = SampleFiles();
+        using var answers = new ManualResetEventSlim();
+        secure.TakeFilesForCheck = () => Task.FromResult<WalletFiles?>(files);
+        secure.WriteFilesForCheck = (_, _, _) => answers.Wait(TimeSpan.FromMinutes(2));
+        secure.WriteLimitForCheck = TimeSpan.FromMilliseconds(200);
+        bool locked = Finished(profile.LockAsync(), 60);
+        bool isZeroed = Throws<ObjectDisposedException>(session.Save);
+        bool wholeMeanwhile = files.Keys.Any(b => b != 0);
+        answers.Set();
+        Run(Task.Run(async () =>
+        {
+            for (int i = 0; i < 2000 && files.Keys.Any(b => b != 0); i++)
+            {
+                await Task.Delay(5);
+            }
+        }));
+        string told = string.Join(" | ", profile.LockProblems);
+        if (!locked || !isZeroed || !wholeMeanwhile || files.Keys.Any(b => b != 0) || !told.Contains("its drive did not answer in time", StringComparison.Ordinal))
+        {
+            failed.Add($"a drive that stalls: locked={locked}, key zeroed={isZeroed}, files whole while written={wholeMeanwhile}, zeroed after={files.Keys.All(b => b == 0)}, told '{told}'");
+        }
+    }
+
+    private static bool Throws<T>(Action action) where T : Exception
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (T)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -509,6 +568,31 @@ internal static partial class Program
             if (!Try(KeepIn(kept)).Contains("already contains", StringComparison.Ordinal))
             {
                 failed.Add("a first time would write over a wallet kept under the same name");
+            }
+
+            // Two open secure wallets with one place would write over each other's files at their close, and nothing is in the
+            // folder yet to say so. Another profile is told nothing.
+            string empty = Path.Combine(kept, "empty");
+            Directory.CreateDirectory(empty);
+            ProfileViewModel busy = SecureDemoProfile();
+            busy.Start();
+            WalletViewModel openThere = OpenSecureForPreview(busy, empty); // named Spare jar
+            bool Refused(ProfileViewModel profile, string name, string folder, bool firstTime = true) =>
+                Try(vm =>
+                {
+                    KeepIn(folder)(vm);
+                    (vm.Name, vm.IsFirstTime) = (name, firstTime);
+                    vm.ValidateForCheck = (_, _, _) => Task.FromResult(SampleAddress('4', 79));
+                }, profile).Contains("already saves its files there", StringComparison.Ordinal);
+            bool same = Refused(busy, "Spare jar", empty), again = Refused(busy, "spare JAR", empty + "/", firstTime: false);
+            bool otherName = Refused(busy, "Rainy days", empty), otherFolder = Refused(busy, "Spare jar", Directory.CreateDirectory(Path.Combine(kept, "second")).FullName);
+            bool otherProfile = Refused(SecureDemoProfile(), "Spare jar", empty);
+            openThere.TakeFilesForCheck = () => Task.FromResult<WalletFiles?>(null);
+            Run(openThere.CloseSecureWalletCommand.ExecuteAsync(null));
+            bool afterClose = Refused(busy, "Spare jar", empty);
+            if (!same || !again || otherName || otherFolder || otherProfile || afterClose)
+            {
+                failed.Add($"the place of an open secure wallet: refused={same}, in other words={again}, another name={otherName}, another folder={otherFolder}, another profile={otherProfile}, once it is closed={afterClose}");
             }
 
             // Kept files that do not open with this passphrase are reported (with the other form the seed may have), and nothing opens.
