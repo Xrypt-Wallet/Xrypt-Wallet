@@ -113,8 +113,8 @@ internal static partial class Program
         }
     }
 
-    /// <summary>One turn of the idle watch off the create screen stops its timer, which would go on clearing secret fields in
-    /// the checks that run after this one.</summary>
+    /// <summary>One turn of the idle watch off the create screen, and off Settings opened from the lock screen, stops its timer,
+    /// which would otherwise clear every secret field of the process ten minutes later, in whichever check runs then.</summary>
     private static void EndIdleWatch(MainWindowViewModel shell)
     {
         shell.Current = new NothingShown();

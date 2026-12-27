@@ -208,6 +208,7 @@ internal static partial class Program
         gate.BackCommand.Execute(null);
         bool gateDropped = gate.Password.IsEmpty;
 
+        EndIdleWatch(shell);
         var add = new AddWalletViewModel(ProfileViewModel.ForPreview(SampleProfile()))
         {
             ImportMnemonic = "typed seed words", ImportSeedOffset = "offset", ImportViewKey = new string('a', 64), ImportSpendKey = new string('b', 64),

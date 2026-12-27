@@ -374,6 +374,7 @@ internal static partial class Program
         bool saysItIsLeft = warned.Notice.Contains("could not clear it", StringComparison.Ordinal);
         warned.ClipboardSwapped(cleared: true);
         clearedAgain &= saysItIsLeft && warned.Notice == MainWindowViewModel.ClipboardSwapNotice && warned.NoticesWaitingText.Length == 0;
+        EndIdleWatch(warned); // its start screen would go on to a Create screen in a later check
 
         Task<bool> quiet = AddressClipboard.WatchForSwapAsync(Script(mine, "throw", "", "lunch at noon"), clear, mine, () => true, TimeSpan.FromMilliseconds(300), tick);
         Run(quiet);
@@ -828,6 +829,7 @@ internal static partial class Program
         Expect(allFree && heldAgain && typedFree && askedFree && askedHeld,
             "Activation ok: bringing the window forward restarts the holds on Send now, Review (with an outside request), Open it and Allow.",
             $"Activation: free before={allFree}, held again={heldAgain}, typed form free={typedFree}, asked form free={askedFree}, asked form held={askedHeld}");
+        EndIdleWatch(shell);
     }
 
     /// <summary>Checks that with Enhanced Security on, pen hover (pointer updates with no contact) is judged for activity like a

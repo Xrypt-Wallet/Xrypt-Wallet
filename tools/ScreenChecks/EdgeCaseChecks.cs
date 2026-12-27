@@ -220,6 +220,8 @@ internal static partial class Program
             failed.Add("LockForSleep left locked-mode Settings open");
         }
 
+        EndIdleWatch(lockedSettingsShell);
+
         // CreateWalletViewModel.CreateAsync copies the inputs and passwords before its first await.
         string vaultPath = AppServices.Instance.VaultPath;
         string aside = vaultPath + ".before-snapshot-check";

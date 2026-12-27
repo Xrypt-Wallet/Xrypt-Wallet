@@ -340,6 +340,7 @@ internal static partial class Program
                 Expect(sessionSlows && appUntouched,
                     "Re-asks in an open profile ok: wrong ones wait as on the lock screen, never count toward a destroy, and leave the count of the lock screen alone.",
                     $"Re-asks in an open profile: slows={sessionSlows} ('{third}', '{waiting}'), app count not raised={appUntouched} ({appBefore} -> {appAfter})");
+                Run(profile.LockAsync()); // left open, its idle lock would clear the fields of a later check
             }
 
             // The choices on the card wait for Save and go to attempts.json instead of settings.json.

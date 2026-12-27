@@ -74,6 +74,8 @@ internal static partial class Program
                 failed.Add($"back on={backBefore}, off while checking={offWhileChecking}, stayed={stayedOnGate}, destroy ran={destroyStarted} ({during}), " +
                            $"held after={heldAfter}, gear refused={noGate}, Create={created} ({shell.Current.GetType().Name}), gone and reset={gone} ({app.Failures})");
             }
+
+            EndIdleWatch(shell);
         }
         finally
         {
@@ -164,6 +166,8 @@ internal static partial class Program
             {
                 failed.Add($"shell: Settings={settings is not null}, Create={created} ({shell.Current.GetType().Name}), during the destroy {during}, vault there={File.Exists(vaultPath)}");
             }
+
+            EndIdleWatch(shell);
         }
         finally
         {

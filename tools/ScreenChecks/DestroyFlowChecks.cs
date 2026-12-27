@@ -203,6 +203,7 @@ internal static partial class Program
             CheckAccessibleNames("destroyed-after-unlock", window);
             window.Close();
             window = null;
+            EndIdleWatch(shell);
 
             // The Settings gate, another way to guess, counting with the guard of the app.
             CreateCheckVault(vaultPath);
@@ -228,6 +229,8 @@ internal static partial class Program
             {
                 failed.Add($"gate: Create={gateCreate} ({shell2.Current.GetType().Name}), during the destroy {gateDuring}, Settings open={shell2.SettingsOpen}, vault there={File.Exists(vaultPath)}, setting={app.DestroyAfter}");
             }
+
+            EndIdleWatch(shell2);
         }
         finally
         {
@@ -334,6 +337,7 @@ internal static partial class Program
                 finally
                 {
                     window.Close();
+                    EndIdleWatch(shell);
                 }
             }
         }

@@ -296,6 +296,8 @@ internal static partial class Program
                     {
                         seedWindow.Close();
                     }
+
+                    Run(profile.LockAsync()); // left open, its idle lock would clear the fields of a later check
                 }
 
                 // The duress password opens the decoy, and its info has the shape of the real wallet.
@@ -334,6 +336,8 @@ internal static partial class Program
                     {
                         seedWindow.Close();
                     }
+
+                    Run(profile.LockAsync());
                 }
 
                 if (realKeysShape.Length == 0 || realKeysShape == "(not shown)" || realKeysShape != decoyKeysShape || realSeedShape == "(not shown)" || realSeedShape != decoySeedShape || realNotice != decoyNotice)

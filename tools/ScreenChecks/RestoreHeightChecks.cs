@@ -175,6 +175,8 @@ internal static partial class Program
                 {
                     window.Close();
                 }
+
+                Run(profile.LockAsync()); // left open, its idle lock would clear the fields of a later check
             }
 
             if (!said["real"].SequenceEqual(said["decoy"]))
@@ -462,6 +464,8 @@ internal static partial class Program
                 {
                     window.Close();
                 }
+
+                Run(profile.LockAsync()); // left open, its idle lock would clear the fields of a later check
             }
 
             if (!said["real"].SequenceEqual(said["decoy"]))

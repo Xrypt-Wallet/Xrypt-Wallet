@@ -211,10 +211,13 @@ internal static partial class Program
                 session.Profile.Wallets[0].Name = "before sleep";
                 shell.LockForSleep();
                 bool first = slow.Begins() && slow.StillRuns;
+                shell.LockForSleep(); // told twice, by the window message and the registration
+
+                // Six more, without the collection of memory that follows in the shell, show whether each waits a second of its own.
                 var repeats = System.Diagnostics.Stopwatch.StartNew();
                 for (int i = 0; i < 6; i++)
                 {
-                    shell.LockForSleep(); // told twice, by the window message and the registration; six show whether each waits a second
+                    profile.StopForSleep();
                 }
 
                 bool second = slow.StillRuns && repeats.Elapsed < TimeSpan.FromSeconds(4);
@@ -276,10 +279,10 @@ internal static partial class Program
                 switch (how)
                 {
                     case "sleep, the write fails":
-                        AtomicReplace.FaultAfterBackupForTesting.Value = (_, _, _) => throw new IOException("the disk is full");
+                        Directory.CreateDirectory(path + ".tmp"); // blocks every write
                         shell.LockForSleep();
                         shell.LockForSleep();
-                        AtomicReplace.FaultAfterBackupForTesting.Value = null;
+                        Directory.Delete(path + ".tmp");
                         break;
                     case "sleep, the write is slow":
                         using (var slow = new SlowVaultWrites())

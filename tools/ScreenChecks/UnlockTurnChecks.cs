@@ -68,6 +68,8 @@ internal static partial class Program
                 failed.Add($"{(goesBack ? "back to the lock screen, duress password" : "password for Settings")}: begun={begun}, waited={waited}, " +
                     $"now on {shell.Current.GetType().Name}, the first profile opens afterwards={mainOpens}");
             }
+
+            EndIdleWatch(shell);
         }
 
         Expect(failed.Count == 0, "Unlock left for Settings ok: the next password waits for it, and what a duress unlock wiped stays wiped.",
