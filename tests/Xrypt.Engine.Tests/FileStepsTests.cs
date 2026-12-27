@@ -60,11 +60,11 @@ public sealed partial class FileStepsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
     [InlineData(true, true, true)]
-    public void AWipingPasswordChangeTakesTheStepsOfANormalOne(bool hasCopy, bool canWrite, bool isCopyHeld = false)
+    public void AWipingPasswordChangeTakesTheStepsOfANormalOne(bool hasCopy, bool canWrite, bool isCopyHeld)
     {
         Compare(
             vault =>
