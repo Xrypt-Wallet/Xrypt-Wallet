@@ -3,6 +3,111 @@
 Each release has a section headed by its version. The release workflow copies that section into the
 release notes.
 
+## 1.1.2
+
+Still a beta and unaudited. This release fixes what a second review of the whole program found, most of it in Enhanced
+Security, the duress password, payments during a scan, and what stays in memory.
+
+The vault file format is unchanged, and 1.1.1 and 1.1.0 open the vaults this release saves. After the update, open the vault
+once with each of its passwords, but not with a duress password that erases the real wallet (see README, *Upgrading an
+existing vault*).
+
+### Added
+- A payment you sent that your node does not list is shown in History as "Not seen", with its transaction ID, and named on the
+  Send tab.
+- On a first run, bridges can be chosen before Tor is installed.
+
+### Changed
+- Review, Send max and Send now wait until the wallet has finished its scan, and the message says how far it is.
+- Automatic destroy counts wrong passwords from the moment you turn it on. Earlier ones no longer count toward it.
+- On Linux with Enhanced Security, no wallet opens when Xrypt cannot keep other programs out of its memory, or when it can tell
+  that it runs in a container of your own account. A notice says why and how to go on. SECURITY.md names the kind of
+  container it cannot tell.
+- Ctrl+L (Cmd+L on macOS) locks from every screen, Settings, Add wallet and open sheets included.
+- A `wallets.dat` that is a link is refused with an explanation. Link the data folder instead.
+
+### Fixed: money
+- While a wallet scanned what it had missed, the balance could count coins that were already spent, and the same payment could
+  go out twice.
+- History no longer calls a payment *Failed* when the node has dropped it. It reads "Not seen", because it may still arrive, and
+  the Send tab says so before you pay again.
+- History shows the right amount for a payment that was still waiting for its block when the wallet was unlocked.
+- A payment under review is no longer sent through a wallet that restarted in the meantime.
+- *I checked it* finds a payment that did leave, and says so.
+- A call that monero-wallet-rpc refuses by mistake is sent again, so a payment no longer fails with "401 Unauthorized".
+- The amount from a payment link goes away when you pay someone else instead.
+- A Send max that is cut off no longer lists transactions that were never sent. The message names only the one that may have
+  left.
+- After a restart of the wallet, such as a change of node, Receive keeps the address it showed. Before, it went back to your main
+  address. A new address that arrives after you changed the account no longer takes the place of the one shown.
+- A payment proof no longer keeps the key or the recipient of an earlier payment. *Use the most recent send* fills in the
+  recipient too.
+- Confirmations on Coins, in Pick coins and in the details of History follow the wallet, and a renamed address shows its new name
+  on Coins at once.
+
+### Fixed: duress password and vault
+- After an unlock with a duress password that erases the real wallet, the times of the files no longer show it. The same goes
+  for a password change on the lock screen and a restore that fails.
+- Opening Settings while a password is being checked can no longer bring back what a duress password erased, or undo a password
+  change.
+- A password change that fails after a duress password was typed still erases the real wallet on disk.
+- Updates from now on add nothing to the vault that would show a decoy which was not opened since.
+- After a duress unlock that could not write the vault, a restore or an exported backup no longer keeps the erased wallet.
+- Restoring a backup no longer overwrites a vault that a first setup cut short had left under a temporary name. The vault is
+  kept under a dated name, which the message gives.
+- Manage names what restores a wallet by its kind: the seed, the seed with its passphrase, or the address and keys. Before, it
+  said that the seed alone was enough, also in the question before a removal.
+- With `settings.json` and the vault file both lost, a new vault can be made with your own monero-wallet-rpc from PATH.
+- *Delete kept copies* leaves a backup alone that is a hard link to such a copy.
+- On Windows, a read-only `attempts.json` no longer keeps the right password out, and a read-only `wallets.dat` is saved and
+  erased as it should be.
+- A copy of the old vault left by a crash right after a save is removed at the next start.
+
+### Fixed: memory and locking
+- A seed or key that was shown no longer stays in the memory the program draws text with after it is hidden, after a lock, or in
+  the session of the other password. SECURITY.md names the copies that stay out of reach.
+- A lock, a sleep, a removed wallet, a newly created vault and a password change on the lock screen overwrite the seeds, keys and
+  file passwords they no longer need.
+- The seed, the keys of a wallet and file passwords are cleared from the network buffers they pass through on the way to
+  monero-wallet-rpc and back. SECURITY.md says when a copy can still be left.
+- A sleep that comes while a lock is still finishing clears the vault key before the computer sleeps.
+- When the computer goes to sleep, Xrypt answers in time also while a save still writes to a slow disk. The key is then cleared as
+  soon as that write ends.
+- A change that waited to be saved at a lock or a sleep is reported as saved only when it is on the disk.
+- A lock no longer waits for a drive that stopped answering while the files of a secure wallet are saved.
+- Creating a vault from your own seed no longer starts checking the seed after the screen has locked.
+- When the system refuses the memory for a password check, Show seed, Show wallet info, Remove, Sign and Save encrypted backup
+  say so. Before, the program ended.
+- On Linux, the lock at a session lock or sleep survives a restart of the system's message bus, and Xrypt says so when it stops
+  working.
+- After a wrong password you can type the next one right away. The keyboard focus stays on an open sheet when the button that had
+  it goes away, and Settings close with Esc as soon as they open.
+
+### Fixed: network and settings
+- A node that stops answering is left for a backup after about a minute, also when it hangs or its computer is off. Switching
+  away from it works within half a minute and keeps the scan once the first one was done.
+- *Save changes* takes bridges picked in the Tor panel along, and Tor does not start without them.
+- When `settings.json` and the vault file are both missing and a copy of the vault is left, Tor waits and the settings are
+  reviewed first.
+- Saving Built-in Tor while a wallet is open says that the wallet keeps its connection until you lock, also while Tor is not
+  installed or waits for its bridges. The bridge panel no longer says that Tor starts while No connection is on.
+- Test and the startup screen call a node usable without a confirmed certificate only when it showed one.
+- Saving another connection ends downloads, update checks and price requests that used the old one.
+- A new wallet on a node with its own certificate starts near the current block again instead of scanning the whole chain.
+- Text that a node sends in place of an answer is cleaned and shortened before it is shown.
+- Settings cannot be closed while they change the vault, a save that fails leaves no new choice in use, and changes made while
+  the password is checked are not saved unchecked.
+- A restore, an export or the deletion of kept copies stops when a lock closed Settings in the meantime.
+- A lock or a failed start while the wallet restarts no longer loses the scan, and neither does another program that holds
+  `wallets.cache` for a moment.
+- Two open secure wallets can no longer save under the same name in the same folder and write over each other.
+
+### Fixed: Enhanced Security
+- When no wallet can open, checking a seed, keys or a passphrase no longer says that what you typed is wrong.
+- On Linux, a permission to read Xrypt's memory that a program left behind while Xrypt started is taken back at the restart. On a
+  system that hides processes (`hidepid`), the message names the reason.
+- On Windows, pen and touch messages from other programs are dropped also when they arrive as a move or over the window's edge.
+
 ## 1.1.1
 
 Still a beta and unaudited. This release fixes what a review of the whole program found after 1.1.0.
