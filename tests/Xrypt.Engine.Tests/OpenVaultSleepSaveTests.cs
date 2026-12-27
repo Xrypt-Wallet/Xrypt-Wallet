@@ -298,14 +298,14 @@ public sealed class OpenVaultSleepSaveTests : IDisposable
     {
         using OpenVault s = Open();
         s.Profile.Wallets[0].Name = "never written";
-        AtomicReplace.FaultAfterBackupForTesting.Value = (_, _, _) => throw new IOException("the disk is full");
+        Directory.CreateDirectory(_path + ".tmp"); // blocks every write, on Windows too, where a failed swap has a second way
         try
         {
             Assert.Equal(FinalSave.Failed, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
         }
         finally
         {
-            AtomicReplace.FaultAfterBackupForTesting.Value = null;
+            Directory.Delete(_path + ".tmp");
         }
 
         Assert.Equal(FinalSave.Failed, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
