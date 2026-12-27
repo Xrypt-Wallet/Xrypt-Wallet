@@ -204,14 +204,14 @@ internal static partial class Program
             $"Hide amounts: started shown={!before}, all masked={masked}, all shown again={shown} ({first.Accounts[0].BalanceText})");
     }
 
-    /// <summary>Checks that a note being typed survives a rebuild of the history list, as happens when a block arrives.</summary>
+    /// <summary>Checks that a note being typed survives a rebuild of the history list, as happens when a payment arrives.</summary>
     private static void CheckNoteDraftSurvivesRebuild()
     {
         WalletViewModel vm = Wallet();
         HistoryRow row = vm.History[1];
         vm.ToggleRowCommand.Execute(row);
         row.NoteDraft = "Half-typed note";
-        vm.Height += 1; // the list holds a pending row, so this rebuilds it
+        vm.SetHistory([new Xrypt.Engine.Rpc.TransferEntry { TxId = SampleTxId(6), Type = "pool", Amount = 1, Timestamp = SampleEpoch }, .. vm.History.Select(r => r.Entry)]);
         HistoryRow again = vm.History.First(r => r.TxId == row.TxId);
         Expect(!ReferenceEquals(again, row) && again.IsExpanded && again.NoteDraft == "Half-typed note",
             "History ok: after a rebuild the open row is still open, with the note being typed.",

@@ -259,17 +259,20 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
 
     [ObservableProperty] private ulong _height;
 
-    partial void OnHeightChanged(ulong oldValue, ulong newValue)
+    partial void OnHeightChanged(ulong value)
     {
-        // Confirmation counts change only for rows still pending or confirming, and rebuilding on
-        // every height change would reset the list scroll position every few seconds while syncing.
-        // "Still confirming" is judged at the earlier height, because the change that takes a row
-        // from 9/10 to settled is exactly the one that must redraw it. A payment the node does not
-        // list (height 0) does not confirm.
-        if (_entries.Any(e => e.Type is not (HistoryRow.Failed or HistoryRow.Unseen) && (e.Height == 0 || e.Type is "pool" or "pending" || oldValue < e.Height + HistoryRow.ConfirmationsToUnlock(e))))
+        // The confirmations change in the rows on screen. Rebuilding the lists on every height change
+        // would reset their scroll position every few seconds while syncing. A wallet that scans again
+        // from its restore height has not reached the rows above it yet, which keep what they say.
+        foreach (HistoryRow row in History)
         {
-            RebuildHistoryRows();
+            if (row.Entry.Height <= value)
+            {
+                row.SetHeight(value);
+            }
         }
+
+        UpdateCoinTexts();
     }
 
     // Node sync tracker
@@ -728,6 +731,8 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
     /// to that address: the same seed and offset restored to another wallet (a monero-wallet-rpc that decodes the
     /// seed or passphrase differently, or a wrong one) would otherwise show an empty wallet and a new receive address.
     /// Then nothing is published and the failure is shown instead. A wallet with no address recorded yet records it.
+    /// The first start shows the main address on Receive. A restart leaves the address shown there as it is, because it
+    /// belongs to the selected account and the user may have chosen it.
     /// Returns whether the wallet may go on.
     /// </summary>
     internal bool AcceptOpenedAddress(string opened)
@@ -740,9 +745,19 @@ public sealed partial class WalletViewModel : ViewModelBase, IAsyncDisposable
             return false;
         }
 
+        if (PrimaryAddress != opened)
+        {
+            ReceiveAddress = string.Empty; // an address shown before this start is not one of the wallet that opened
+            Addresses.Clear(); // nor are those in the list
+        }
+
         PrimaryAddress = opened;
         _ = _profile.NoteAddressAsync(WalletId, PrimaryAddress);
-        ReceiveAddress = PrimaryAddress;
+        if (AccountIndex == 0 && ReceiveAddress.Length == 0)
+        {
+            ReceiveAddress = PrimaryAddress; // another account gets its own when its addresses are read
+        }
+
         return true;
     }
 

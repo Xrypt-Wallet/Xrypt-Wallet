@@ -317,6 +317,7 @@ internal static partial class Program
         CheckLostSettings();
         CheckReview112Settings(outDir);
         CheckReview112Screens(outDir);
+        CheckReceiveAndHeight(outDir);
         CheckSetupFlows(outDir);
         CheckRestoreAndSleep();
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
@@ -407,8 +408,7 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// Checks that a row stops showing "9/10" at its 10th confirmation. Settled rows are not redrawn (the scroll
-    /// position is kept), so the boundary itself needs the check.
+    /// Checks that a row stops showing "9/10" at its 10th confirmation.
     /// </summary>
     private static void CheckHistoryRowSettles()
     {
@@ -634,12 +634,13 @@ internal static partial class Program
         vm.SetHistory([new TransferEntry { TxId = SampleTxId(10), Type = "block", Amount = 600_000_000_000, Height = 2_000, Timestamp = 1 }]);
         vm.Height = 2_059;
         HistoryRow confirming = vm.History[0];
+        string atFiftyNine = confirming.Subtitle; // the row itself goes on with the height
         vm.Height = 2_060;
         HistoryRow settled = vm.History[0];
         bool ok = confirming.IsIncoming && !confirming.IsOutgoing
                   && confirming.Title == "Mining payout"
                   && confirming.AmountText == "+0.6 XMR"
-                  && confirming.Subtitle.Contains("59/60", StringComparison.Ordinal)
+                  && atFiftyNine.Contains("59/60", StringComparison.Ordinal)
                   && settled.Subtitle.Contains("block 2,000", StringComparison.Ordinal);
         if (ok)
         {
@@ -648,7 +649,7 @@ internal static partial class Program
         else
         {
             Failures.Add($"Mining reward row wrong: '{confirming.Title}' '{confirming.AmountText}' incoming={confirming.IsIncoming} " +
-                         $"at 59 conf '{confirming.Subtitle}', at 60 conf '{settled.Subtitle}'");
+                         $"at 59 conf '{atFiftyNine}', at 60 conf '{settled.Subtitle}'");
         }
     }
 

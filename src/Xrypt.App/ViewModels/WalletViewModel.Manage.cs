@@ -1197,6 +1197,7 @@ public sealed partial class WalletViewModel
         }
 
         account.Label = label;
+        RebuildHistoryRows(); // arrival names carry the account
         Notice("The account is renamed.");
     }
 

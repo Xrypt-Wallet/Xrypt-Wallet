@@ -15,8 +15,8 @@ public sealed partial class CoinRow : ObservableObject
     {
         Output = output;
         AmountText = amountText;
-        ReceivedAt = receivedAt;
-        Age = age;
+        _receivedAt = receivedAt;
+        _age = age;
         CanFreeze = canFreeze;
         _isFrozen = output.Frozen;
     }
@@ -34,9 +34,10 @@ public sealed partial class CoinRow : ObservableObject
 
     /// <summary>Gets a hint such as "Arrived at Alice" (the subaddress label), which tells who knows
     /// about the coin.</summary>
-    public string ReceivedAt { get; }
+    [ObservableProperty] private string _receivedAt;
 
-    public string Age { get; }
+    /// <summary>Gets the confirmations of the coin ("12 confirmations").</summary>
+    [ObservableProperty] private string _age;
 
     public bool IsLocked => !Output.Unlocked;
 
@@ -297,6 +298,25 @@ public sealed partial class WalletViewModel
             : $"{_coinRows.Count} {(_coinRows.Count == 1 ? "coin" : "coins")}" + (frozenCount > 0 ? $" \u00B7 {frozenCount} frozen" : string.Empty) + amounts;
         ShowCoins();
         RebuildCoinChoices(); // the Pick coins list on the Send tab follows the same coins
+    }
+
+    /// <summary>Updates what the coin rows and the Pick coins list say about confirmations and address names, in place, so
+    /// both lists keep their scroll position and their ticks.</summary>
+    private void UpdateCoinTexts()
+    {
+        foreach (CoinRow row in _coinRows)
+        {
+            row.ReceivedAt = CoinReceivedAt(row.Output);
+            if (Height > row.Output.BlockHeight) // a wallet that scans again has not reached the others yet
+            {
+                row.Age = CoinAge(row.Output);
+            }
+        }
+
+        foreach (CoinChoice choice in CoinChoices)
+        {
+            choice.TextsChanged();
+        }
     }
 
     /// <summary>Lists the coins that pass the filter, in the chosen order.</summary>

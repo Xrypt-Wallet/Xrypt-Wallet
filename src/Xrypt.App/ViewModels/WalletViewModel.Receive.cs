@@ -241,17 +241,23 @@ public sealed partial class WalletViewModel
     /// scrolls to it.</summary>
     internal event Action<AddressRow>? AddressRevealed;
 
-    /// <summary>Places the new subaddress in the QR code. When the vault recorded it, it is announced and its row
-    /// scrolled into view; otherwise the card at the top reports the problem instead, with no toast to contradict it
-    /// and no scroll.</summary>
+    /// <summary>Places the new subaddress in the QR code, unless another account was selected while it was made: that
+    /// account keeps its own, and the new one is in the list of the account it was made for. When the vault recorded it,
+    /// it is announced and its row scrolled into view; otherwise the card at the top reports the problem instead, with
+    /// no toast to contradict it and no scroll.</summary>
     internal void AddressCreated(string address, string? unsaved)
     {
-        ReceiveAddress = address;
+        AddressRow? row = Addresses.FirstOrDefault(r => r.Address == address);
+        if (row is not null)
+        {
+            ReceiveAddress = address;
+        }
+
         if (unsaved is not null)
         {
             ReceiveNotice = "The new subaddress is usable, but the vault could not record it, so it may be handed out a second time after you lock: " + unsaved;
         }
-        else if (Addresses.FirstOrDefault(r => r.Address == address) is { } row)
+        else if (row is not null)
         {
             Toast("A new subaddress is added.");
             AddressRevealed?.Invoke(row);
@@ -444,6 +450,7 @@ public sealed partial class WalletViewModel
         ReceiveNotice = string.Empty;
         OnPropertyChanged(nameof(ReceiveTitle));
         RebuildHistoryRows(); // arrival names come from these labels
+        UpdateCoinTexts(); // as do those of the coins
     }
 
     [RelayCommand]

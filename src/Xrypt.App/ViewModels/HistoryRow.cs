@@ -53,8 +53,6 @@ public sealed partial class HistoryRow : ObservableObject
         Labels = labels ?? Array.Empty<string>();
         BalanceText = balanceText;
         Entry = entry;
-        bool unconfirmed = entry.Type is "pool" or "pending" || entry.Height == 0;
-        Confirmations = unconfirmed || walletHeight < entry.Height ? 0 : walletHeight - entry.Height;
 
         // "block" is a mining payout, so the money comes in.
         IsIncoming = entry.Type is "in" or "pool" or "block";
@@ -80,7 +78,7 @@ public sealed partial class HistoryRow : ObservableObject
         // The time comes from the node, and one past the year 9999 has no date, so it is shown as unknown instead of
         // throwing (which would leave the list empty).
         bool dated = entry.Timestamp is > 0 and <= MaxTimestamp;
-        string when = entry.Timestamp == 0
+        _when = entry.Timestamp == 0
             ? "just now"
             : dated ? DateTimeOffset.FromUnixTimeSeconds((long)entry.Timestamp).ToLocalTime().ToString("MMM d, yyyy · HH:mm", CultureInfo.InvariantCulture)
             : "date unknown";
@@ -88,6 +86,27 @@ public sealed partial class HistoryRow : ObservableObject
             ? "just now"
             : dated ? DateTimeOffset.FromUnixTimeSeconds((long)entry.Timestamp).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             : string.Empty;
+
+        // The two-line row: who or which address, then the date, the note and, while still short of them, the
+        // confirmations
+        Who = Labels.Count > 0 ? string.Join(", ", Labels) : string.Empty;
+
+        ShortTxId = entry.TxId.Length > 20 ? $"{entry.TxId[..8]}…{entry.TxId[^8..]}" : entry.TxId;
+        ReceivedAt = receivedAt;
+        Destinations = destinations ?? Array.Empty<string>();
+        FeeLine = entry.Fee > 0 && !IsIncoming ? (hideAmounts ? Masked : XmrAmount.Format(entry.Fee) + " XMR") : string.Empty;
+        _note = note;
+        _noteDraft = note;
+        SetHeight(walletHeight);
+    }
+
+    /// <summary>Updates what the row says about its confirmations for a new scanned height of the wallet, in place, so the
+    /// list keeps its scroll position and the open row stays open.</summary>
+    internal void SetHeight(ulong walletHeight)
+    {
+        TransferEntry entry = Entry;
+        bool unconfirmed = entry.Type is "pool" or "pending" || entry.Height == 0;
+        Confirmations = unconfirmed || walletHeight < entry.Height ? 0 : walletHeight - entry.Height;
         ulong toUnlock = ConfirmationsToUnlock(entry);
 
         // An incoming output its sender gave an unlock time stays locked after the usual confirmations (wallet-rpc
@@ -102,39 +121,31 @@ public sealed partial class HistoryRow : ObservableObject
             : IsUnlocked ? "Confirmed"
             : $"Confirming: {Confirmations}/{toUnlock} confirmations";
         Subtitle = unconfirmed
-            ? $"{when} · {waiting}"
+            ? $"{_when} · {waiting}"
             : timeLocked
-            ? $"{when} · locked by its sender"
-            : Confirmations < ConfirmationsToUnlock(entry)
-                ? $"{when} · {Confirmations}/{ConfirmationsToUnlock(entry)} confirmations"
-                : $"{when} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}";
+            ? $"{_when} · locked by its sender"
+            : Confirmations < toUnlock
+                ? $"{_when} · {Confirmations}/{toUnlock} confirmations"
+                : $"{_when} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}";
 
-        // The two-line row: who or which address, then the date, the note and, while still short of them, the
-        // confirmations
-        Who = Labels.Count > 0 ? string.Join(", ", Labels) : string.Empty;
-        string state = unconfirmed ? waiting
+        State = unconfirmed ? waiting
             : timeLocked ? "locked by its sender"
             : Confirmations < toUnlock ? $"{Confirmations}/{toUnlock} confirmations"
             : string.Empty;
-        _when = when;
-        _state = state;
-
-        ShortTxId = entry.TxId.Length > 20 ? $"{entry.TxId[..8]}…{entry.TxId[^8..]}" : entry.TxId;
         ConfirmationsText = IsUnseen
             ? "Not seen at this node. It may still arrive, so look up the transaction ID in a block explorer before you pay again."
             : unconfirmed
             ? (entry.DoubleSpendSeen ? "Not mined yet (in the mempool). The node saw a double spend of it." : "Not mined yet (in the mempool)")
             : $"{Confirmations.ToString("N0", CultureInfo.InvariantCulture)} confirmation{(Confirmations == 1 ? "" : "s")} · block {entry.Height.ToString("N0", CultureInfo.InvariantCulture)}"
               + (timeLocked ? " · locked by its sender" : string.Empty);
-        ReceivedAt = receivedAt;
-        Destinations = destinations ?? Array.Empty<string>();
-        FeeLine = entry.Fee > 0 && !IsIncoming ? (hideAmounts ? Masked : XmrAmount.Format(entry.Fee) + " XMR") : string.Empty;
-        _note = note;
-        _noteDraft = note;
     }
 
     private readonly string _when;
-    private readonly string _state;
+
+    /// <summary>Gets what the second line of the two-line row says about the confirmations (empty once settled).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    private string _state = string.Empty;
 
     /// <summary>Gets the name in the two-line row: who was paid or which address received (empty when
     /// unknown).</summary>
@@ -145,13 +156,13 @@ public sealed partial class HistoryRow : ObservableObject
     /// <summary>Gets the second line of the two-line row, such as "Mar 14, 2030 · 14:32 · rent · 3/10 confirmations".
     /// The confirmations appear only while the row lacks the ones it needs; a row that waits, or that the node does
     /// not list, says so instead.</summary>
-    public string Detail => string.Join(" · ", new[] { _when, Note, _state }.Where(s => s.Length > 0));
+    public string Detail => string.Join(" · ", new[] { _when, Note, State }.Where(s => s.Length > 0));
 
     public TransferEntry Entry { get; }
 
     public string TxId => Entry.TxId;
 
-    public ulong Confirmations { get; }
+    [ObservableProperty] private ulong _confirmations;
 
     public bool IsIncoming { get; }
 
@@ -166,14 +177,16 @@ public sealed partial class HistoryRow : ObservableObject
 
     /// <summary>Gets whether it is in a block with the confirmations needed to spend it (a check mark in
     /// the list).</summary>
-    public bool IsUnlocked { get; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsConfirming))]
+    private bool _isUnlocked;
 
     /// <summary>Gets whether it is in a block but still short of those confirmations (a clock in the list, as
     /// for pending).</summary>
     public bool IsConfirming => !IsUnlocked;
 
     /// <summary>Gets the meaning of the status glyph, for its tooltip.</summary>
-    public string StatusTip { get; }
+    [ObservableProperty] private string _statusTip = string.Empty;
 
     /// <summary>Gets "2030-03-14 14:32" in local time, for the Date column.</summary>
     public string DateText { get; }
@@ -201,7 +214,7 @@ public sealed partial class HistoryRow : ObservableObject
 
     public string Title { get; }
 
-    public string Subtitle { get; }
+    [ObservableProperty] private string _subtitle = string.Empty;
 
     public string AmountText { get; }
 
@@ -216,7 +229,7 @@ public sealed partial class HistoryRow : ObservableObject
 
     // ---- details (shown when the row is expanded) ----
 
-    public string ConfirmationsText { get; }
+    [ObservableProperty] private string _confirmationsText = string.Empty;
 
     /// <summary>Gets the receiving address name for an incoming transfer.</summary>
     public string ReceivedAt { get; }

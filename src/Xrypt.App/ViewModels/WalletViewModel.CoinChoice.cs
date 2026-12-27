@@ -55,6 +55,14 @@ public sealed partial class CoinChoice : ObservableObject
     /// <summary>Gets the screen reader text for the tick box: where the coin arrived, its amount, and why it cannot be
     /// picked.</summary>
     public string AccessibleName => $"{ReceivedAt}, {AmountText}" + (IsFrozen ? ", frozen" : IsLocked ? ", maturing" : string.Empty);
+
+    /// <summary>Tells the view that the texts of the row changed.</summary>
+    internal void TextsChanged()
+    {
+        OnPropertyChanged(nameof(ReceivedAt));
+        OnPropertyChanged(nameof(Age));
+        OnPropertyChanged(nameof(AccessibleName));
+    }
 }
 
 /// <summary>One of your own addresses at which the coins of a payment arrived, with their
