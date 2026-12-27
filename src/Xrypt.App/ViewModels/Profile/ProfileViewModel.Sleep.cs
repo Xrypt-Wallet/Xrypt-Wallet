@@ -20,6 +20,9 @@ public sealed partial class ProfileViewModel
     /// <summary>Runs from the first sleep message on. Windows sends two for one sleep, which share the budget.</summary>
     private System.Diagnostics.Stopwatch? _sleepWait;
 
+    /// <summary>The wallets that a lock is closing, which can be waiting for a payment being broadcast.</summary>
+    private WalletViewModel[] _closing = [];
+
     /// <summary>Returns what is left of <see cref="SleepSaveBudget"/> for the message of a sleep, never less than nothing (a
     /// negative wait would last for ever).</summary>
     private TimeSpan SleepWaitLeft()
@@ -43,7 +46,7 @@ public sealed partial class ProfileViewModel
     {
         try { _cts.Cancel(); } catch (ObjectDisposedException) { } // no wallet or check starts another backend
 
-        foreach (WalletViewModel vm in _open.Values.ToArray())
+        foreach (WalletViewModel vm in _open.Values.Concat(_closing).ToArray())
         {
             vm.KillBackendNow();
         }

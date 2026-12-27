@@ -2010,10 +2010,10 @@ public sealed partial class WalletViewModel
     /// <summary>Clears the needs-check mark in the vault for payments whose broadcast returned, and ends <see
     /// cref="Relaying"/>. The save is requested before the flag goes, so a lock waiting on the flag closes the
     /// session only after this write. A failed save leaves the mark in the vault, which means a needless warning
-    /// after the next unlock, never a missing one.</summary>
+    /// after the next unlock, never a missing one. The same save drops what a send-all never handed over.</summary>
     private async Task SettleAsync(IEnumerable<string> broadcast)
     {
-        bool changed = false;
+        bool changed = ForgetPartsNotHandedOver();
         foreach (string txId in broadcast)
         {
             if (_secrets.Payments.TryGetValue(txId.ToLowerInvariant(), out SentPayment? p) && p.NeedsCheck)
@@ -2034,6 +2034,39 @@ public sealed partial class WalletViewModel
             // Treated like a failed save: the mark stays in the vault. Not logged, because the log never
             // mentions a payment.
         }
+    }
+
+    /// <summary>The payments recorded before the send-all being broadcast, or null when none is.</summary>
+    private Dictionary<string, SentPayment>? _beforeSweep;
+
+    /// <summary>The transactions of the last send-all that were handed to monero-wallet-rpc, in order.</summary>
+    private List<string> _handedOver = [];
+
+    /// <summary>Takes the transactions of a cut-off send-all that were never handed to monero-wallet-rpc out of the record, which
+    /// is then what it would be had only the others been recorded: an older payment that made room for them is back. Returns
+    /// whether the record changed. The caller saves it, and until then the vault keeps every mark.</summary>
+    private bool ForgetPartsNotHandedOver()
+    {
+        if (_beforeSweep is not { } before)
+        {
+            return false;
+        }
+
+        _beforeSweep = null;
+        List<(string Id, SentPayment Paid)> handed = _handedOver.Select(id => id.ToLowerInvariant())
+            .Where(_secrets.Payments.ContainsKey).Select(id => (id, _secrets.Payments[id])).ToList();
+        if (_secrets.Payments.Keys.Count(id => !before.ContainsKey(id)) == handed.Count)
+        {
+            return false;
+        }
+
+        _secrets.Payments = before;
+        foreach ((string id, SentPayment paid) in handed)
+        {
+            _secrets.RecordPayment(id, paid);
+        }
+
+        return true;
     }
 
     /// <summary>Stores the proof key and recipients of each payment, and the account it is paid from when that is known, in
@@ -2102,7 +2135,7 @@ public sealed partial class WalletViewModel
     }
 
     /// <summary>Broadcasts every transaction of a confirmed send-all, in order. After a failure
-    /// partway through it reports exactly which transactions went out and never presents an
+    /// partway through it reports how many transactions went out and which one is in doubt, and never presents an
     /// ambiguous state as a clean failure.</summary>
     private async Task ConfirmSweepAsync(SweepAllResult sweep, string destination)
     {
@@ -2111,10 +2144,14 @@ public sealed partial class WalletViewModel
         int relayed = 0;
         string notKept = string.Empty;
         var broadcast = new List<string>();
+        CancellationToken ct = _cts.Token; // read once, because the source is disposed after the lock while the token stays usable
+        List<string> handed = _handedOver = [];
+        _beforeSweep = new Dictionary<string, SentPayment>(_secrets.Payments, StringComparer.Ordinal);
+        string Rest() => handed.Count < sweep.TxMetadataList.Count ? " The rest was not sent." : string.Empty;
         try
         {
             // Every transaction of the send-all, with its key and what it pays, is stored before the first one
-            // is broadcast. Without that record nothing is broadcast.
+            // is broadcast, so a full vault cannot stop it halfway. Without that record nothing is broadcast.
             if (await KeepPaymentsAsync(sweep.TxHashList.Select((txid, i) => (txid,
                     i < sweep.TxKeyList.Count ? sweep.TxKeyList[i] : string.Empty,
                     new List<SentDestination> { new() { Address = destination, Amount = i < sweep.AmountList.Count ? sweep.AmountList[i] : 0 } })).ToList(), _preparedAccount)
@@ -2127,7 +2164,9 @@ public sealed partial class WalletViewModel
             notKept = SecureProofNote;
             for (int i = 0; i < sweep.TxMetadataList.Count; i++)
             {
-                string txHash = await _wallet.RelaySendAsync(sweep.TxMetadataList[i], _cts.Token);
+                ct.ThrowIfCancellationRequested(); // after a lock the rest is not handed over
+                handed.Add(sweep.TxHashList[i]);
+                string txHash = await _wallet.RelaySendAsync(sweep.TxMetadataList[i], ct);
                 if (string.IsNullOrWhiteSpace(txHash) && i < sweep.TxHashList.Count)
                 {
                     txHash = sweep.TxHashList[i];
@@ -2154,13 +2193,18 @@ public sealed partial class WalletViewModel
             ClearSendForm();
             await SoftRefreshAsync();
         }
+        catch (OperationCanceledException) when (handed.Count == relayed && relayed < sweep.TxMetadataList.Count)
+        {
+            // A lock came between two transactions, so none is in doubt.
+            SendResult = $"Sending everything was cut off. {relayed} of {sweep.TxMetadataList.Count} transactions went out, and the rest was not sent.";
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || relayed > 0)
         {
             string done = relayed == 0
                 ? "No transaction is confirmed as sent, but the first one might still have reached the network."
-                : $"{relayed} of {sweep.TxMetadataList.Count} transactions went out before it failed.";
-            List<string> unsure = sweep.TxHashList.Skip(relayed).ToList();
-            SendResult = $"Sending everything was cut off: {Friendly(ex)} {done} {LookFor(unsure.Count > 0 ? unsure : sweep.TxHashList)} before you send again: " +
+                : $"{relayed} of {sweep.TxMetadataList.Count} transactions went out before it failed" + (handed.Count > relayed ? ", and the next one might still have reached the network." : ".");
+            List<string> unsure = handed.Skip(relayed).ToList();
+            SendResult = $"Sending everything was cut off: {Friendly(ex)} {done}{Rest()} {LookFor(unsure.Count > 0 ? unsure : sweep.TxHashList)} before you send again: " +
                          "running it again too early can clash with the transactions already sent.";
             SendResultDetail = notKept.Trim();
             SendOutcome = SendOutcome.NeedsCheck;
@@ -2170,7 +2214,7 @@ public sealed partial class WalletViewModel
             // The same accuracy as the single send path: the relay in progress (relayed == 0 here;
             // a cancel after a successful relay is handled above) may have reached the network.
             // Points to the first prepared transaction ID when there is one.
-            SendResult = "Sending everything was cut off, and a transaction might still have been broadcast. " +
+            SendResult = $"Sending everything was cut off, and a transaction might still have been broadcast.{Rest()} " +
                          LookFor([sweep.TxHashList[0]]) + " before you send everything again.";
             SendResultDetail = notKept.Trim();
             SendOutcome = SendOutcome.NeedsCheck;
@@ -2179,7 +2223,7 @@ public sealed partial class WalletViewModel
         {
             if (Relaying)
             {
-                await SettleAsync(broadcast); // those that went out; the rest keep their mark
+                await SettleAsync(broadcast); // those that went out; the one in doubt keeps its mark
             }
 
             ConfirmSendAddress = string.Empty;

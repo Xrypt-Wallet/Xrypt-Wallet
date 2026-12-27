@@ -22,7 +22,11 @@ internal static partial class Program
         CheckOnePressNeedsAListedPayment();
         CheckPaymentToCheckNamesItsAccount();
         CheckReviewRecordsThePayingAccount();
-        CheckFailedSendMaxNamesItsTransactions();
+        CheckFailedSendMaxNamesWhatMayHaveLeft();
+        CheckCutOffSendMaxKeepsOnlyWhatMayHaveLeft();
+        CheckLockBeforeTheFirstBroadcastSendsNothing();
+        CheckProofKeyBelongsToItsTransaction();
+        CheckLastSendFillsItsRecipient();
         CheckSyncedWaitsForTheWaitingPayments();
         CheckSilentNodeKeepsTheHold();
         CheckSendNowAsksAgain();
@@ -300,16 +304,276 @@ internal static partial class Program
             "Paying account: " + string.Join("; ", failed));
     }
 
-    private static void CheckFailedSendMaxNamesItsTransactions()
+    private static void CheckFailedSendMaxNamesWhatMayHaveLeft()
     {
         string[] ids = [SampleTxId(71), SampleTxId(74)];
         WalletViewModel vm = WalletWithPayments();
         vm.PreparedForCheck(new SweepAllResult { TxHashList = [.. ids], TxKeyList = [SampleTxId(73), SampleTxId(76)], AmountList = [5, 6], FeeList = [1, 1], TxMetadataList = ["00", "00"] },
             SampleAddress('5', 72));
         Run(vm.ConfirmSendCommand.ExecuteAsync(null)); // with no backend the broadcast fails
-        Expect(vm.SendNeedsCheck && ids.All(id => vm.SendResult.Contains(id, StringComparison.Ordinal)),
-            "Failed Send max ok: the message names the transactions that may have left.",
-            $"Failed Send max: '{vm.SendResult}'");
+        List<string> recorded = [.. vm.Profile.Profile.Wallets[0].Payments.Keys];
+        Expect(vm.SendNeedsCheck && vm.SendResult.Contains(ids[0], StringComparison.Ordinal) && !vm.SendResult.Contains(ids[1], StringComparison.Ordinal)
+               && vm.SendResult.Contains(" The rest was not sent.", StringComparison.Ordinal) && recorded.SequenceEqual([ids[0]]),
+            "Failed Send max ok: the message names the transaction that may have left, and the record keeps only that one.",
+            $"Failed Send max: '{vm.SendResult}', recorded {recorded.Count}");
+    }
+
+    /// <summary>A Send max of three transactions is cut off at the second one: by an error, by a lock, by a sleep, and by a sleep that
+    /// comes while a lock waits for it. The vault then
+    /// holds the first as sent and the second as one to check. The third never went to monero-wallet-rpc, so it is not in the vault,
+    /// and the older payment that made room for it is back.</summary>
+    private static void CheckCutOffSendMaxKeepsOnlyWhatMayHaveLeft()
+    {
+        var failed = new List<string>();
+        string[] ids = [SampleTxId(71), SampleTxId(74), SampleTxId(75)];
+        foreach (string end in new[] { "error", "lock", "sleep", "sleep during a lock" })
+        {
+            bool sleeps = end.StartsWith("sleep", StringComparison.Ordinal);
+            string path = Path.Combine(Path.GetTempPath(), "xrt-send-max-check-" + Guid.NewGuid().ToString("N") + ".dat");
+            using var asked = new ManualResetEventSlim();
+            using var over = new ManualResetEventSlim();
+            int relayed = 0;
+            using var backend = new WalletRpcStandIn(method =>
+            {
+                if (method != "relay_tx")
+                {
+                    return new { };
+                }
+
+                int part = Interlocked.Increment(ref relayed);
+                if (part == 1)
+                {
+                    return new { tx_hash = ids[0] };
+                }
+
+                asked.Set();
+                if (end != "error")
+                {
+                    over.Wait(TimeSpan.FromSeconds(60)); // no answer before the check is over
+                }
+
+                return new RpcFailure(-4, "no connection to daemon");
+            });
+            try
+            {
+                var wallet = new WalletCredentials { Name = "Daily", Network = MoneroNetwork.Stagenet, Mnemonic = "abandon", RestoreHeight = 1, DaemonAddress = "http://127.0.0.1:38081", EphemeralWalletPassword = "secret" };
+                for (int i = 0; i < WalletCredentials.MaxPayments; i++)
+                {
+                    wallet.RecordPayment(SampleTxId(5000 + i), new SentPayment { TxKey = SampleTxId(73) });
+                }
+
+                using (PinnedSecret pw = PinnedSecret.FromPassword("test-password-123".ToCharArray()))
+                {
+                    VaultStore.Create(path, pw, wallet, argon: new VaultCipher.Argon2Parameters(19_456, 2, 1));
+                }
+
+                using PinnedSecret open = PinnedSecret.FromPassword("test-password-123".ToCharArray());
+                using OpenVault session = VaultStore.Load(path).OpenSession(open)!;
+                var profile = new ProfileViewModel(session);
+                WalletViewModel vm = WalletViewModel.ForPreview(profile, profile.Profile.Wallets[0]);
+                profile.OpenForPreview(vm);
+                var service = new MoneroWalletService("unused");
+                service.AttachRpcForTesting(new MoneroRpcClient(backend.Endpoint));
+                vm.UseBackendForCheck(service);
+                vm.PreparedForCheck(new SweepAllResult
+                {
+                    TxHashList = [.. ids], TxKeyList = [SampleTxId(73), SampleTxId(76), SampleTxId(77)], AmountList = [5, 6, 7], FeeList = [1, 1, 1], TxMetadataList = ["00", "01", "02"],
+                }, SampleAddress('5', 72));
+                Task send = vm.ConfirmSendCommand.ExecuteAsync(null);
+                bool reached = PumpUntil(() => asked.IsSet, 30);
+                Task? locking = null;
+                if (end == "lock")
+                {
+                    profile.BroadcastWaitForCheck = TimeSpan.FromMilliseconds(300);
+                    Run(profile.LockAsync());
+                }
+                else if (end == "sleep during a lock")
+                {
+                    locking = profile.LockAsync();
+                    Pump(300);
+                }
+
+                if (sleeps)
+                {
+                    profile.StopForSleep();
+                }
+                else
+                {
+                    Run(send);
+                }
+
+                // After a sleep nothing else runs before the computer stops, so the vault is read before anything does. On a busy
+                // computer the write the sleep asked for can end a little later.
+                Dictionary<string, SentPayment> kept;
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                while (true)
+                {
+                    using PinnedSecret again = PinnedSecret.FromPassword("test-password-123".ToCharArray());
+                    using OpenVault reread = VaultStore.Load(path).OpenSession(again)!;
+                    kept = reread.Profile.Wallets[0].Payments;
+                    if (!kept.ContainsKey(ids[2]) || waited.Elapsed > TimeSpan.FromSeconds(10))
+                    {
+                        break;
+                    }
+
+                    Thread.Sleep(200);
+                }
+
+                Run(send);
+                over.Set();
+                // The first is still marked after a sleep that came before its mark was cleared: the save at the end clears all at once.
+                bool first = kept.GetValueOrDefault(ids[0]) is { } one && one.NeedsCheck == sleeps;
+                bool second = kept.GetValueOrDefault(ids[1]) is { NeedsCheck: true };
+                bool third = !kept.ContainsKey(ids[2]);
+                bool room = kept.Count == WalletCredentials.MaxPayments && !kept.ContainsKey(SampleTxId(5001)) && kept.ContainsKey(SampleTxId(5002));
+                bool said = sleeps || (vm.SendNeedsCheck && vm.SendResult.Contains("1 of 3 transactions went out", StringComparison.Ordinal)
+                                               && vm.SendResult.Contains(" The rest was not sent. Look for txid " + ids[1], StringComparison.Ordinal)
+                                               && !vm.SendResult.Contains(ids[0], StringComparison.Ordinal) && !vm.SendResult.Contains(ids[2], StringComparison.Ordinal));
+                if (!reached || !first || !second || !third || !room || !said || relayed != 2)
+                {
+                    failed.Add($"{end}: broadcasts={relayed}, first settled={first}, second to check={second}, third gone={third}, older payments whole={room} ({kept.Count}), '{vm.SendResult}'");
+                }
+
+                Run(locking ?? profile.LockAsync());
+            }
+            finally
+            {
+                over.Set();
+                File.Delete(path);
+            }
+        }
+
+        Expect(failed.Count == 0,
+            "Send max cut off ok: after an error, a lock and a sleep, the vault holds what went out and what may have, and nothing that was never handed over.",
+            "Send max cut off: " + string.Join("; ", failed));
+    }
+
+    /// <summary>A lock that comes while the vault still records a Send max: nothing is handed to monero-wallet-rpc after it, and
+    /// nothing stays recorded.</summary>
+    private static void CheckLockBeforeTheFirstBroadcastSendsNothing()
+    {
+        int relayed = 0;
+        using var backend = new WalletRpcStandIn(method =>
+        {
+            relayed += method == "relay_tx" ? 1 : 0;
+            return new { tx_hash = SampleTxId(71) };
+        });
+        WalletViewModel vm = WalletWithPayments();
+        WalletCredentials secrets = vm.Profile.Profile.Wallets[0];
+        var service = new MoneroWalletService("unused");
+        service.AttachRpcForTesting(new MoneroRpcClient(backend.Endpoint));
+        vm.UseBackendForCheck(service);
+        var saving = new TaskCompletionSource<string?>();
+        vm.SaveForCheck = () => saving.Task;
+        vm.PreparedForCheck(new SweepAllResult { TxHashList = [SampleTxId(71), SampleTxId(74)], TxKeyList = [SampleTxId(73), SampleTxId(76)], AmountList = [5, 6], FeeList = [1, 1], TxMetadataList = ["00", "01"] },
+            SampleAddress('5', 72));
+        Task send = vm.ConfirmSendCommand.ExecuteAsync(null);
+        bool recordedFirst = secrets.Payments.Count == 2 && !send.IsCompleted;
+        Task ending = vm.DisposeAsync().AsTask();
+        saving.SetResult(null);
+        Run(send);
+        Run(ending);
+        Expect(recordedFirst && relayed == 0 && secrets.Payments.Count == 0 && !vm.SendNeedsCheck && !vm.Relaying,
+            "Lock before the first broadcast ok: nothing of a Send max is sent after it, and nothing stays recorded.",
+            $"Lock before the first broadcast: recorded first={recordedFirst}, broadcasts={relayed}, still recorded={secrets.Payments.Count}, '{vm.SendResult}'");
+    }
+
+    /// <summary>The key field of the payment proof never holds the key of another transaction than the one asked about, whether the
+    /// lookup fails, cannot start, or is still under way when the next one starts.</summary>
+    private static void CheckProofKeyBelongsToItsTransaction()
+    {
+        string known = SampleTxId(71), unknown = SampleTxId(74), key = SampleTxId(73);
+        using var asked = new ManualResetEventSlim();
+        using var answer = new ManualResetEventSlim();
+        bool late = false, finds = false;
+        using var backend = new WalletRpcStandIn(method =>
+        {
+            if (method == "get_tx_key" && late)
+            {
+                asked.Set();
+                answer.Wait(TimeSpan.FromSeconds(60));
+            }
+
+            return finds ? new { tx_key = SampleTxId(76) } : new RpcFailure(-8, "No tx secret key is stored for this tx");
+        });
+        WalletViewModel vm = WalletWithPayments((known, 0, 5));
+        var service = new MoneroWalletService("unused");
+        service.AttachRpcForTesting(new MoneroRpcClient(backend.Endpoint));
+        vm.UseBackendForCheck(service);
+        vm.IsReady = true;
+        vm.SetHistory([new TransferEntry { TxId = known, Type = "out", Amount = 5, Height = 1_712_390, Timestamp = (ulong)SampleEpoch },
+            new TransferEntry { TxId = unknown, Type = "out", Amount = 6, Height = 1_712_391, Timestamp = (ulong)SampleEpoch }]);
+        HistoryRow Row(string id) => vm.History.First(r => r.TxId == id);
+        var failed = new List<string>();
+        void Expected(string how, string expected, string says)
+        {
+            if (vm.VerifyTxKey != expected || !vm.VerifyResult.StartsWith(says, StringComparison.Ordinal) || (says.Length == 0 && vm.VerifyResult.Length > 0))
+            {
+                failed.Add($"{how}: key '{vm.VerifyTxKey}', '{vm.VerifyResult}'");
+            }
+        }
+
+        const string NotFound = "No key could be found", NotReady = "The wallet is not ready yet.";
+        Run(vm.ProveRowCommand.ExecuteAsync(Row(known)));
+        Expected("Prove with a recorded key", key, string.Empty);
+        Run(vm.ProveRowCommand.ExecuteAsync(Row(unknown)));
+        Expected("Prove without a key", string.Empty, NotFound);
+        vm.VerifyTxKey = key;
+        Run(vm.FetchTxKeyCommand.ExecuteAsync(null));
+        Expected("Fetch without a key", string.Empty, NotFound);
+        vm.IsReady = false;
+        vm.VerifyTxKey = key;
+        Run(vm.FetchTxKeyCommand.ExecuteAsync(null));
+        Expected("Fetch before the wallet is ready", string.Empty, NotReady);
+
+        // An answer, or a failure, that comes after the next question is dropped.
+        foreach (bool found in new[] { true, false })
+        {
+            (vm.IsReady, late, finds) = (true, true, found);
+            asked.Reset();
+            answer.Reset();
+            Task earlier = vm.ProveRowCommand.ExecuteAsync(Row(unknown));
+            bool under = PumpUntil(() => asked.IsSet, 30);
+            vm.VerifyTxId = SampleTxId(75);
+            vm.IsReady = false;
+            Run(vm.FetchTxKeyCommand.ExecuteAsync(null));
+            answer.Set();
+            Run(earlier);
+            Expected(found ? "a late key" : "a late failure", string.Empty, NotReady);
+            if (!under)
+            {
+                failed.Add("the backend was not asked");
+            }
+        }
+
+        Run(service.DisposeAsync().AsTask());
+        Expect(failed.Count == 0,
+            "Proof key ok: a lookup empties the field first, and an answer to an earlier question changes nothing.",
+            "Proof key: " + string.Join("; ", failed));
+    }
+
+    /// <summary>Use the most recent send fills the recipient with the ID and the key when the payment had one, and empties the field
+    /// otherwise, so that the address of an earlier proof never stays.</summary>
+    private static void CheckLastSendFillsItsRecipient()
+    {
+        string one = SampleTxId(71), several = SampleTxId(74), payee = SampleAddress('5', 72), earlier = SampleAddress('5', 53);
+        WalletViewModel vm = WalletWithPayments((one, 0, 5));
+        vm.Profile.Profile.Wallets[0].RecordPayment(several, new SentPayment
+        {
+            TxKey = SampleTxId(76),
+            Destinations = [new SentDestination { Address = payee, Amount = 5 }, new SentDestination { Address = earlier, Amount = 6 }],
+        });
+        string After(string txId)
+        {
+            (vm.LastTxId, vm.LastTxKey, vm.VerifyAddress) = (txId, SampleTxId(73), earlier);
+            vm.PrefillVerifyFromLastCommand.Execute(null);
+            return vm.VerifyTxId == txId && vm.VerifyTxKey == SampleTxId(73) ? vm.VerifyAddress : "(ID or key not filled)";
+        }
+
+        (string single, string many, string unrecorded) = (After(one), After(several), After(SampleTxId(75)));
+        Expect(single == payee && many.Length == 0 && unrecorded.Length == 0,
+            "Most recent send ok: its one recipient is filled in, and an earlier address goes when there are several.",
+            $"Most recent send: one recipient='{single}', several='{many}', not recorded='{unrecorded}'");
     }
 
     private static void CheckSyncedWaitsForTheWaitingPayments()

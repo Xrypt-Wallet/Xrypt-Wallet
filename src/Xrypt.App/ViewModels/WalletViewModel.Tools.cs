@@ -33,12 +33,13 @@ public sealed partial class WalletViewModel
     private void ForgetVerifyResult() => (VerifyOk, VerifyResult) = (false, string.Empty);
 
     /// <summary>Copies the transaction ID and key of the most recent send into the check
-    /// panel.</summary>
+    /// panel, with the address it paid when that is one.</summary>
     [RelayCommand]
     private void PrefillVerifyFromLast()
     {
         VerifyTxId = LastTxId;
         VerifyTxKey = LastTxKey;
+        VerifyAddress = _secrets.Payments.GetValueOrDefault(LastTxId.ToLowerInvariant())?.Destinations is [{ } paid] ? paid.Address : string.Empty;
         VerifyResult = string.Empty;
     }
 
@@ -58,6 +59,7 @@ public sealed partial class WalletViewModel
             return;
         }
 
+        VerifyTxKey = string.Empty; // the key of another payment never stays beside this ID
         if (_secrets.Payments.TryGetValue(VerifyTxId.Trim().ToLowerInvariant(), out SentPayment? kept))
         {
             VerifyTxKey = kept.TxKey;
@@ -81,9 +83,10 @@ public sealed partial class WalletViewModel
         }
         catch (Exception ex)
         {
-            VerifyResult = asked == VerifyTxId
-                ? "No key could be found for that transaction (did this wallet send it?): " + Friendly(ex)
-                : string.Empty;
+            if (asked == VerifyTxId)
+            {
+                VerifyResult = "No key could be found for that transaction (did this wallet send it?): " + Friendly(ex);
+            }
         }
     }
 

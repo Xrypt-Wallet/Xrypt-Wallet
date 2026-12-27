@@ -924,9 +924,11 @@ within the same second, and is answered anyway.
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known
 and written to the vault. A payment it could not settle is shown, to be checked, after the next unlock, with the
-recipients and amounts the vault recorded for it. *I checked it* asks wallet-rpc once the wallet is synced, and at a
-second press in any case. When History lists the payment as sent, it says so. Otherwise it asks to be pressed a second
-time.
+recipients and amounts the vault recorded for it. A Send max can need several transactions, which are all recorded
+before the first is sent. When it is cut off, those that never reached wallet-rpc are taken out of the record again.
+After a crash they stay in it, and are shown to be checked with the others. *I checked it* asks wallet-rpc once the
+wallet is synced, and at a second press in any case. When History lists the payment as sent, it says so. Otherwise it
+asks to be pressed a second time.
 
 wallet-rpc looks through a node's waiting transactions once, during its scan, and takes a payment for spent only if it
 knew the coins by then. After a scan from the restore height it can therefore still count the coins of a payment that

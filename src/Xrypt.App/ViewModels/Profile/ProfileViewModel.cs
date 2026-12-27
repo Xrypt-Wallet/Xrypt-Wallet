@@ -376,7 +376,7 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         OnPropertyChanged(nameof(HasSeveralWallets));
         if (_open.Remove(walletId, out WalletViewModel? vm))
         {
-            await WaitForBroadcastsAsync([vm]); // as in a lock, a payment being broadcast settles before its backend stops
+            await WaitForBroadcastsAsync([vm], BroadcastWait); // as in a lock, a payment being broadcast settles before its backend stops
             string? problem = await vm.KeepSecureFilesAsync();
             vm.ForgoSecureFiles(); // reported here when it failed, not retried, and not mistaken for a lock failure
             await vm.DisposeAsync(); // stops its backend and shreds its session folder
@@ -1186,11 +1186,13 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             // started by the add wallet screen (its work saw the cancellation above). With Remember sync
             // progress on, each one first hands over its files, which are stored below with the session key.
             string? activeId = Active?.WalletId;
-            WalletViewModel[] open = _open.Values.ToArray();
+            WalletViewModel[] open = _closing = _open.Values.ToArray();
             _open.Clear(); // a secure wallet goes with its screen: its files to its folder, if it has one, then its backend
-            await WaitForBroadcastsAsync(open);
+            await WaitForBroadcastsAsync(open, BroadcastWaitForCheck ?? BroadcastWait);
             await Task.WhenAll(open.Select(vm => vm.DisposeAsync().AsTask())
                 .Append(AppServices.Instance.ScratchBackends.WhenEndedAsync(_lockToken)));
+            await WaitForBroadcastsAsync(open, CutOffWait); // one that was cut off just now still writes what is known of it
+            _closing = [];
             AppServices.Instance.Rates.Reset(); // no price service is queried while locked, and its last answer is dropped
             await SaveSyncAsync(activeId);
         }
@@ -1224,14 +1226,21 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
     /// own): long enough for an answer over a slow circuit, short enough that the lock still happens.</summary>
     internal static readonly TimeSpan BroadcastWait = TimeSpan.FromSeconds(30);
 
-    /// <summary>Waits (at most <see cref="BroadcastWait"/>) for a payment confirmed a moment ago that is still being
+    /// <summary>How long a lock then waits for the vault record of a broadcast it cut off. The call has ended by then, so this
+    /// takes a moment, and past it the payment keeps its mark.</summary>
+    private static readonly TimeSpan CutOffWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>Gets or sets what stands in for <see cref="BroadcastWait"/> (for the checks).</summary>
+    internal TimeSpan? BroadcastWaitForCheck { get; set; }
+
+    /// <summary>Waits (at most <paramref name="limit"/>) for a payment confirmed a moment ago that is still being
     /// sealed and broadcast, before the wallets stop, so it is not cut off and its outcome is written to the vault
     /// while the session is still open. The screen is already gone because the lock is under way. A computer going to
     /// sleep has ended the backends first, so a broadcast there fails at once and is not awaited.</summary>
-    private static async Task WaitForBroadcastsAsync(IReadOnlyCollection<WalletViewModel> wallets)
+    private static async Task WaitForBroadcastsAsync(IReadOnlyCollection<WalletViewModel> wallets, TimeSpan limit)
     {
         var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (wallets.Any(vm => vm.Relaying) && waited.Elapsed < BroadcastWait)
+        while (wallets.Any(vm => vm.Relaying) && waited.Elapsed < limit)
         {
             await Task.Delay(200);
         }
