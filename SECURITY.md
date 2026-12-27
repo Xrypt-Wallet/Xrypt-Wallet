@@ -916,11 +916,10 @@ puts it in place before anything else. A subaddress handed out in
 that last second could be handed out again after the next unlock, if its record was the one that missed.
 
 A password being checked or changed does not hold that write up, because its key derivation runs outside the
-vault's lock. The exception is the last step of a password change made with *Remember sync progress* on, which
-seals the kept sync progress again under the new key (up to 128 MiB) while it holds the lock. A sleep that
-comes during that step waits for it, and the system can be answered before the key is zeroed. A lock that is storing
-sync progress when the sleep comes no longer holds the vault's key, but the keys of that file and the wallets' secrets
-until it is done. The sleep waits for it within the same second, and is then answered anyway.
+vault's lock. The last step of a password change made with *Remember sync progress* on, which seals the kept sync
+progress again under the new key (up to 128 MiB), and a lock that is storing sync progress no longer hold the vault's
+key, but the keys of that file and the wallets' secrets until they are done. A sleep that comes then waits for them
+within the same second, and is answered anyway.
 
 A lock that comes while a payment is being broadcast takes the wallets off the screen at once, but waits up to
 30 seconds for the broadcast to return before it stops the backends, so whether the payment went out is known

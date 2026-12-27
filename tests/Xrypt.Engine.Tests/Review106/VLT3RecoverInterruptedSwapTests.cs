@@ -135,4 +135,70 @@ public sealed class VLT3RecoverInterruptedSwapTests : IDisposable
         Assert.Equal(live, File.ReadAllBytes(VaultPath));
         Assert.Equal(waiting, File.ReadAllBytes(TmpPath));
     }
+
+    /// <summary>A restore writes the temporary name, so a whole vault that waits there alone is put back first.</summary>
+    [Fact]
+    public void ARestoreFirstPutsBackAVaultAloneUnderTheTemporaryName()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        File.Move(VaultPath, TmpPath);
+        byte[] waiting = File.ReadAllBytes(TmpPath);
+
+        VaultStore.RecoverBeforeRestore(VaultPath);
+
+        Assert.Equal(waiting, File.ReadAllBytes(VaultPath));
+        Assert.False(File.Exists(TmpPath));
+    }
+
+    [Fact]
+    public void ARestoreStopsWhenTheVaultUnderTheTemporaryNameCannotBeRead()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        File.Move(VaultPath, TmpPath);
+        byte[] waiting = File.ReadAllBytes(TmpPath);
+
+        using (new FileStream(TmpPath, FileMode.Open, FileAccess.Read, FileShare.None)) // as another program holds it
+        {
+            Assert.Throws<IOException>(() => VaultStore.RecoverBeforeRestore(VaultPath));
+        }
+
+        Assert.False(VaultStore.Exists(VaultPath));
+        Assert.Equal(waiting, File.ReadAllBytes(TmpPath));
+    }
+
+    /// <summary>On Windows a file that another program only reads can be read here too, but not moved.</summary>
+    [Fact]
+    public void ARestoreStopsWhenTheVaultUnderTheTemporaryNameCannotBeMoved()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // an open file can be moved there
+        }
+
+        PendingDuressWork.CreateVault(VaultPath);
+        File.Move(VaultPath, TmpPath);
+        byte[] waiting = File.ReadAllBytes(TmpPath);
+
+        using (new FileStream(TmpPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Throws<IOException>(() => VaultStore.RecoverBeforeRestore(VaultPath));
+        }
+
+        Assert.False(VaultStore.Exists(VaultPath));
+        Assert.Equal(waiting, File.ReadAllBytes(TmpPath));
+    }
+
+    [Fact]
+    public void PartOfAVaultUnderTheTemporaryNameDoesNotStopARestore()
+    {
+        PendingDuressWork.CreateVault(VaultPath);
+        byte[] part = File.ReadAllBytes(VaultPath)[..4096];
+        File.Delete(VaultPath);
+        File.WriteAllBytes(TmpPath, part);
+
+        VaultStore.RecoverBeforeRestore(VaultPath);
+
+        Assert.False(VaultStore.Exists(VaultPath));
+        Assert.Equal(part, File.ReadAllBytes(TmpPath));
+    }
 }

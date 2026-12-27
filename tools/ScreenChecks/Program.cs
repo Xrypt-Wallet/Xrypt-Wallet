@@ -318,6 +318,7 @@ internal static partial class Program
         CheckReview112Settings(outDir);
         CheckReview112Screens(outDir);
         CheckSetupFlows(outDir);
+        CheckRestoreAndSleep();
         AppServices.Instance.Tor.ShowForPreview(TorState.Off);
         if (!OperatingSystem.IsWindows())
         {

@@ -42,7 +42,9 @@ which slot opened.
   the vault's name, the displaced version waits as `<vault>.prev` or `<vault>.replaced-*`, and `<vault>.tmp` reads as
   a vault, the temporary file is moved into place (on Windows a stop between the two renames of `File.Replace` leaves
   that state). Beside a whole vault it overwrites and deletes a `<vault>.prev` that a stop after the swap left. Call
-  it before deciding that no vault exists; `Create` does. It never throws.
+  it before deciding that no vault exists; `Create` does. It never throws. `RecoverBeforeRestore(vaultPath)` does the same
+  before a restore writes `<vault>.tmp`, and puts back a whole vault that waits there alone too, as `Create` does. It throws
+  `IOException` when such a file cannot be read or moved, and must not be overwritten then.
 - `Unlock(password)` returns an `UnlockResult(Profile)` for whichever slot the password opens, or null. `Secrets` is
   the profile's active wallet. A password matches only by authenticating a slot's AES-GCM tag, and no plaintext
   comparison exists. The opened slot's policy (wipe-on-duress) runs before the method returns. Every successful unlock
@@ -114,7 +116,9 @@ slot has left for `Profile` as it stands (negative when it no longer fits), so a
 room for routine ones can be refused beforehand. `SaveThenDispose` is the last save before sleep. It returns a
 `FinalSave`: `Saved` when the profile was written and the key zeroed, `Failed` when the write failed (the key is zeroed
 regardless and the last good save stands), or `NotInTime` while the write is still running, in which case the key is
-zeroed as soon as it finishes and the atomic replace leaves the write complete or absent.
+zeroed as soon as it finishes and the atomic replace leaves the write complete or absent. A repeated call returns the
+result of the first, and `AlreadyClosed` means that `Dispose` had closed the session before, so nothing was written. Every
+save after the first call throws `ObjectDisposedException`. `Dispose` waits for a write that is still running.
 
 - `CheckPassword(password)` and `ChangePassword(current, new)` act on this slot only, and return false for the other
   slot's password too. False always means a wrong current password. A change interrupted by the session closing

@@ -10,11 +10,23 @@ public sealed partial class ProfileViewModel
     /// two seconds, and the backends have been ended by then.</summary>
     internal static readonly TimeSpan SleepSaveBudget = TimeSpan.FromMilliseconds(1000);
 
-    // Saves requested so far, and the number the sleep write covered (-1 until it has run). A save still
-    // waiting for its turn when the key went is covered by that write, which carried everything the profile
-    // held.
+    // Saves requested so far, how many of them the last save that reached the disk covered (under _saveGate), and
+    // how many had been requested when the sleep write began (-1 until then). A save still waiting for its turn when
+    // the key went is covered by such a write, which carried everything the profile held.
     private long _saveTickets;
-    private long _savedForSleep = -1;
+    private long _savedTickets;
+    private long _ticketsAtSleep = -1;
+
+    /// <summary>Runs from the first sleep message on. Windows sends two for one sleep, which share the budget.</summary>
+    private System.Diagnostics.Stopwatch? _sleepWait;
+
+    /// <summary>Returns what is left of <see cref="SleepSaveBudget"/> for the message of a sleep, never less than nothing (a
+    /// negative wait would last for ever).</summary>
+    private TimeSpan SleepWaitLeft()
+    {
+        TimeSpan left = SleepSaveBudget - (_sleepWait?.Elapsed ?? TimeSpan.Zero);
+        return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+    }
 
     /// <summary>Performs the part of a lock that must complete before the computer sleeps or hibernates, on the
     /// calling thread. Every backend this program runs is ended without waiting (wallets open or still opening, and
@@ -44,19 +56,25 @@ public sealed partial class ProfileViewModel
             return;
         }
 
-        long asked = Interlocked.Read(ref _saveTickets);
-        FinalSave result = _session.SaveThenDispose(SleepSaveBudget);
-        switch (result)
+        bool isFirst = _sleepWait is null;
+        _sleepWait ??= System.Diagnostics.Stopwatch.StartNew();
+        Interlocked.CompareExchange(ref _ticketsAtSleep, Interlocked.Read(ref _saveTickets), -1); // the first time only
+        FinalSave result = _session.SaveThenDispose(SleepWaitLeft());
+        if (isFirst && result == FinalSave.NotInTime)
         {
-            case FinalSave.Saved:
-                Interlocked.CompareExchange(ref _savedForSleep, asked, -1); // the first time only
-                break;
-            case FinalSave.NotInTime:
-                Log.Warn("The last vault save before sleep did not finish in time.");
-                break;
-            default:
-                Log.Warn("The last vault save before sleep failed.");
-                break;
+            Log.Warn("The last vault save before sleep did not finish in time.");
+        }
+        else if (isFirst && result == FinalSave.Failed)
+        {
+            Log.Warn("The last vault save before sleep failed.");
         }
     }
+
+    /// <summary>Returns whether a write that reached the disk carried the change of the save numbered
+    /// <paramref name="ticket"/>, whose own turn came after the session closed. The write before sleep may still be running,
+    /// and is waited for.</summary>
+    private async Task<bool> IsSavedByAnotherAsync(OpenVault session, long ticket) =>
+        ticket <= _savedTickets
+        || (ticket <= Interlocked.Read(ref _ticketsAtSleep)
+            && await Task.Run(() => session.SaveThenDispose(Timeout.InfiniteTimeSpan)) == FinalSave.Saved);
 }

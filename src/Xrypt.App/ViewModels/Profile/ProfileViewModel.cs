@@ -883,7 +883,9 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         await _saveGate.WaitAsync();
         try
         {
+            long asked = Interlocked.Read(ref _saveTickets); // the profile holds the changes of all of them
             await _session.SaveAsync();
+            _savedTickets = asked;
             return null;
         }
         catch (VaultFullException ex)
@@ -892,9 +894,8 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (ObjectDisposedException)
         {
-            // A sleep wrote the whole profile, including this change, before it zeroed the key.
-            return ticket <= Interlocked.Read(ref _savedForSleep) ? null
-                : "The vault locked before this change was saved."; // its turn came too late
+            // Its turn came too late, but the save before it, or the write before sleep, can have carried the change.
+            return await IsSavedByAnotherAsync(_session, ticket) ? null : "The vault locked before this change was saved.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -1202,7 +1203,10 @@ public sealed partial class ProfileViewModel : ViewModelBase, IAsyncDisposable
             await _saveGate.WaitAsync();
             try
             {
-                _session?.Dispose();
+                if (_session is { } session)
+                {
+                    await Task.Run(session.Dispose); // it waits for a last write before sleep that still runs
+                }
             }
             finally
             {

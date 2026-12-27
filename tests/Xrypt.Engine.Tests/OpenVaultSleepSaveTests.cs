@@ -199,4 +199,172 @@ public sealed class OpenVaultSleepSaveTests : IDisposable
         Assert.True(zeroed, "the key should be zeroed once the write has ended");
         Assert.Equal("slow write", NameOnDisk());
     }
+
+    /// <summary>Holds the session's lock from another thread, as a save does whose disk is slow, until it is disposed (for a
+    /// minute at most).</summary>
+    private sealed class SlowWrite : IDisposable
+    {
+        private readonly ManualResetEventSlim _ends = new();
+        private readonly Thread _thread;
+
+        public SlowWrite(OpenVault s)
+        {
+            object gate = StateLockOf(s);
+            using var runs = new ManualResetEventSlim();
+            _thread = new Thread(() =>
+            {
+                lock (gate)
+                {
+                    runs.Set();
+                    _ends.Wait(TimeSpan.FromMinutes(1)); // a caller that waits for it fails its test instead of hanging it
+                }
+            }) { IsBackground = true };
+            _thread.Start();
+            runs.Wait();
+        }
+
+        public void Dispose()
+        {
+            _ends.Set();
+            _thread.Join();
+        }
+    }
+
+    /// <summary>Runs <paramref name="work"/> and fails when it does not end while the slow write still runs.</summary>
+    private static T EndsMeanwhile<T>(Func<T> work)
+    {
+        Task<T> task = Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.True(task.Wait(TimeSpan.FromSeconds(30)), "the call waited for the slow write");
+        return task.Result;
+    }
+
+    private static T PrivateOf<T>(OpenVault s, string name) =>
+        (T)typeof(OpenVault).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)!;
+
+    [Fact]
+    public void AnEarlierWriteThatStillRunsCountsTowardTheBudget()
+    {
+        using OpenVault s = Open();
+        string seed = s.Profile.Wallets[0].Mnemonic;
+        using (new SlowWrite(s))
+        {
+            s.Profile.Wallets[0].Name = "changed during a slow write";
+            Assert.True(EndsMeanwhile(s.RoomLeft) > 0);
+            Assert.Equal(FinalSave.NotInTime, EndsMeanwhile(() => s.SaveThenDispose(TimeSpan.FromMilliseconds(100))));
+            Assert.Equal(FinalSave.NotInTime, EndsMeanwhile(() => s.SaveThenDispose(TimeSpan.FromMilliseconds(100)))); // told again
+            Assert.Throws<ObjectDisposedException>(() => { _ = s.SaveAsync(); }); // the key goes with the write that waits, not a later one
+            Assert.False(PrivateOf<bool>(s, "_disposed"));
+        }
+
+        Assert.Equal(FinalSave.Saved, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
+        Assert.True(PrivateOf<bool>(s, "_disposed"));
+        Assert.All(PrivateOf<byte[]>(s, "_sealedKey"), b => Assert.Equal(0, b));
+        Assert.All(seed, c => Assert.Equal('\0', c));
+        Assert.Equal("changed during a slow write", NameOnDisk());
+    }
+
+    /// <summary>A save that was already waiting for the slow write holds an older profile, and never lands over the last one.</summary>
+    [Fact]
+    public async Task ASaveWaitingAtTheSleepNeverReplacesTheLastOne()
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            using OpenVault s = Open();
+            Task older;
+            using (new SlowWrite(s))
+            {
+                s.Profile.Wallets[0].Name = "older " + i;
+                older = EndsMeanwhile(s.SaveAsync);
+                s.Profile.Wallets[0].Name = "newer " + i;
+                Assert.Equal(FinalSave.NotInTime, EndsMeanwhile(() => s.SaveThenDispose(TimeSpan.FromMilliseconds(10))));
+            }
+
+            Assert.Equal(FinalSave.Saved, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
+            try
+            {
+                await older;
+            }
+            catch (ObjectDisposedException)
+            {
+                // The last write went first and closed the session.
+            }
+
+            Assert.Equal("newer " + i, NameOnDisk());
+        }
+    }
+
+    [Fact]
+    public void ARepeatedCallReturnsTheResultOfTheFirst()
+    {
+        using OpenVault s = Open();
+        s.Profile.Wallets[0].Name = "never written";
+        AtomicReplace.FaultAfterBackupForTesting.Value = (_, _, _) => throw new IOException("the disk is full");
+        try
+        {
+            Assert.Equal(FinalSave.Failed, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
+        }
+        finally
+        {
+            AtomicReplace.FaultAfterBackupForTesting.Value = null;
+        }
+
+        Assert.Equal(FinalSave.Failed, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
+        Assert.True(PrivateOf<bool>(s, "_disposed"));
+        Assert.Equal(WalletCredentials.DefaultName, NameOnDisk());
+    }
+
+    [Fact]
+    public void ASessionThatALockClosedIsNotReportedAsSaved()
+    {
+        OpenVault s = Open();
+        s.Profile.Wallets[0].Name = "never saved";
+        s.Dispose();
+
+        Assert.Equal(FinalSave.AlreadyClosed, s.SaveThenDispose(TimeSpan.FromSeconds(30)));
+        Assert.Equal(WalletCredentials.DefaultName, NameOnDisk());
+    }
+
+    /// <summary>The rest of a lock closes the session as well, while the write before sleep may still wait for its turn. Closing
+    /// the session first would lose the change that write carries.</summary>
+    [Fact]
+    public void ClosingTheSessionWaitsForTheWriteBeforeSleep()
+    {
+        OpenVault s = Open();
+        var last = new TaskCompletionSource<FinalSave>();
+        FieldInfo write = typeof(OpenVault).GetField("_finalSave", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        write.SetValue(s, last.Task);
+        var closing = new Thread(s.Dispose) { IsBackground = true };
+        closing.Start();
+
+        Assert.False(closing.Join(TimeSpan.FromMilliseconds(300)));
+        Assert.False(PrivateOf<bool>(s, "_disposed"));
+
+        last.SetResult(FinalSave.Saved);
+        Assert.True(closing.Join(TimeSpan.FromSeconds(30)));
+        Assert.True(PrivateOf<bool>(s, "_disposed"));
+    }
+
+    /// <summary>The last step of a password change seals the kept sync progress again and can take long. It holds no lock that the
+    /// write before sleep needs, and the vault's key goes meanwhile.</summary>
+    [Fact]
+    public void SleepWhileSyncProgressIsSealedAgainZeroesTheKey()
+    {
+        using OpenVault s = Open();
+        s.Profile.Wallets[0].Name = "saved under the new password";
+        bool closed = false;
+        s.BeforeRekeyForTest = () =>
+        {
+            EndsMeanwhile(() => s.SaveThenDispose(TimeSpan.FromSeconds(1)));
+            closed = SpinWait.SpinUntil(() => PrivateOf<bool>(s, "_disposed"), TimeSpan.FromSeconds(30));
+        };
+
+        using PinnedSecret current = Pw();
+        using PinnedSecret next = PinnedSecret.FromPassword("sleep-password-456".ToCharArray());
+        Assert.True(s.ChangePassword(current, next));
+
+        Assert.True(closed);
+        Assert.Equal(FinalSave.Saved, s.SaveThenDispose(TimeSpan.FromSeconds(30))); // what the call above began
+        using OpenVault again = VaultStore.Load(_path).OpenSession(next)!;
+        Assert.Equal("saved under the new password", again.Profile.Wallets[0].Name);
+    }
 }

@@ -1,3 +1,5 @@
+using Xrypt.Engine.Files;
+
 namespace Xrypt.Engine.Vault;
 
 public sealed partial class VaultStore
@@ -30,6 +32,33 @@ public sealed partial class VaultStore
 
             return image.Serialize();
         }
+    }
+
+    /// <summary>
+    /// Puts back a vault that lost its name, as <see cref="RecoverInterruptedSwap(string)"/> does, also one that waits alone
+    /// as <c>&lt;vault&gt;.tmp</c>, before a restore writes that name. The restore then keeps it like any vault it replaces.
+    /// Call it before <see cref="FinishPendingDuressWorkBeforeRestore"/>, so that a wipe still waiting reaches it.
+    /// </summary>
+    /// <exception cref="IOException">What waits there could not be read or put back, so it must not be overwritten now.</exception>
+    public static void RecoverBeforeRestore(string path)
+    {
+        RecoverInterruptedSwap(path, loneTemporary: true);
+        string tmp = Path.GetFullPath(path) + ".tmp";
+        if (IsNameTaken(path) || !File.Exists(tmp) || SecureDelete.IsLink(new FileInfo(tmp)))
+        {
+            return;
+        }
+
+        try
+        {
+            ReadImage(tmp);
+        }
+        catch (InvalidDataException)
+        {
+            return; // part of a vault only, which opens with no password
+        }
+
+        throw new IOException("An earlier vault could not be put back. Another program may have it open.");
     }
 
     /// <summary>

@@ -20,8 +20,9 @@ public sealed class OpenVault : IDisposable
 {
     private readonly VaultStore _vault;
     private readonly int _slotIndex;
-    private readonly object _stateLock = new();
+    private readonly object _stateLock = new();    // held over each write of the vault, however long that takes
     private readonly object _cacheLock = new();
+    private readonly object _snapshotLock = new(); // taken after _stateLock and never held over a file, so a caller on the UI thread waits for no write
     private readonly RamSeal _seal;
 
     // True when this unlock triggered the duress wipe. The other profile's part of the sync cache is then dropped
@@ -31,12 +32,13 @@ public sealed class OpenVault : IDisposable
 
     private byte[] _sealedKey;
     private byte[] _salt;
-    private bool _disposed;
-    private long _lastSnapshot;   // number of the most recent snapshot taken (under _stateLock)
+    private bool _disposed;       // set under _stateLock and _snapshotLock, so either is enough to read it
+    private long _lastSnapshot;   // number of the most recent snapshot taken (under _snapshotLock)
     private long _lastWritten;    // number of the newest snapshot written (under _stateLock)
     private long _keyEpoch;       // bumped on every slot key rotation (under _stateLock)
     private long _lastCacheEpoch; // newest key epoch stored in wallets.cache (under _cacheLock)
-    private Task _wiped = Task.CompletedTask; // ends once the secrets of the profile are overwritten (set at the close, under _stateLock)
+    private Task _wiped = Task.CompletedTask; // ends once the secrets of the profile are overwritten (set at the close, under both locks)
+    private Task<FinalSave>? _finalSave;      // the write before sleep, which closes the session as it ends (under _snapshotLock)
 
     internal OpenVault(VaultStore vault, OpenedSlot opened, WalletProfile profile, bool wipedOther = false)
     {
@@ -88,10 +90,15 @@ public sealed class OpenVault : IDisposable
     {
         lock (_stateLock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            using PinnedSecret key = UnsealKey();
-            _vault.SaveSlot(_slotIndex, key, _salt, Profile);
-            _lastWritten = ++_lastSnapshot;
+            (byte[] payload, long snapshot) = TakeSnapshot();
+            try
+            {
+                WriteSnapshot(payload, snapshot);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(payload);
+            }
         }
     }
 
@@ -110,13 +117,7 @@ public sealed class OpenVault : IDisposable
             {
                 lock (_stateLock)
                 {
-                    ObjectDisposedException.ThrowIf(_disposed, this);
-                    if (snapshot > _lastWritten)
-                    {
-                        using PinnedSecret key = UnsealKey();
-                        _vault.SaveSlotPayload(_slotIndex, key, _salt, payload);
-                        _lastWritten = snapshot;
-                    }
+                    WriteSnapshot(payload, snapshot);
                 }
             }
             finally
@@ -130,7 +131,7 @@ public sealed class OpenVault : IDisposable
     /// longer fits), so that a change leaving too little room for routine ones can be refused beforehand.</summary>
     public int RoomLeft()
     {
-        lock (_stateLock)
+        lock (_snapshotLock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             byte[] payload = SlotContent.Serialize(Profile);
@@ -265,52 +266,95 @@ public sealed class OpenVault : IDisposable
 
     /// <summary>
     /// Writes the profile as it is now and then zeroes the key, for a computer about to sleep, waiting at most
-    /// <paramref name="budget"/> for the write (Windows allows about two seconds after its power message). Returns
+    /// <paramref name="budget"/> for the write and any earlier one that is still running (Windows allows about two
+    /// seconds after its power message). Returns
     /// <see cref="FinalSave.Saved"/> when the profile was written and the key is zeroed, <see cref="FinalSave.Failed"/>
     /// when the write failed (the key is zeroed regardless and the last good save stands), and
     /// <see cref="FinalSave.NotInTime"/> while the write is still running; in that case the key is zeroed as soon as
-    /// it finishes, and the atomic replace leaves the write either complete or absent. Repeated calls find the key
-    /// gone and return <see cref="FinalSave.Saved"/>. What is left of the budget goes to work on the sync cache that a lock
-    /// had begun, which holds the cache's own keys and reads the wallets' secrets until it ends.
+    /// it finishes, and the atomic replace leaves the write either complete or absent. Repeated calls write nothing: they
+    /// wait for the first one and return its result. A session that <see cref="Dispose"/> closed has written nothing here and
+    /// returns <see cref="FinalSave.AlreadyClosed"/>. Every later save is refused with
+    /// <see cref="ObjectDisposedException"/>, also while the write still runs. What is left of the budget goes to work on the
+    /// sync cache that a lock had begun, which holds the cache's own keys and reads the wallets' secrets until it ends.
     /// </summary>
     public FinalSave SaveThenDispose(TimeSpan budget)
     {
         var waited = System.Diagnostics.Stopwatch.StartNew();
-        FinalSave result = SaveThenZeroKey(budget);
-        if (result != FinalSave.NotInTime) // otherwise the write still holds the key and everything else
-        {
-            TimeSpan left = budget - waited.Elapsed;
-            _wiped.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero);
-        }
-
-        return result;
-    }
-
-    private FinalSave SaveThenZeroKey(TimeSpan budget)
-    {
-        Task write;
-        try
-        {
-            write = SaveAsync();
-        }
-        catch (ObjectDisposedException)
-        {
-            return FinalSave.Saved; // the session is already closed
-        }
-
-        // The key is zeroed the moment the write ends, however it ends, and its exception is observed here.
-        Task closed = write.ContinueWith(t => { _ = t.Exception; ZeroKey(); }, TaskScheduler.Default);
+        Task<FinalSave> closed = SaveThenZeroKeyAsync();
         if (!closed.Wait(budget))
         {
-            return FinalSave.NotInTime;
+            return FinalSave.NotInTime; // the write still holds the key and everything else
         }
 
-        return write.IsCompletedSuccessfully ? FinalSave.Saved : FinalSave.Failed;
+        TimeSpan left = budget - waited.Elapsed;
+        _wiped.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+        return closed.Result;
+    }
+
+    /// <summary>Starts the write before sleep, or returns the one that a call before started. The task never fails.</summary>
+    private Task<FinalSave> SaveThenZeroKeyAsync()
+    {
+        lock (_snapshotLock)
+        {
+            if (_finalSave is not null)
+            {
+                return _finalSave;
+            }
+
+            if (_disposed)
+            {
+                return Task.FromResult(FinalSave.AlreadyClosed);
+            }
+
+            (byte[] payload, long snapshot) = TakeSnapshot();
+            return _finalSave = Task.Run(() =>
+            {
+                try
+                {
+                    lock (_stateLock)
+                    {
+                        if (_disposed)
+                        {
+                            return FinalSave.AlreadyClosed;
+                        }
+
+                        try
+                        {
+                            WriteSnapshot(payload, snapshot);
+                            return FinalSave.Saved;
+                        }
+                        catch
+                        {
+                            return FinalSave.Failed;
+                        }
+                        finally
+                        {
+                            ZeroKey(); // the moment the write ends, however it ends, with nothing else in between
+                        }
+                    }
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(payload);
+                }
+            });
+        }
     }
 
     /// <summary>Zeroes the key, and overwrites the secrets of <see cref="Profile"/> (see
-    /// <see cref="WalletCredentials.WipeSecrets"/>), which nothing can save any more.</summary>
-    public void Dispose() => ZeroKey();
+    /// <see cref="WalletCredentials.WipeSecrets"/>), which nothing can save any more. It waits for a write that is running,
+    /// the one before sleep included, so the UI thread calls it in the background.</summary>
+    public void Dispose()
+    {
+        Task<FinalSave>? last;
+        lock (_snapshotLock)
+        {
+            last = _finalSave;
+        }
+
+        last?.Wait(); // it carries the last change, so closing the session never gets ahead of it
+        ZeroKey();
+    }
 
     private static void RequireNewPassword(PinnedSecret currentPassword, PinnedSecret newPassword)
     {
@@ -328,14 +372,26 @@ public sealed class OpenVault : IDisposable
     /// under _stateLock.</summary>
     private PinnedSecret UnsealKey() => _seal.Unseal(_sealedKey);
 
-    /// <summary>Serializes <see cref="Profile"/> now, on the calling thread, and numbers the snapshot (under
-    /// _stateLock).</summary>
+    /// <summary>Serializes <see cref="Profile"/> now, on the calling thread, and numbers the snapshot. It waits for no write.
+    /// Nothing is taken once the write before sleep has started, which closes the session.</summary>
     private (byte[] Payload, long Snapshot) TakeSnapshot()
     {
-        lock (_stateLock)
+        lock (_snapshotLock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(_disposed || _finalSave is not null, this);
             return (SlotContent.Serialize(Profile), ++_lastSnapshot);
+        }
+    }
+
+    /// <summary>Writes a snapshot unless a later one is on disk already. Runs under _stateLock.</summary>
+    private void WriteSnapshot(byte[] payload, long snapshot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (snapshot > _lastWritten)
+        {
+            using PinnedSecret key = UnsealKey();
+            _vault.SaveSlotPayload(_slotIndex, key, _salt, payload);
+            _lastWritten = snapshot;
         }
     }
 
@@ -513,6 +569,7 @@ public sealed class OpenVault : IDisposable
     private void ZeroKey()
     {
         lock (_stateLock)
+        lock (_snapshotLock)
         {
             if (_disposed)
             {
@@ -566,4 +623,7 @@ public enum FinalSave
 
     /// <summary>The write did not finish within the given time; the key is zeroed when it does.</summary>
     NotInTime,
+
+    /// <summary>A lock had closed the session before, so the key was zeroed already and nothing was written now.</summary>
+    AlreadyClosed,
 }

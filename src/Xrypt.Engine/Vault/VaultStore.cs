@@ -176,9 +176,10 @@ public sealed partial class VaultStore
 
     /// <summary>
     /// As <see cref="RecoverInterruptedSwap(string)"/>, and with <paramref name="loneTemporary"/> set a whole vault
-    /// under the temporary name is put back even with no displaced version beside it. Setting up a vault uses that: a
-    /// swap whose fallback kept no second name leaves exactly that state, and the setup would otherwise shred the only
-    /// copy. A start does not, because a destroy cut short is resumed only after it.
+    /// under the temporary name is put back even with no displaced version beside it. Setting up a vault uses that, and a
+    /// restore (<see cref="RecoverBeforeRestore"/>): a swap whose fallback kept no second name leaves exactly that state, as
+    /// does a first setup cut short, and either would otherwise shred the only copy. A start does not, because a destroy cut
+    /// short is resumed only after it, before any screen that sets up or restores a vault.
     /// </summary>
     private static void RecoverInterruptedSwap(string vaultPath, bool loneTemporary)
     {
@@ -591,23 +592,9 @@ public sealed partial class VaultStore
         }
     }
 
-    /// <summary>Seals <paramref name="profile"/> into an open slot with the session key and writes the vault. The
-    /// write starts from the file as it is on disk at that moment and replaces only this slot, so whatever the
-    /// other slot holds on disk is kept byte for byte.</summary>
-    internal void SaveSlot(int slotIndex, PinnedSecret key, byte[] salt, WalletProfile profile)
-    {
-        byte[] payload = SlotContent.Serialize(profile);
-        try
-        {
-            SaveSlotPayload(slotIndex, key, salt, payload);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(payload);
-        }
-    }
-
-    /// <summary>Seals an already serialized profile into its slot. The caller zeroes the payload.</summary>
+    /// <summary>Seals an already serialized profile into an open slot with the session key and writes the vault. The write
+    /// starts from the file as it is on disk at that moment and replaces only this slot, so whatever the other slot holds on
+    /// disk is kept byte for byte. The caller zeroes the payload.</summary>
     internal void SaveSlotPayload(int slotIndex, PinnedSecret key, byte[] salt, byte[] payload)
     {
         lock (_turn)

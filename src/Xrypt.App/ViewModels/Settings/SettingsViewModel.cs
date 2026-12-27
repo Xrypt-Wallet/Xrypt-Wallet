@@ -981,10 +981,17 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 return;
             }
 
-            byte[] bytes = VaultStore.ReadForBackup(AppServices.Instance.VaultPath); // a damaged vault is never exported as a backup
+            // In the background, because the read waits for a save that is running and the disk of the copy can be slow, while
+            // the message of a sleep must still be answered here.
+            string vaultPath = AppServices.Instance.VaultPath;
+            byte[] bytes = await Task.Run(() => VaultStore.ReadForBackup(vaultPath)); // a damaged vault is never exported as a backup
+            if (_left)
+            {
+                return;
+            }
 
             // Mode 0600 like the vault itself, written whole before it takes the name, and never over the vault.
-            VaultExport.Write(bytes, AppServices.Instance.VaultPath, dest);
+            await Task.Run(() => VaultExport.Write(bytes, vaultPath, dest));
             BackupOk = true;
             BackupResult = "The encrypted vault backup is saved. Keep it in a safe place: your password still " +
                            "protects it, but whoever has the file can try to guess the password.";
@@ -1091,6 +1098,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         string vaultPath = AppServices.Instance.VaultPath;
         string? kept = null, keptCopy = null;
         string tmp = vaultPath + ".tmp";
+        bool wroteTemporary = false;
         try
         {
             string? source = RestorePickHandler is { } pick ? await pick() : null;
@@ -1112,12 +1120,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
             // atomic swap, as VaultStore.Persist does. The live vault path holds either the old or
             // the new vault, even across a crash or power loss; a stop between the two renames of
             // ReplaceFile leaves it empty, and the next start puts the new vault back from .tmp.
-            VaultStore.RecoverInterruptedSwap(vaultPath); // a vault that lost its name is put back, and then kept below
+            VaultStore.RecoverBeforeRestore(vaultPath); // a vault that lost its name is put back, and then kept below
+            VaultExists |= VaultStore.Exists(vaultPath); // it stays there if the restore fails
             VaultStore.FinishPendingDuressWorkBeforeRestore(vaultPath); // the vault kept below must not hold what a duress unlock wiped
             VaultStore.DiscardTemporary(vaultPath); // a vault a write cut short left there is overwritten, not truncated
             keptCopy = VaultStore.KeepRecoveryOfMissingVault(vaultPath); // the copy may be newer than the backup
             using (FileStream fs = RestrictedFiles.OpenWrite(tmp))
             {
+                wroteTemporary = true;
                 fs.Write(bytes, 0, bytes.Length);
                 fs.Flush(flushToDisk: true);
             }
@@ -1155,16 +1165,20 @@ public sealed partial class SettingsViewModel : ViewModelBase
         {
             // A failed restore must never leave the user without a vault, so the original is put
             // back.
-            string recovery = TryRollbackRestore(vaultPath, kept, tmp);
+            string recovery = TryRollbackRestore(vaultPath, kept, wroteTemporary);
             VaultStore.PutRecoveryBack(vaultPath, keptCopy);
             BackupResult = "The backup could not be restored: " + ex.Message + recovery;
         }
     }
 
-    /// <summary>Rolls back a failed restore where possible and returns a note for the UI.</summary>
-    private static string TryRollbackRestore(string vaultPath, string? kept, string tmp)
+    /// <summary>Rolls back a failed restore where possible and returns a note for the UI. The temporary file goes only when
+    /// this restore wrote it (<paramref name="wroteTemporary"/>); an earlier one can be the last copy of a vault.</summary>
+    private static string TryRollbackRestore(string vaultPath, string? kept, bool wroteTemporary)
     {
-        VaultStore.DiscardTemporary(vaultPath); // overwritten, not only unlinked: it holds a whole vault
+        if (wroteTemporary)
+        {
+            VaultStore.DiscardTemporary(vaultPath); // overwritten, not only unlinked: it holds a whole vault
+        }
 
         if (kept is null || File.Exists(vaultPath))
         {
