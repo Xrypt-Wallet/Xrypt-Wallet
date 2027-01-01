@@ -47,7 +47,7 @@
     <PackageReference Include="QRCoder" Version="1.8.0" />
     <!-- The D-Bus transport of the Linux lock watch (Platform/DBusLockBus.cs). Avalonia.FreeDesktop already brings
          this package, so the version is the one in the graph; it is listed in THIRD-PARTY-NOTICES.md. -->
-    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.95.2" />
     <!-- QRCoder 1.8 needs these two for its GDI+ bitmap renderers, which the app never uses (QrCodeView reads
          only the module matrix). Their assets are excluded from the build, so they are neither shipped nor
          listed in THIRD-PARTY-NOTICES.md. The versions stay the ones QRCoder requests. -->
